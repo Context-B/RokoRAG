@@ -1,0 +1,150 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% set busy = result and result.status in ('queued','preparing','running','paused','backoff','cancel_requested') %}
+{% set blockers = folder.blockers | default([]) %}
+{% set can_start = folder.is_active and has_embedding_profile and not blockers %}
+<section id="folder-job-{{ folder.folder_id }}" tabindex="-1" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div><h4 class="font-semibold"><a href="/admin/folders/{{ folder.folder_id }}" class="text-blue-700 hover:underline">{{ folder.folder_path }}</a></h4>
+      {% if not (folder.folder_enabled | default(folder.is_active)) %}<p class="text-sm text-slate-500">Disabled watched folder</p>{% endif %}</div>
+    <div class="flex flex-wrap gap-2" hx-target="#indexing-overview" hx-swap="innerHTML" hx-sync="#indexing-overview:queue last">
+      <button type="button" hx-get="/admin/indexing/folders/{{ folder.folder_id }}/schedule"
+        hx-target="#schedule-dialog-host" hx-sync="this:drop"
+        class="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700">{{ 'Edit schedule' if folder.schedule else 'Schedule Sync' }}</button>
+      {% for mode,label in [('update','Sync'),('full','Full re-index')] %}
+      <button type="button" {% if not blockers %}hx-post="/admin/indexing/reindex/{{ mode }}?folder_id={{ folder.folder_id | urlencode }}"
+        hx-disabled-elt="this" hx-indicator="#reindex-progress-{{ folder.folder_id }}"
+        {% if mode == 'full' %}hx-confirm="Full re-index {{ folder.folder_path }}? Every supported file owned by this folder will be parsed, embedded, and saved again."{% endif %}{% endif %}
+        {% if busy or not can_start %}disabled{% endif %}
+        class="rounded-md border border-blue-300 px-3 py-2 text-sm font-medium text-blue-700 disabled:opacity-50">{{ label }}</button>
+      {% endfor %}
+      <button type="button" {% if not blockers %}hx-post="/admin/indexing/folders/{{ folder.folder_id }}/retry" hx-disabled-elt="this"{% endif %}
+        title="Run Sync now, overriding the folder retry policy. Successfully indexed unchanged files are skipped."
+        {% if busy or not can_start %}disabled{% endif %}
+        class="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:opacity-50">Retry failed/partial files now</button>
+      {% if blockers %}<button type="button" data-index-blockers="index-blockers-{{ folder.folder_id }}" data-folder-name="{{ folder.folder_path }}"
+        class="rounded-md border border-pink-500 bg-pink-200 px-3 py-2 text-sm font-medium text-pink-950 hover:bg-pink-300">Resolve issues</button>{% endif %}
+      {% if result and result.status in ('paused', 'backoff') %}
+      <button type="button" hx-post="/admin/indexing/jobs/{{ result.job_id }}/resume" hx-disabled-elt="this"
+        title="Retry now and restart the backoff schedule if another failure occurs."
+        class="rounded-md border border-blue-300 px-3 py-2 text-sm text-blue-700">Resume</button>
+      {% endif %}
+      {% if busy %}<button type="button" hx-post="/admin/indexing/jobs/{{ result.job_id }}/cancel" hx-disabled-elt="this"
+        class="rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-800">Cancel</button>{% endif %}
+    </div>
+  </div>
+  {% if blockers %}
+  <template id="index-blockers-{{ folder.folder_id }}">
+    <ul class="space-y-3">
+      {% for blocker in blockers %}
+      <li class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-slate-800">
+        <p>{{ blocker.message }}</p>
+        <a href="{{ blocker.href }}" class="mt-2 inline-block font-medium text-blue-700 underline">{{ blocker.link_text }} →</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </template>
+  {% endif %}
+  {% if folder.schedule %}
+  <p class="mt-3 text-sm text-slate-600">
+    Scheduled Sync: {{ folder.schedule.summary }}.
+    {% if folder.schedule.enabled %}Next: {{ folder.schedule.next_run_at }}{% else %}Disabled{% endif %}
+    {% if folder.schedule.last_result %} · {{ folder.schedule.last_result }}{% endif %}
+  </p>
+  {% if folder.schedule.last_error %}<p class="mt-1 text-sm text-amber-800">{{ folder.schedule.last_error }}</p>{% endif %}
+  {% endif %}
+  {% if not result %}<p class="mt-4 text-sm text-slate-500">{{ 'Completed counters cleared' if folder.counters_cleared else 'Not yet indexed' }}</p>{% endif %}
+    {% if result %}
+    <section class="mt-4 overflow-hidden rounded-lg border border-slate-200">
+      <div class="p-4 bg-slate-50">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h4 class="font-semibold text-slate-900">
+                {{ "Full re-index" if result.mode == "force" else "Index sync" }}
+              </h4>
+              {% if result.status in ("completed", "failed") and result.failed %}
+              <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Completed with failures</span>
+              {% elif result.status == "completed" and result.unsupported %}
+              <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Completed with issues</span>
+              {% elif result.status == "completed" %}
+              <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Completed successfully</span>
+              {% elif result.status == "cancelled" %}
+              <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">Cancelled</span>
+              {% elif result.status == 'backoff' %}
+              <span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Backing off</span>
+              {% else %}
+              <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold capitalize text-slate-700">{{ result.status | replace('_', ' ') }}</span>
+              {% endif %}
+            </div>
+            <p class="mt-1 text-sm text-slate-700">
+              <strong>{{ 'Complete' if result.status == 'completed' else {'scanning':'Scanning folders','reconciling':'Reconciling files','deleting':'Removing deleted references','publishing':'Submitting indexing work','indexing':'Indexing'}.get(result.phase, 'Scanning folders') }}</strong><br>
+              {% if result.status == 'backoff' %}Waiting before retrying automatically. Choose Resume to retry now.<br>{% endif %}
+              Processed <strong>{{ result.completed }}</strong> of <strong>{{ result.queued }}</strong> work items.
+              {% if result.failed or result.unsupported %}<strong class="{% if result.failed %}text-red-800{% else %}text-amber-800{% endif %}">{{ result.failed + result.unsupported }} require attention.</strong>{% endif %}
+            </p>
+          </div>
+          <div class="text-right text-xs text-slate-500">
+            <div>Run {{ result.run_number }}</div>
+            <code class="mt-1 block max-w-full break-all">{{ result.job_id }}</code>
+          </div>
+        </div>
+
+        {% if result.queued %}
+        <div class="mt-3 h-2 overflow-hidden rounded-full bg-white/80" role="progressbar" aria-label="Bulk index progress" aria-valuemin="0" aria-valuemax="{{ result.queued }}" aria-valuenow="{{ result.completed }}">
+          <div class="h-full rounded-full {% if result.status == 'completed' %}bg-emerald-500{% else %}bg-blue-600{% endif %}" style="width: {{ [100, (result.completed * 100 / result.queued)] | min }}%"></div>
+        </div>
+        {% endif %}
+
+        <dl class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Files discovered</dt><dd class="mt-0.5 text-lg font-semibold text-slate-900">{{ result.discovered }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">New files</dt><dd class="mt-0.5 text-lg font-semibold text-slate-900">{{ result.new_files | default(0) }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Work items</dt><dd class="mt-0.5 text-lg font-semibold text-slate-900">{{ result.queued }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Indexed successfully</dt><dd class="mt-0.5 text-lg font-semibold text-emerald-700">{{ result.indexed }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Unchanged</dt><dd class="mt-0.5 text-lg font-semibold text-slate-700">{{ result.unchanged }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">No Text</dt><dd class="mt-0.5 text-lg font-semibold text-slate-700">{{ result.no_text }}</dd></div>
+          <div title="Includes retries deferred by the watched folder policy." class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Other skipped</dt><dd class="mt-0.5 text-lg font-semibold text-slate-700">{{ result.skipped }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Unsupported</dt><dd class="mt-0.5 text-lg font-semibold text-amber-700">{{ result.unsupported }}</dd></div>
+          <div class="rounded-md bg-white px-3 py-2 shadow-sm"><dt class="text-xs text-slate-500">Deleted</dt><dd class="mt-0.5 text-lg font-semibold text-slate-700">{{ result.deleted }}</dd></div>
+          <div class="rounded-md {% if result.failed %}bg-red-100{% else %}bg-white{% endif %} px-3 py-2 shadow-sm"><dt class="text-xs {% if result.failed %}text-red-700{% else %}text-slate-500{% endif %}">Failed</dt><dd class="mt-0.5 text-lg font-semibold {% if result.failed %}text-red-800{% else %}text-slate-700{% endif %}">{{ result.failed }}</dd></div>
+        </dl>
+
+        <p class="mt-3 text-sm text-slate-600">
+          Traversal: {{ 'complete' if result.traversal_completed_at else 'not complete' }}.
+          Discovery handoff: {{ 'complete' if result.discovery_completed_at else 'not complete' }}.
+        </p>
+
+        {% if result.error %}
+        <details open class="group mt-3 rounded-md bg-red-100 text-sm text-red-900">
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 font-medium marker:hidden">
+            <span>Job error</span>
+            <span class="text-xs font-semibold underline group-open:hidden">Show details</span>
+            <span class="hidden text-xs font-semibold underline group-open:inline">Hide details</span>
+          </summary>
+          <p class="whitespace-pre-line border-t border-red-200 px-3 py-2">{{ result.error }}</p>
+        </details>
+        {% endif %}
+
+        {% if result.failed or result.unsupported %}
+        <details
+          id="bulk-job-issue-sample-{{ result.job_id }}-{{ result.run_number }}"
+          hx-preserve
+          class="group mt-3"
+          hx-get="/admin/indexing/jobs/{{ result.job_id }}/failures"
+          hx-trigger="toggle once"
+          hx-target="#bulk-job-failure-details-{{ result.job_id }}-{{ result.run_number }}"
+          hx-swap="innerHTML">
+          <summary class="inline-flex cursor-pointer list-none items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm marker:hidden hover:bg-slate-50">
+            <span class="group-open:hidden">View indexing issues</span>
+            <span class="hidden group-open:inline">Hide indexing issues</span>
+          </summary>
+          <div id="bulk-job-failure-details-{{ result.job_id }}-{{ result.run_number }}" class="-mx-4 -mb-4 mt-4"></div>
+        </details>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+  <p id="reindex-progress-{{ folder.folder_id }}" class="htmx-indicator mt-3 text-sm text-blue-700">Starting indexing…</p>
+</section>

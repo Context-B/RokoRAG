@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="/static/chat_clients.css">
+<section class="space-y-5 max-w-2xl">
+  <a class="chat-action" href="/admin/chat-clients">← Chat clients</a>
+  <h1 class="text-2xl font-semibold">Add a chat client</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form action="/admin/chat-clients/new" method="get" id="client-picker" data-claude-remote="{{ 'true' if 'claude' in configured else 'false' }}" data-chatgpt-remote="{{ 'true' if 'openai' in configured else 'false' }}" class="space-y-4">
+    <label class="block">Chat application
+      <select name="provider" required class="block w-full border rounded p-2">
+        <option value="">Choose a client...</option><option value="claude">Claude</option>
+        <option value="openai">ChatGPT</option>
+        <option disabled>Local LLM application - not yet supported</option>
+      </select>
+    </label>
+    <label class="block">Connection
+      <select name="method" required disabled class="block w-full border rounded p-2">
+        <option value="">Choose a connection method…</option>
+        <option value="cloudflare">Cloudflare tunnel</option>
+        <option value="local">Local Windows desktop plugin</option>
+      </select>
+    </label>
+    <label class="block">Connection name<input name="name" required maxlength="120" class="block w-full border rounded p-2"></label>
+    <button id="picker-next" disabled class="chat-action">Next →</button>
+  </form>
+  <details><summary>Supported connection options</summary>
+    <table><thead><tr><th>Application</th><th>Connection</th><th>Setup</th></tr></thead><tbody>
+    <tr><td>Claude Web or Desktop App</td><td>Cloudflare tunnel</td><td>This wizard</td></tr>
+    <tr><td>Claude Desktop App (Windows)</td><td>Local MCP extension</td><td><a class="chat-action" href="/admin/chat-clients/local">Local setup wizard</a></td></tr>
+    <tr><td>ChatGPT Web or Desktop App</td><td>Cloudflare tunnel</td><td>This wizard</td></tr>
+    <tr><td>ChatGPT Desktop App (Windows)</td><td>Local MCP plugin</td><td><a class="chat-action" href="/admin/chat-clients/local-chatgpt">Local setup wizard</a></td></tr>
+    </tbody></table>
+  </details>
+</section>
+<script src="/static/chat_wizard.js?v=20261102-picker-name"></script>
+{% endblock %}

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from console.services.identity_bootstrap_service import IdentityBootstrapState, KeycloakAdminClient, LocalIdentityInput, IdentityBootstrapError
+from console.services.identity_install import provision
+from scripts.setup.administrator import ensure_administrator
+
+
+CONFIG = {'stack': 'customer', 'settings': {'CONSOLE_PUBLIC_URL': 'https://rag.example.test'}}
+
+
+def engine(status='required', mode=None):
+    docker = Mock()
+    docker.run.side_effect = ['abc123\n', json.dumps({'status': status, 'identity_mode': mode}),
+                             json.dumps({'status': 'awaiting_login_verification', 'identity_mode': 'local'})]
+    return docker
+
+
+def test_first_install_creates_account_with_private_input_and_prints_login_url(capsys):
+    docker = engine()
+    read = Mock(side_effect=['admin', 'admin@example.test'])
+    password = Mock(return_value='test-password-long-enough')
+    ensure_administrator(docker, CONFIG, read=read, password=password)
+    args, kwargs = docker.run.call_args
+    assert args == ('exec', '-i', 'abc123', '/usr/local/bin/rokorag-secret-entrypoint',
+                    '/app/.venv/bin/python', '-m', 'console.services.identity_install', 'create')
+    assert json.loads(kwargs['input']) == {'username': 'admin', 'email': 'admin@example.test', 'password': 'test-password-long-enough'}
+    assert 'test-password' not in str(args)
+    output = capsys.readouterr().out
+    assert CONFIG['settings']['CONSOLE_PUBLIC_URL'] in output
+    assert 'test-password' not in output
+
+
+@pytest.mark.parametrize('status,mode', [('complete', 'local'), ('complete', 'enterprise_oidc'), ('awaiting_login_verification', 'local')])
+def test_existing_configuration_never_prompts_or_recreates_account(status, mode):
+    docker = engine(status, mode)
+    read, password = Mock(), Mock()
+    ensure_administrator(docker, CONFIG, unattended=True, read=read, password=password)
+    read.assert_not_called()
+    password.assert_not_called()
+    assert docker.run.call_count == 2
+
+
+def test_no_auth_upgrade_creates_account_and_password_confirmation_retries():
+    docker = engine(mode='no_auth')
+    password = Mock(side_effect=['different', 'mismatch', 'short', 'short', 'correct-password', 'correct-password'])
+    ensure_administrator(docker, CONFIG, read=Mock(side_effect=['admin', 'admin@example.test']), password=password)
+    assert password.call_count == 6
+    assert json.loads(docker.run.call_args.kwargs['input'])['password'] == 'correct-password'
+
+
+def test_unattended_new_install_requires_interactive_setup():
+    docker = engine()
+    with pytest.raises(ValueError, match='interactively'):
+        ensure_administrator(docker, CONFIG, unattended=True)
+    assert docker.run.call_count == 2
+
+
+def test_server_side_recheck_preserves_account_if_another_setup_finished():
+    service = Mock()
+    service.get_state.return_value = IdentityBootstrapState(status='awaiting_login_verification', identity_mode='local')
+    result = provision(service, 'create', {'username': 'new', 'email': 'new@example.test', 'password': 'different'})
+    assert result['status'] == 'awaiting_login_verification'
+    service.configure_local.assert_not_called()
+
+
+def test_interrupted_federation_is_not_replaced():
+    service = Mock()
+    service.get_state.return_value = IdentityBootstrapState(status='failed', identity_mode='enterprise_oidc')
+    assert provision(service, 'create', {})['status'] == 'federation_repair_required'
+    service.configure_local.assert_not_called()
+
+
+def test_keycloak_creates_password_and_admin_group_together():
+    keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
+    keycloak._request = Mock(return_value=(200, []))
+    keycloak._request_with_headers = Mock(return_value=(201, None, {'Location': '/users/new-id'}))
+    keycloak.provision_local_administrator(LocalIdentityInput('admin', 'admin@example.test', 'test-password'))
+    args = keycloak._request_with_headers.call_args.args
+    assert args[0] == 'POST'
+    assert args[2]['groups'] == ['/rokorag-administrators']
+    assert args[2]['credentials'] == [{'type': 'password', 'value': 'test-password', 'temporary': True}]
+    assert args[2]['requiredActions'] == ['CONFIGURE_TOTP']
+
+
+def test_retry_never_resets_existing_administrator_password_or_mfa():
+    keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
+    keycloak._request = Mock(side_effect=[(200, [{'id': 'existing'}]), (200, [{'path': '/rokorag-administrators'}])])
+    keycloak._request_with_headers = Mock()
+    keycloak.provision_local_administrator(LocalIdentityInput('admin', 'admin@example.test', 'replacement-password'))
+    assert all(call.args[0] == 'GET' for call in keycloak._request.call_args_list)
+    keycloak._request_with_headers.assert_not_called()
+
+
+def test_existing_non_admin_username_is_not_elevated():
+    keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
+    keycloak._request = Mock(side_effect=[(200, [{'id': 'ordinary'}]), (200, [])])
+    with pytest.raises(IdentityBootstrapError, match='Choose another username'):
+        keycloak.provision_local_administrator(LocalIdentityInput('ordinary', 'user@example.test', 'password'))
+    assert all(call.args[0] == 'GET' for call in keycloak._request.call_args_list)
+
+
+def test_browser_cannot_create_accounts_through_retired_routes():
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from console.main import app
+    service = Mock()
+    service.get_state.return_value = IdentityBootstrapState()
+    with patch('console.main.identity_bootstrap_service', return_value=service), TestClient(app) as client:
+        page = client.get('/setup')
+        assert page.status_code == 200
+        assert 'Finish server setup' in page.text
+        for route in ('/setup/begin', '/setup/configure'):
+            assert client.post(route, data={'identity_mode': 'local'}).status_code == 404
+    service.configure_local.assert_not_called()
+
+
+def test_account_step_runs_after_readiness_and_before_success():
+    from scripts.deployment.deploy_workflow import DeploymentWorkflow
+    from scripts.deployment.requests import DeploymentRequest
+    from pathlib import Path
+    flow = DeploymentWorkflow(DeploymentRequest('setup', Path('settings.json')), Mock())
+    keys = [step.key for step in flow.steps()]
+    assert keys.index('verification') < keys.index('administrator account') < keys.index('record and cleanup')
+    assert next(step for step in flow.steps() if step.key == 'administrator account').mutates
+
+
+def test_backend_failure_does_not_report_success_or_print_password(capsys):
+    docker = engine()
+    docker.run.side_effect = ['abc123', '{"status":"required"}', '{"status":"error"}']
+    with pytest.raises(ValueError, match='could not finish') as error:
+        ensure_administrator(docker, CONFIG, read=Mock(side_effect=['admin', 'admin@example.test']),
+                             password=Mock(return_value='synthetic-private-password'))
+    output = capsys.readouterr().out + str(error.value)
+    assert 'synthetic-private-password' not in output
+    assert 'Administrator account is ready' not in output

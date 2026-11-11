@@ -1,0 +1,13 @@
+<section class="space-y-3 rounded border border-slate-300 bg-white p-4" aria-labelledby="browser-approval-title">
+  <h3 id="browser-approval-title" class="font-semibold">Did the document tab show an approval code? Paste it here.</h3>
+  <p>This gives that browser permission to open your documents. If the document already opened, no approval is needed.</p>
+  <form id="browser-approval-form" action="{{ approval_action }}" method="post" class="space-y-3">
+    <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token if request is defined else '' }}">
+    <label class="block" for="browser-code">Browser approval code</label>
+    <input id="browser-code" name="code" required autocomplete="off" spellcheck="false" class="block border rounded p-2 w-full">
+    <label class="block"><input name="confirm" type="checkbox" required> I opened the document requesting access.</label>
+    <button type="submit" disabled class="chat-action">Approve this browser</button>
+    <p id="browser-approval-result" role="status" aria-live="polite"></p>
+  </form>
+</section>
+<script src="/static/browser_approval.js"></script>

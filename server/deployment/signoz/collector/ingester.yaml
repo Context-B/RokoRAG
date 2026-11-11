@@ -1,0 +1,166 @@
+connectors:
+  signozmeter:
+    dimensions:
+      - name: service.name
+      - name: deployment.environment
+      - name: host.name
+    metrics_flush_interval: 1h
+
+exporters:
+  clickhouselogsexporter:
+    dsn: tcp://clickhouse:9000/signoz_logs
+    sending_queue:
+      enabled: false
+    timeout: 45s
+    use_new_schema: true
+  clickhousetraces:
+    datasource: tcp://clickhouse:9000/signoz_traces
+    low_cardinal_exception_grouping: ${env:LOW_CARDINAL_EXCEPTION_GROUPING}
+    sending_queue:
+      enabled: false
+    timeout: 45s
+    use_new_schema: true
+  metadataexporter:
+    cache:
+      provider: in_memory
+    dsn: tcp://clickhouse:9000/signoz_metadata
+    enabled: true
+    timeout: 45s
+  signozclickhousemeter:
+    dsn: tcp://clickhouse:9000/signoz_meter
+    sending_queue:
+      enabled: false
+    timeout: 45s
+  signozclickhousemetrics:
+    dsn: tcp://clickhouse:9000/signoz_metrics
+    sending_queue:
+      enabled: false
+    timeout: 45s
+
+extensions:
+  pprof:
+    endpoint: 0.0.0.0:1777
+  signoz_health_check:
+    endpoint: 0.0.0.0:13133
+
+processors:
+  batch:
+    send_batch_max_size: 2048
+    send_batch_size: 1024
+    timeout: 5s
+  batch/meter:
+    send_batch_max_size: 25000
+    send_batch_size: 20000
+    timeout: 5s
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+  resource/rokorag:
+    attributes:
+      - action: upsert
+        key: deployment.environment
+        value: development
+      - action: upsert
+        key: host.name
+        value: docker-desktop
+      - action: upsert
+        key: service.namespace
+        value: rokorag
+  resourcedetection:
+    detectors: [env, system]
+    timeout: 5s
+    system:
+      hostname_sources: [os]
+  transform/docker-meta:
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["container.runtime"], "docker")
+      - context: log
+        statements:
+          - set(resource.attributes["service.name"], attributes["fluent.tag"]) where attributes["fluent.tag"] != nil
+          - set(resource.attributes["container.name"], attributes["container_name"]) where attributes["container_name"] != nil
+          - set(resource.attributes["container.id"], attributes["container_id"]) where attributes["container_id"] != nil
+          - replace_pattern(resource.attributes["container.name"], "^/", "") where resource.attributes["container.name"] != nil
+          - delete_key(attributes, "fluent.tag")
+          - delete_key(attributes, "container_name")
+          - delete_key(attributes, "container_id")
+  transform/log-schema:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # Fluent Forward supplies the Docker event time as the native OTel
+          # timestamp. Keep the collector receipt time as observed_timestamp.
+          - set(attributes["log.iostream"], attributes["source"]) where attributes["source"] != nil
+          - delete_key(attributes, "source")
+          - set(severity_text, "UNSPECIFIED") where severity_text == ""
+          - set(severity_number, 0) where severity_text == "UNSPECIFIED"
+          # Several bundled services force ANSI colour codes even without a TTY.
+          - replace_pattern(body, "\\x1b\\[[0-9;]*m", "") where IsString(body)
+          # TRACE: standard prefix or Temporal-style JSON.
+          - set(severity_text, "TRACE") where IsString(body) and (IsMatch(body, "^(TRACE|TRC)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(trace|TRACE)\\\""))
+          - set(severity_number, 1) where severity_text == "TRACE"
+          # DEBUG: standard prefix, Temporal JSON, PostgreSQL, or Traefik.
+          - set(severity_text, "DEBUG") where IsString(body) and (IsMatch(body, "^(DEBUG|DBG)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(debug|DEBUG)\\\"") or (IsMatch(resource.attributes["service.name"], "^rokorag-postgres") and IsMatch(body, "^[0-9]{4}-[0-9]{2}-[0-9]{2} .* DEBUG:")) or (IsMatch(resource.attributes["service.name"], "^rokorag-traefik") and IsMatch(body, "^[^ ]+ DBG[[:space:]]")))
+          - set(severity_number, 5) where severity_text == "DEBUG"
+          # INFO also includes PostgreSQL LOG/NOTICE and Traefik INF.
+          - set(severity_text, "INFO") where IsString(body) and (IsMatch(body, "^(INFO|INF)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(info|INFO)\\\"") or (IsMatch(resource.attributes["service.name"], "^rokorag-postgres") and IsMatch(body, "^[0-9]{4}-[0-9]{2}-[0-9]{2} .* (INFO|LOG|NOTICE):")) or (IsMatch(resource.attributes["service.name"], "^rokorag-traefik") and IsMatch(body, "^[^ ]+ INF[[:space:]]")))
+          - set(severity_number, 9) where severity_text == "INFO"
+          # WARN: common warning prefixes, Temporal JSON, PostgreSQL, or Traefik.
+          - set(severity_text, "WARN") where IsString(body) and (IsMatch(body, "^(WARNING|WARN|WRN)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(warn|warning|WARN|WARNING)\\\"") or (IsMatch(resource.attributes["service.name"], "^rokorag-postgres") and IsMatch(body, "^[0-9]{4}-[0-9]{2}-[0-9]{2} .* WARNING:")) or (IsMatch(resource.attributes["service.name"], "^rokorag-traefik") and IsMatch(body, "^[^ ]+ WRN[[:space:]]")))
+          - set(severity_number, 13) where severity_text == "WARN"
+          # ERROR: standard prefixes, Temporal JSON, PostgreSQL, or Traefik.
+          - set(severity_text, "ERROR") where IsString(body) and (IsMatch(body, "^(ERROR|ERR)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(error|ERROR)\\\"") or (IsMatch(resource.attributes["service.name"], "^rokorag-postgres") and IsMatch(body, "^[0-9]{4}-[0-9]{2}-[0-9]{2} .* ERROR:")) or (IsMatch(resource.attributes["service.name"], "^rokorag-traefik") and IsMatch(body, "^[^ ]+ ERR[[:space:]]")))
+          - set(severity_number, 17) where severity_text == "ERROR"
+          # FATAL includes CRITICAL and PostgreSQL PANIC.
+          - set(severity_text, "FATAL") where IsString(body) and (IsMatch(body, "^(FATAL|CRITICAL|PANIC|FTL)(:|[[:space:]])") or IsMatch(body, "^\\{.*\\\"level\\\"[[:space:]]*:[[:space:]]*\\\"(fatal|critical|panic|FATAL|CRITICAL|PANIC)\\\"") or (IsMatch(resource.attributes["service.name"], "^rokorag-postgres") and IsMatch(body, "^[0-9]{4}-[0-9]{2}-[0-9]{2} .* (FATAL|PANIC):")) or (IsMatch(resource.attributes["service.name"], "^rokorag-traefik") and IsMatch(body, "^[^ ]+ FTL[[:space:]]")))
+          - set(severity_number, 21) where severity_text == "FATAL"
+  signozspanmetrics/delta:
+    aggregation_temporality: AGGREGATION_TEMPORALITY_DELTA
+    dimensions:
+      - default: default
+        name: service.namespace
+      - default: default
+        name: deployment.environment
+      - name: signoz.collector.id
+      - name: service.version
+    dimensions_cache_size: 100000
+    enable_exp_histogram: true
+    latency_histogram_buckets: [100us, 1ms, 2ms, 6ms, 10ms, 50ms, 100ms, 250ms, 500ms, 1s, 1400ms, 2s, 5s, 10s, 20s, 40s, 60s]
+    metrics_exporter: signozclickhousemetrics
+    metrics_flush_interval: 60s
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  fluentforward:
+    endpoint: 0.0.0.0:24224
+
+service:
+  extensions: [signoz_health_check, pprof]
+  pipelines:
+    logs:
+      receivers: [otlp, fluentforward]
+      processors: [memory_limiter, resourcedetection, resource/rokorag, transform/docker-meta, transform/log-schema, batch]
+      exporters: [clickhouselogsexporter, signozmeter, metadataexporter]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/rokorag, batch]
+      exporters: [signozclickhousemetrics, signozmeter, metadataexporter]
+    metrics/meter:
+      receivers: [signozmeter]
+      processors: [batch/meter]
+      exporters: [signozclickhousemeter]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/rokorag, signozspanmetrics/delta, batch]
+      exporters: [clickhousetraces, signozmeter, metadataexporter]
+  telemetry:
+    logs:
+      encoding: json

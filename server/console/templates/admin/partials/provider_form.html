@@ -1,0 +1,86 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<dialog id="provider-dialog" aria-labelledby="provider-dialog-title" class="m-auto w-full max-w-xl rounded-xl bg-white p-6 text-slate-900 shadow-2xl"
+  onclose="this.remove(); document.getElementById('add-provider')?.focus()">
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <h3 id="provider-dialog-title" class="text-lg font-semibold">{{ 'Edit AI provider' if editing.id else 'Add AI provider' }}</h3>
+      <p class="mt-1 text-sm text-slate-600">Enter the endpoint and access details. Several models can use this provider.</p>
+    </div>
+    <button type="button" onclick="this.closest('dialog').close()" aria-label="Close provider editor" class="rounded border px-3 py-1 text-sm">Close</button>
+  </div>
+  {% if error %}<p role="alert" class="mt-4 rounded bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
+  <form hx-post="/admin/ai/sources" hx-target="#model-sources" class="grid gap-3 rounded border p-4 sm:grid-cols-2">
+    
+    <input type="hidden" name="id" value="{{ editing.id if editing else '' }}">
+    <label>Provider <select class="block w-full rounded border p-2" name="provider" onchange="updateProviderDefaults(this.form)">
+      {% for value,definition in model_providers.items() %}
+      <option value="{{ value }}" data-endpoint="{{ definition.endpoint }}" {% if definition.unavailable %}disabled title="{{ definition.unavailable }}"{% endif %} {% if editing and editing.provider == value %}selected{% endif %}>{{ definition.label }}{% if definition.unavailable %} - not yet available{% endif %}</option>{% endfor %}
+    </select></label>
+    <details class="sm:col-span-2 text-sm text-slate-600"><summary>Provider availability</summary>
+      <p>Each named provider uses its Bifrost integration. Available model capabilities vary by provider. Some connections require additional authentication support:</p>
+      <ul>{% for value,definition in model_providers.items() if definition.unavailable %}<li>{{ definition.label }}: {{ definition.unavailable }}</li>{% endfor %}</ul>
+    </details>
+    <label data-local-provider-name {% if editing.provider != 'local' %}hidden{% endif %} class="sm:col-span-2">Local provider name
+      <input name="local_name" value="{{ editing.local_name or '' }}" maxlength="120" placeholder="e.g. Workstation Ollama"
+        {% if editing.provider == 'local' %}required{% else %}disabled{% endif %} class="block w-full rounded border p-2">
+      <span class="text-xs text-slate-500">Use a unique name to identify this local model service.</span>
+    </label>
+    <label data-bedrock-region {% if editing.provider != 'bedrock' %}hidden{% endif %}>AWS region
+      <input name="aws_region" class="block w-full rounded border p-2" placeholder="us-east-1"
+        value="{{ editing.endpoint.split('.')[1] if editing.provider == 'bedrock' and editing.endpoint.startswith('https://bedrock-runtime.') else '' }}"
+        pattern="[a-z]{2}-[a-z]+-[0-9]+" {% if editing.provider == 'bedrock' %}required{% else %}disabled{% endif %}
+        oninput="this.form.elements.endpoint.value = 'https://bedrock-runtime.' + this.value.trim() + '.amazonaws.com'; clearProviderKeyStatus(this.form)">
+    </label>
+    <p data-bedrock-help {% if editing.provider != 'bedrock' %}hidden{% endif %} class="sm:col-span-2 text-sm text-slate-600">Use an Amazon Bedrock API key (bearer token), not a Cohere key or AWS access key ID. Native stores the key. IAM roles, access-key pairs and private VPC endpoints are not supported by this connection yet. Add models using their Bedrock model or inference profile ID, for example cohere.embed-v4:0.</p>
+    <label class="sm:col-span-2">Endpoint <input class="block w-full rounded border p-2" name="endpoint" type="url" required placeholder="https://api.openai.com/v1" value="{{ editing.endpoint if editing else '' }}" {% if editing.provider == 'bedrock' %}readonly{% endif %} oninput="clearProviderKeyStatus(this.form)"></label>
+    <label>API version (Anthropic only) <input class="block w-full rounded border p-2" name="api_version" value="{{ editing.api_version if editing else '' }}"><span class="text-xs text-slate-500">Leave blank for other providers; URL versions belong in the endpoint.</span></label>
+    <label>Credential <select class="block w-full rounded border p-2" name="credential_id"
+      onchange="clearProviderKeyStatus(this.form); this.form.querySelector('[name=api_key]').required = this.value === 'new'; this.form.querySelector('[data-sharing]').textContent = this.selectedOptions[0].dataset.sharing || ''">
+      {% if editing.credential_id and editing.credential_id != 'new' %}
+      <option value="{{ editing.credential_id }}" selected>Keep existing credential</option>
+      {% endif %}
+      <option value="new" {% if editing.credential_id == 'new' %}selected{% endif %}>Enter a new key</option>
+      <option value="" {% if editing and not editing.credential_id %}selected{% endif %}>No key (local endpoints only)</option>
+      {% for source in sources if source.credential_id and source.credential_id|string != editing.credential_id|string %}
+      {% set shared = sources|selectattr('credential_id', 'equalto', source.credential_id)|selectattr('endpoint', 'equalto', source.endpoint)|map(attribute='label')|join(', ') %}
+      <option value="{{ source.credential_id }}" data-sharing="At {{ source.endpoint }}, replacing this key affects: {{ shared }}.">Use existing credential from {{ source.label }}</option>{% endfor %}
+    </select></label>
+    <label class="sm:col-span-2">API key
+      <input class="block w-full rounded border p-2" name="api_key" type="password" autocomplete="new-password" maxlength="2560" {% if editing.credential_id == 'new' %}required{% endif %} placeholder="{{ '••••••••' if credential_available is sameas true else 'Enter API key' }}" aria-describedby="key-help key-sharing">
+      <span data-key-status class="mt-1 block text-xs text-slate-600">{% if credential_available is sameas true %}Native confirms a stored key. Leave unchanged to keep the saved key; type here to replace it.{% elif editing.credential_id and editing.credential_id != 'new' %}{% if credential_available is sameas false %}No key is stored for this endpoint.{% else %}Unable to confirm whether Native has a stored key.{% endif %}{% endif %}</span>
+    </label>
+    <p id="key-help" class="text-sm sm:col-span-2">Enter a key for a new credential or to replace the selected credential. Leave blank to keep an existing key. Changing the endpoint requires entering its key here.</p>
+    <p id="key-sharing" data-sharing class="text-sm sm:col-span-2">{% if editing and editing.credential_id %}At {{ editing.endpoint }}, replacing this key affects: {{ sources|selectattr('credential_id', 'equalto', editing.credential_id)|selectattr('endpoint', 'equalto', editing.endpoint)|map(attribute='label')|join(', ') }}.{% endif %}</p>
+    <button class="rounded bg-blue-700 p-2 text-white" type="submit">Save provider</button>
+  </form>
+  <button type="button" onclick="this.closest('dialog').close()" class="mt-3 rounded border px-3 py-2 text-sm">Cancel</button>
+</dialog>
+<style>#provider-dialog::backdrop { background: rgb(15 23 42 / 0.55); }</style>
+<script>
+function clearProviderKeyStatus(form) {
+  form.elements.api_key.placeholder = 'Enter API key';
+  form.querySelector('[data-key-status]').textContent = 'Credential or endpoint changed. Key availability has not been checked for this selection.';
+}
+function updateProviderDefaults(form) {
+  updateLocalProviderName(form);
+  form.elements.endpoint.value = form.elements.provider.selectedOptions[0].dataset.endpoint || '';
+  form.elements.api_version.value = '';
+  const bedrock = form.elements.provider.value === 'bedrock';
+  form.querySelector('[data-bedrock-region]').hidden = !bedrock;
+  form.querySelector('[data-bedrock-help]').hidden = !bedrock;
+  form.elements.aws_region.disabled = !bedrock;
+  form.elements.aws_region.required = bedrock;
+  form.elements.aws_region.value = bedrock ? 'us-east-1' : '';
+  form.elements.endpoint.readOnly = bedrock;
+  clearProviderKeyStatus(form);
+}
+function updateLocalProviderName(form) {
+  const local = form.elements.provider.value === 'local';
+  form.querySelector('[data-local-provider-name]').hidden = !local;
+  form.elements.local_name.disabled = !local;
+  form.elements.local_name.required = local;
+}
+document.getElementById('provider-dialog').showModal();
+</script>

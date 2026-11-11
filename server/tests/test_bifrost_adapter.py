@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import json
+import unittest
+from unittest.mock import Mock
+from uuid import uuid4
+import httpx
+from bifrost_adapter.runtime import Gateway, create_app, provider_config
+from shared.model_sources import ModelSource
+from shared.provider_credentials import ProviderCredentialError
+
+
+class GatewayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.source = ModelSource(str(uuid4()), 'openai', 'https://provider.test/v1', credential_id=str(uuid4()))
+        self.row = dict(id=str(uuid4()), source_id=self.source.id, model_name='embedding',
+                        provider_model_name='text-embedding-3-small', is_active=True, sync_state='applied')
+        self.store = Mock()
+        self.store.deployment.return_value = self.row
+        self.store.deployments.return_value = [self.row]
+        self.store.source.return_value = self.source
+        self.credentials = Mock()
+        self.credentials.resolve.return_value = 'secret-"-key'
+        self.requests = []
+        self.status = 200
+        self.body = {'data': [{'embedding': [0.1, 0.2]}]}
+        self.stream = None
+        async def transport(request):
+            self.requests.append(request)
+            if request.url.path.startswith('/api/providers'):
+                return httpx.Response(201, json={})
+            if self.stream is not None:
+                return httpx.Response(200, content=self.stream, headers={'content-type': 'text/event-stream'})
+            return httpx.Response(self.status, json=self.body, headers={'Retry-After': '12'})
+        self.upstream = httpx.AsyncClient(base_url='http://127.0.0.1:8080', transport=httpx.MockTransport(transport))
+        self.gateway = Gateway(self.store, self.credentials, self.upstream, catalog={})
+        self.client = httpx.AsyncClient(base_url='http://adapter', transport=httpx.ASGITransport(app=create_app(self.gateway, 'master')),
+                                      headers={'Authorization': 'Bearer master'})
+
+    async def asyncTearDown(self):
+        self.gateway.cache.close()
+        await self.client.aclose()
+        await self.upstream.aclose()
+
+    async def test_registered_model_routes_with_native_key_only_on_inference(self):
+        response = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello']})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.credentials.resolve.return_value, self.requests[0].content.decode())
+        forwarded = self.requests[2]
+        self.assertEqual(forwarded.headers['authorization'], 'Bearer secret-"-key')
+        self.assertEqual(json.loads(forwarded.content)['model'], provider_config(self.source)[0] + '/text-embedding-3-small')
+        self.assertEqual(forwarded.headers['x-model-provider'], provider_config(self.source)[0])
+        self.assertNotIn('master', str(forwarded.headers))
+
+    async def test_authentication_and_overrides_fail_before_credentials(self):
+        response = await self.client.post('/embeddings', json={}, headers={'Authorization': 'Bearer wrong'})
+        self.assertEqual(response.status_code, 401)
+        for field in ('api_key', 'base_url', 'extra_headers', 'provider', 'extra_fields', 'fallbacks'):
+            response = await self.client.post('/embeddings', json={'model': self.row['id'], field: 'override'})
+            self.assertEqual(response.status_code, 400)
+        self.credentials.resolve.assert_not_called()
+        self.assertFalse(self.requests)
+
+    async def test_disabled_and_unapplied_models_fail_closed(self):
+        for change in ({'is_active': False}, {'is_active': True, 'sync_state': 'failed'}):
+            self.row.update(change)
+            response = await self.client.post('/embeddings', json={'model': self.row['id']})
+            self.assertEqual(response.status_code, 409)
+        self.credentials.resolve.assert_not_called()
+
+    async def test_native_failure_has_pause_header(self):
+        self.credentials.resolve.side_effect = ProviderCredentialError('Credential is unavailable.')
+        response = await self.client.post('/embeddings', json={'model': self.row['id']})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers['X-ROKORAG-Failure'], 'credential_unavailable')
+        self.assertIn('Credential is unavailable', response.text)
+        self.assertFalse(self.requests)
+
+    async def test_provider_error_redacts_json_escaped_key_and_preserves_retry(self):
+        self.status = 429
+        self.body = {'error': {'message': 'Rejected secret-"-key'}}
+        response = await self.client.post('/embeddings', json={'model': self.row['id']})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers['Retry-After'], '12')
+        self.assertEqual(response.json()['error']['message'], 'Rejected [redacted]')
+
+    async def test_stream_redacts_key_and_preserves_tool_deltas(self):
+        event = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'arguments': '{'}}]}}], 'error': 'secret-"-key'}
+        self.stream = ('data: ' + json.dumps(event) + '\n\ndata: [DONE]\n\n').encode()
+        response = await self.client.post('/chat/completions', json={'model': self.row['id'], 'stream': True})
+        for value in ('tool_calls', '[DONE]', '[redacted]'):
+            self.assertIn(value, response.text)
+        self.assertNotIn('secret-', response.text)
+
+    async def test_endpoint_change_has_no_stale_destination(self):
+        await self.gateway.ensure_provider(self.source)
+        self.source.endpoint = 'https://new.test/prefix/v1'
+        await self.gateway.ensure_provider(self.source)
+        configs = [json.loads(r.content) for r in self.requests if r.url.path == '/api/providers']
+        self.assertNotEqual(configs[0]['provider'], configs[1]['provider'])
+        self.assertEqual(configs[1]['network_config']['base_url'], self.source.endpoint)
+        self.assertNotIn('keys', configs[1])
+
+    async def test_inventory_preserves_ids_and_embedding_dimensions(self):
+        self.gateway.catalog = {'text-embedding-3-small': {'mode': 'embedding', 'output_vector_size': 1536}}
+        response = await self.client.get('/v2/model/info')
+        info = response.json()['data'][0]['model_info']
+        self.assertEqual(info['id'], self.row['id'])
+        self.assertEqual(info['output_vector_size'], 1536)
+
+    async def test_cohere_uses_native_adapter_and_query_purpose(self):
+        self.source.provider = 'cohere'
+        self.source.endpoint = 'https://api.cohere.ai'
+        result = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello'],
+            'metadata': {'rokorag_embedding_input_type': 'query'}})
+        self.assertEqual(result.status_code, 200)
+        config = json.loads(self.requests[0].content)
+        self.assertEqual(config['custom_provider_config'], {'base_provider_type': 'cohere'})
+        payload = json.loads(self.requests[-1].content)
+        self.assertEqual(payload['extra_params']['input_type'], 'search_query')
+        self.assertNotIn('metadata', payload)
+
+    async def test_standard_provider_rejects_conflicting_endpoint(self):
+        self.source.provider = 'groq'
+        await self.gateway.ensure_provider(self.source)
+        self.assertEqual(json.loads(self.requests[0].content)['provider'], 'groq')
+        self.source.endpoint = 'https://different.example'
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as raised:
+            await self.gateway.ensure_provider(self.source)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    async def test_bedrock_routes_region_with_native_key_and_no_persisted_secret(self):
+        self.source.provider = 'bedrock'
+        self.source.endpoint = 'https://bedrock-runtime.eu-west-1.amazonaws.com'
+        self.row['provider_model_name'] = 'cohere.embed-v4:0'
+        result = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello'],
+            'metadata': {'rokorag_embedding_input_type': 'query'}})
+        self.assertEqual(result.status_code, 200)
+        config, placeholder, request = self.requests
+        self.assertEqual(json.loads(config.content)['custom_provider_config'], {'base_provider_type': 'bedrock'})
+        self.assertEqual(json.loads(placeholder.content)['bedrock_key_config'], {'region': 'eu-west-1'})
+        for administrative in (config, placeholder):
+            self.assertNotIn('secret-', administrative.content.decode())
+        body = json.loads(request.content)
+        self.assertTrue(body['model'].endswith('/eu-west-1/cohere.embed-v4:0'))
+        self.assertEqual(body['extra_params']['input_type'], 'search_query')
+        self.assertEqual(request.headers['authorization'], 'Bearer secret-"-key')
+
+    async def test_bedrock_rejects_region_override_before_key_lookup(self):
+        self.source.provider = 'bedrock'
+        self.source.endpoint = 'https://bedrock-runtime.eu-west-1.amazonaws.com'
+        self.row['provider_model_name'] = 'us-east-1/cohere.embed-v4:0'
+        result = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello']})
+        self.assertEqual(result.status_code, 400)
+        self.credentials.resolve.assert_not_called()
+        self.assertFalse(self.requests)

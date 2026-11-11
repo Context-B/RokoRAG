@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<p class="mt-1 text-sm text-slate-500">Active or recently finished files across manual and automatic indexing, limited to the configured number of pipelines. Queued files have not started this stage yet. Refreshes every 5 seconds.</p>
+{% if error %}<p role="alert" class="mt-3 text-sm text-amber-800">{{ error }}</p>{% endif %}
+{% if items %}
+<div class="mt-4 overflow-x-auto">
+<table class="w-full text-left text-sm">
+  <thead class="border-b text-xs text-slate-500"><tr><th class="p-2">File</th><th class="p-2">Stage</th><th class="p-2">Time in stage</th><th class="p-2">Attempt elapsed</th><th class="p-2">Chunks saved</th></tr></thead>
+  <tbody>
+  {% for item in items %}
+    <tr class="border-b border-slate-100 align-top">
+      <td class="max-w-lg break-all p-2"><span>{{ item.file_path }}</span><div class="mt-1 text-xs text-slate-500">{{ 'Manual job' if item.bulk_job_id else 'Automatic indexing' }} · Attempt {{ item.attempt }}{% if item.parser %} · {{ item.parser }}{% endif %}</div></td>
+      <td class="p-2"><span class="font-medium {{ 'text-amber-800' if item.stale or item.stage == 'Attempt failed' else 'text-slate-800' }}">{{ 'No recent update' if item.stale else item.stage }}</span>{% if item.stale %}<div class="text-xs text-slate-500">Last stage: {{ item.stage }}. Worker may be stopped or retrying.</div>{% endif %}</td>
+      <td class="whitespace-nowrap p-2">{{ item.stage_seconds // 60 }}m {{ item.stage_seconds % 60 }}s</td>
+      <td class="whitespace-nowrap p-2">{{ item.elapsed_seconds // 60 }}m {{ item.elapsed_seconds % 60 }}s</td>
+      <td class="whitespace-nowrap p-2">{% if item.chunk_count is not none %}{{ item.completed_chunks or 0 }} / {{ item.chunk_count }}{% else %} - {% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif not error %}<p class="mt-3 text-sm text-slate-500">No recent reading, parsing, embedding, or saving activity. Work may be queued or still in discovery and file checks.</p>{% endif %}

@@ -1,0 +1,116 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% set editing = model_id|length > 0 %}
+<div class="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto px-4 py-8 sm:items-center" role="presentation">
+  <div class="fixed inset-0 bg-slate-950/55" aria-hidden="true"></div>
+  <section
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="model-editor-title"
+    class="relative z-10 max-h-[calc(100vh-4rem)] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <h3 id="model-editor-title" class="font-semibold text-slate-900">
+        {% if deleted %}Model deleted{% elif editing %}Edit model{% else %}Add model{% endif %}
+      </h3>
+      {% if not deleted %}<p class="mt-1 text-sm text-slate-500">Configure a reusable Bifrost database-backed deployment.</p>{% endif %}
+    </div>
+    <button
+      type="button"
+      hx-get="/admin/ai/models/close"
+      hx-target="#model-editor"
+      hx-swap="innerHTML"
+      aria-label="Close model editor"
+      class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50">
+      Close
+    </button>
+  </div>
+
+  {% if deleted %}
+  <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>
+  {% else %}
+  {% if message %}
+  <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>
+  {% endif %}
+  {% if errors.form %}
+  <div class="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ errors.form }}</div>
+  {% endif %}
+  {% if errors.usage %}
+  <div class="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+    This model is used by {{ errors.usage }} and cannot be deleted.
+  </div>
+  {% endif %}
+
+  {% if editing %}
+  <section class="mt-4 rounded-md border border-slate-200 bg-slate-50 p-4">
+    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Detected applicability</p>
+    <div class="mt-2 flex flex-wrap items-center gap-2">
+      <span class="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-800">{{ model.purpose_label }}</span>
+      {% for capability in model.capability_labels %}
+      <span class="rounded bg-white px-2 py-1 text-xs text-slate-600 shadow-sm ring-1 ring-slate-200">{{ capability }}</span>
+      {% endfor %}
+    </div>
+    <p class="mt-2 text-sm leading-5 text-slate-600">{{ model.applicability_summary }}</p>
+    <p class="mt-2 text-xs text-slate-500">Reported by Bifrost from the provider model metadata; verify provider documentation before assigning critical workloads.</p>
+  </section>
+  {% endif %}
+
+  <form
+    class="mt-5 space-y-4"
+    hx-post="{% if editing %}/admin/ai/models/{{ model_id }}{% else %}/admin/ai/models{% endif %}"
+    hx-target="#model-editor"
+    hx-swap="innerHTML">
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        <label for="source_id" class="block text-sm font-medium">Provider connection</label>
+        <select id="source_id" name="source_id" required class="mt-1 w-full rounded-md border p-2">
+          <option value="">Select a provider connection</option>
+          {% for source in sources %}
+          {% set provider_label = {'openai': 'OpenAI', 'anthropic': 'Anthropic', 'local': 'Local / OpenAI-compatible'}.get(source.provider, source.provider) %}
+          <option value="{{ source.id }}" {% if model and model.source_id|string == source.id|string %}selected{% endif %}>{{ source.label }}</option>
+          {% endfor %}
+        </select>
+        {% if errors.source_id %}<p>{{ errors.source_id }}</p>{% endif %}
+      </div>
+      <div>
+        <label for="provider_model_name" class="block text-sm font-medium">Model</label>
+        <input id="provider_model_name" name="provider_model_name" value="{{ model.provider_model_name if model else '' }}" required
+          placeholder="text-embedding-3-small"
+          class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+        {% if errors.provider_model_name %}<p class="mt-1 text-xs text-red-700">{{ errors.provider_model_name }}</p>{% endif %}
+      </div>
+    </div>
+
+    <label class="flex items-center gap-3 rounded-md border border-slate-200 p-3">
+      <input type="checkbox" name="is_active" {% if not model or model.is_active %}checked{% endif %}
+        class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+      <span>
+        <span class="block text-sm font-medium">Active</span>
+        <span class="block text-xs text-slate-500">Allow applications to use this deployment.</span>
+      </span>
+    </label>
+
+    <div class="flex justify-end pt-2">
+      <button type="submit" class="rounded-md bg-blue-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-blue-600">
+        {% if editing %}Save changes{% else %}Add model{% endif %}
+      </button>
+    </div>
+  </form>
+  {% if editing %}
+  <div class="mt-5 border-t border-slate-200 pt-5">
+    <button
+      type="button"
+      hx-post="/admin/ai/models/{{ model_id }}/delete"
+      hx-target="#model-editor"
+      hx-swap="innerHTML"
+      hx-confirm="Delete this Bifrost model deployment?"
+      {% if errors.usage %}disabled{% endif %}
+      class="rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50">
+      Delete model
+    </button>
+  </div>
+  {% endif %}
+  {% endif %}
+  </section>
+</div>

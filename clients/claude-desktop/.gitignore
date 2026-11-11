@@ -1,0 +1,4 @@
+/dist/
+/logs/
+*.exe
+__pycache__/

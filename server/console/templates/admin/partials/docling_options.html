@@ -1,0 +1,41 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<h4 class="font-semibold">Document parsing options</h4>
+<p class="mt-2 text-sm text-slate-600">Choose what to extract from newly parsed documents. Optional models increase GPU use and parsing time.</p>
+{% if message %}<p role="status" class="mt-3 text-sm text-emerald-800">{{ message }}</p>{% endif %}
+{% if error %}<p role="alert" class="mt-3 text-sm text-red-800">{{ error }}</p>{% endif %}
+{% if ocr_enabled is not none and choices is not none %}
+  <form class="mt-4 space-y-3" hx-post="/admin/ai/parsing/options" hx-target="#docling-options" hx-swap="innerHTML" oninput="updateParsingSaveState(this)" onchange="updateParsingSaveState(this)">
+    <label class="flex items-start gap-3 text-sm text-slate-700">
+      <input type="checkbox" name="ocr_enabled" class="mt-1" data-saved-checked="{{ 'true' if ocr_enabled else 'false' }}" {% if ocr_enabled %}checked{% endif %}>
+      <span><strong>Optical character recognition (OCR)</strong><span class="block text-slate-600">Read text from scanned pages and images. On by default; uses more processing resources.</span></span>
+    </label>
+    <label class="block text-sm text-slate-700">
+      <strong>Docling timeout (seconds)</strong>
+      <span class="mt-1 block text-slate-600">Maximum wait for each parsing request. New requests use the saved value; the default is 300 seconds.</span>
+      <input type="number" name="timeout_seconds" min="30" max="3600" step="1" required value="{{ timeout_seconds }}" data-saved-value="{{ timeout_seconds }}" class="mt-2 w-32 rounded-md border border-slate-300 px-3 py-2">
+    </label>
+    {% if not gpu_available %}<p class="text-sm text-amber-800">Assign a GPU to Docling and redeploy to enable the options below. OCR remains available on CPU.</p>{% endif %}
+    <p class="text-sm text-slate-600">Enabling code or formula understanding downloads one shared 611 MiB model if it is not cached. Downloads survive upgrades; existing documents are not automatically reindexed.</p>
+    <div hx-get="/admin/ai/parsing/model-status" hx-trigger="load, every 5s" hx-target="this" hx-swap="innerHTML" role="status"></div>
+    {% for name, label, help in [
+      ('code', 'Code understanding', 'Extract code text and language from code blocks.'),
+      ('formula', 'Formula understanding', 'Convert detected equations to searchable text.')
+    ] %}
+    <label class="flex items-start gap-3 text-sm text-slate-700">
+      <input type="checkbox" name="{{ name }}" class="mt-1" data-saved-checked="{{ 'true' if choices[name] else 'false' }}" {% if choices[name] %}checked{% endif %} {% if not gpu_available %}disabled{% endif %}>
+      <span><strong>{{ label }}</strong><span class="block text-slate-600">{{ help }}</span></span>
+    </label>
+    {% endfor %}
+    <button type="submit" disabled class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none">Save parsing options</button>
+  </form>
+{% endif %}
+<script>
+  window.updateParsingSaveState = function (form) {
+    const checkboxChanged = Array.from(form.querySelectorAll('input[type="checkbox"]:not(:disabled)'))
+      .some(input => input.checked !== (input.dataset.savedChecked === 'true'));
+    const timeout = form.querySelector('input[name="timeout_seconds"]');
+    form.querySelector('button[type="submit"]').disabled = !(checkboxChanged || timeout.value !== timeout.dataset.savedValue);
+  };
+</script>

@@ -1,0 +1,7 @@
+deployment/**/*.sh text eol=lf
+scripts/setup/*.sh text eol=lf
+scripts/lifecycle.sh text eol=lf
+tests/test_setup_shell.sh text eol=lf
+tests/test_setup_linux.sh text eol=lf
+tests/test_setup_disk.sh text eol=lf
+shared/tokenizers/*.json -text

@@ -1,0 +1,91 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+
+{% block content %}
+<section class="space-y-6">
+  <div>
+    <p class="text-sm font-medium text-blue-700">Index visibility</p>
+    <h2 class="mt-1 text-3xl font-semibold tracking-tight">Index checker</h2>
+    <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+      Enter a filename to find every indexed file with that name, or enter a full host or runtime path to check one unique file.
+    </p>
+  </div>
+
+  <form method="get" action="/admin/index-checker" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+    <label for="index-query" class="block text-sm font-semibold text-slate-900">Filename or full path</label>
+    <div class="mt-2 flex flex-col gap-3 sm:flex-row">
+      <input id="index-query" name="q" value="{{ query }}" maxlength="4096" autocomplete="off" required
+             class="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+             placeholder="report.pdf or D:\Sources\Finance\report.pdf">
+      <button type="submit" class="rounded-md bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800">Check index</button>
+    </div>
+    <p class="mt-2 text-xs text-slate-500">Matching follows the configured source filesystem's case-sensitivity. Extracted text and vectors are never returned.</p>
+  </form>
+
+  {% if error %}
+  <div role="alert" class="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{{ error }}</div>
+  {% endif %}
+
+  {% if result %}
+  <section aria-live="polite" class="space-y-4">
+    <div class="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+      <div>
+        <h3 class="text-lg font-semibold text-slate-900">
+          {% if result.total %}{{ result.total }} matching indexed {{ "file" if result.total == 1 else "files" }}{% else %}Not present in the index{% endif %}
+        </h3>
+        <p class="mt-1 text-xs text-slate-500">
+          Interpreted as {{ "a filename" if result.lookup_kind == "filename" else "a full path" }}{% if result.lookup_kind == "path" %}: <span class="break-all font-mono">{{ result.normalized_query }}</span>{% endif %}
+        </p>
+      </div>
+      {% if result.items %}<p class="text-xs text-slate-500">Showing {{ result.first_item_number }}–{{ result.last_item_number }}</p>{% endif %}
+    </div>
+
+    {% if result.items %}
+    <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
+      <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+        <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <tr>
+            <th class="px-4 py-3 font-semibold">File</th>
+            <th class="px-4 py-3 font-semibold">Status</th>
+            <th class="px-4 py-3 font-semibold">Type</th>
+            <th class="px-4 py-3 font-semibold">Size</th>
+            <th class="px-4 py-3 font-semibold">Processed</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for item in result.items %}
+          <tr class="align-top">
+            <td class="px-4 py-4">
+              <p class="font-medium text-slate-900">{{ item.file_name }}</p>
+              <p class="mt-1 break-all font-mono text-xs text-slate-600">{{ item.file_path }}</p>
+              {% if item.folder_path %}<p class="mt-1 text-xs text-slate-500">Watched folder: {{ item.folder_path }}</p>{% endif %}
+            </td>
+            <td class="px-4 py-4"><span class="rounded-full px-2 py-1 text-xs font-medium {{ 'bg-emerald-100 text-emerald-800' if item.status == 'indexed' else 'bg-amber-100 text-amber-800' }}">{{ item.status | replace('_', ' ') | title }}</span></td>
+            <td class="px-4 py-4 text-slate-600">{{ item.mime_type or "Unknown" }}</td>
+            <td class="whitespace-nowrap px-4 py-4 text-slate-600">{{ item.file_size if item.file_size is not none else "Unknown" }}{% if item.file_size is not none %} bytes{% endif %}</td>
+            <td class="whitespace-nowrap px-4 py-4 text-slate-600">{{ item.processed_at or "Not yet" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if result.has_previous_page or result.has_next_page %}
+    <nav aria-label="Index checker result pages" class="flex items-center justify-between">
+      {% if result.has_previous_page %}<a href="/admin/index-checker?q={{ result.query | urlencode }}&page={{ result.page - 1 }}" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Previous</a>{% else %}<span></span>{% endif %}
+      <span class="text-xs text-slate-500">Page {{ result.page }}</span>
+      {% if result.has_next_page %}<a href="/admin/index-checker?q={{ result.query | urlencode }}&page={{ result.page + 1 }}" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Next</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <div class="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+      <p class="font-medium text-slate-700">No indexed document matched this lookup.</p>
+      <p class="mt-1 text-sm text-slate-500">The file may be absent, excluded, unsupported, awaiting processing, or recorded under a different path.</p>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

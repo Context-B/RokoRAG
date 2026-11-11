@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% block content %}
+<section id="direct-access-page" class="space-y-5">
+  <a href="/admin/chat-clients" class="underline">Chat clients</a>
+  <h1 class="text-xl font-semibold">Direct HTTPS access</h1>
+  {% if error %}<div role="alert" class="rounded border border-red-200 bg-red-50 p-4"><p>{{ error }}</p><a href="/admin/chat-clients/direct" class="underline">Reload direct-access settings</a></div>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <p>Connect an MCP client directly to RokoRAG. The client must reach this server and trust its HTTPS certificate.</p>
+  <section class="rounded border p-4 space-y-3">
+    <h2 class="font-semibold">Connection settings</h2>
+    {% if state %}
+    {% set toggle_draft = draft and draft.action == 'toggle' %}
+    {% set selected_enabled = draft.enabled == 'on' if toggle_draft else state.enabled %}
+    <form hx-post="/admin/chat-clients/direct" hx-target="body" data-unsaved="{{ 'true' if toggle_draft else 'false' }}" class="space-y-3 dirty-form">
+      <input type="hidden" name="action" value="toggle"><input type="hidden" name="revision" value="{{ state.revision }}">
+      <label><input type="checkbox" name="enabled" {% if selected_enabled %}checked{% endif %}> Enable direct HTTPS access</label>
+      <button data-save {% if not toggle_draft %}disabled{% endif %} class="rounded border p-2 disabled:opacity-50">Save access setting</button>
+    </form>
+    <div role="status" aria-live="polite"><strong id="direct-status-title">{{ access.title }}</strong><p id="direct-status-detail">{{ access.detail }}</p></div>
+    <button id="direct-refresh" type="button" class="rounded border p-2">Refresh status</button>
+    {% endif %}
+    {% if endpoint %}
+    <div><p class="font-semibold">MCP endpoint</p><code id="direct-url" class="block break-all select-text">{{ endpoint }}</code>
+    <p>Use this address in your MCP client.</p></div>
+    <button id="direct-copy" type="button" class="rounded border p-2">Copy URL</button><span id="direct-copy-status" role="status"></span>
+    {% endif %}
+  </section>
+  <section class="rounded border p-4 space-y-3">
+    <h2 class="font-semibold">Who can connect?</h2>
+    {% if identity_mode == 'native_single_user' %}
+    <p><strong>Single Windows user</strong> - You approve each client connection here. Connections use the Windows permissions of the Native app's account.</p>
+    {% elif identity_mode == 'entra' %}
+    <p><strong>Organizational sign-in (SSO)</strong> - Users connect their MCP client and sign in with their organizational account. Access follows their identity and permissions, regardless of which computer they use.</p>
+    <p>An administrator configures each application integration once. Users do not need an administrator to approve every desktop installation.</p>
+    {% elif identity_mode == 'okta' %}
+    <p>Okta chat identity is supported for the Claude tunnel only. Direct HTTPS access requires Single Windows user or Entra SSO.</p>
+    {% else %}<p>Chat identity mode is unavailable. Redeploy with the latest server release and the intended chat identity mode.</p>{% endif %}
+    <p><a href="/admin/chat-clients/identity?provider=direct" class="underline">View chat identity settings</a>. To change the identity mode, rerun server setup.</p>
+  </section>
+  {% if draft and not state %}<section class="rounded border p-4"><h2>Your unsaved entries</h2><p>{{ draft.name }}</p><pre class="whitespace-pre-wrap">{{ draft.callbacks }}</pre><p>{{ draft.entraClientId }}</p></section>{% endif %}
+  {% if state %}
+  {% if identity_mode == 'native_single_user' %}
+  <section class="rounded border p-4">
+    <h2 class="font-semibold">Connect a client</h2>
+    <p>Connect your client using the MCP endpoint above, then sign in to RokoRAG in the browser when prompted. No approval code is needed.</p>
+  </section>
+  <section class="rounded border p-4 space-y-3">
+    <h2 class="font-semibold">Authorized connections</h2>
+    <p>Revoke access to require a connection to be authorized again. Other connections keep working. These are client connections, not computer IP addresses.</p>
+    {% if legacy %}<p role="status">Older shared Direct HTTPS approval has been retired. Authorize each existing direct connection again. Claude tunnel and OpenAI approvals are unchanged.</p>{% endif %}
+    {% if connection_error %}<p role="alert">{{ connection_error }}</p><a href="/admin/chat-clients/direct" class="underline">Reload connections</a>
+    {% else %}
+    {% for connection in connections %}
+    <form hx-post="/admin/chat-clients/direct" hx-target="body" data-unsaved="{{ 'true' if connection.unsaved else 'false' }}" class="rounded border p-4 space-y-3 dirty-form">
+      <input type="hidden" name="connection_id" value="{{ connection.id }}">
+      <label class="block">Connection name<input name="name" value="{{ connection.name }}" maxlength="100" required class="block rounded border p-2"></label>
+      <p>Authorized: <time datetime="{{ connection.authorizedAt }}">{{ connection.authorizedAt }}</time></p>
+      <button data-save name="action" value="rename-connection" disabled class="rounded border p-2 disabled:opacity-50">Save name</button>
+      <button name="action" value="revoke-connection" formnovalidate class="rounded border p-2" onclick="return confirm('Revoke access for this connection? It will need approval again. Other connections will keep working.')">Revoke access</button>
+    </form>
+    {% else %}<p>No connections have been authorized.</p>{% endfor %}
+    {% endif %}
+  </section>
+  {% endif %}
+  <details class="rounded border p-4 space-y-3" {% if draft and draft.action == 'save-client' %}open{% endif %}>
+    <summary class="font-semibold cursor-pointer">Integration settings (advanced)</summary>
+    <p>Configure each client application once using the callback addresses supplied by that application. This is not a list of workstations: do not enter users' computer names or DHCP addresses.</p>
+    {% if identity_mode == 'entra' %}<p>Configure the direct-access Entra API application in <a href="/admin/chat-clients/identity?provider=direct" class="underline">chat identity settings</a>. Enter each client application's Entra UUID below and register its callbacks in Entra. Organizational consent policies still apply.</p>{% endif %}
+    <p>Callbacks must match exactly. HTTP is allowed only for explicit loopback IP addresses such as 127.0.0.1, which refer to the user's own computer. Allow changing loopback ports only if the application requires it. Editing an integration requires its connections to reconnect.</p>
+    {% for client in clients %}
+    <form hx-post="/admin/chat-clients/direct" hx-target="body" data-unsaved="{{ 'true' if client and client.unsaved else 'false' }}" class="rounded border p-4 space-y-3 dirty-form">
+      <input type="hidden" name="revision" value="{{ state.revision }}"><input type="hidden" name="client_id" value="{{ client.id if client else '' }}">
+      <label class="block">Application name<input name="name" value="{{ client.name if client else '' }}" maxlength="100" required class="block rounded border p-2"></label>
+      {% if identity_mode == 'entra' %}<label class="block">Entra client application UUID<input name="entraClientId" value="{{ client.entraClientId|default('') if client else '' }}" class="block rounded border p-2"></label>
+      {% else %}<input type="hidden" name="entraClientId" value="{{ client.entraClientId|default('') if client else '' }}">{% endif %}
+      <label class="block">Application callback addresses (one per line)<textarea name="callbacks" required class="block rounded border p-2 w-full">{{ client.redirectUris|join('\n') if client else '' }}</textarea></label>
+      <label><input type="checkbox" name="enabled" {% if not client or client.enabled %}checked{% endif %}> Enable this application</label>
+      <label class="block"><input type="checkbox" name="variablePort" {% if client and client.allowVariableLoopbackPort %}checked{% endif %}> Allow changing ports for this application's loopback callbacks</label>
+      <button data-save name="action" value="save-client" {% if not client or not client.unsaved %}disabled{% endif %} class="rounded border p-2 disabled:opacity-50">{{ 'Save integration' if client and client.id else 'Add integration' }}</button>
+      {% if client and client.id %}<button name="action" value="remove-client" formnovalidate class="rounded border p-2" onclick="return confirm('Remove this application integration? Its connections will lose access.')">Remove integration</button>{% endif %}
+    </form>
+    {% endfor %}
+  </details>
+  {% endif %}
+</section>
+<script src="/static/direct_mcp.js"></script>
+{% endblock %}

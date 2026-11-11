@@ -1,0 +1,144 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="/static/chat_clients.css">
+<header class="chat-actions"><a class="chat-action" href="/admin/chat-clients">← Chat clients</a>
+<h1 class="text-2xl font-semibold">{{ draft.name }}</h1><button type="button" class="chat-action" id="wizard-exit">Close</button></header>
+<p class="mt-3">{{ client_label }} Web or Desktop App through Cloudflare tunnel</p>
+<p>This prototype guides Single Windows user deployments. Enterprise SSO setup still needs validation in an enterprise environment.</p>
+<div id="claude-wizard" data-client="{{ client.id }}" data-step="{{ step }}" data-login-ready="{{ 'true' if login.ready else 'false' }}" class="wizard-layout">
+<section class="wizard-form">
+  <h2 class="text-xl font-semibold">{{ steps[step-1] }}</h2>
+  <div id="wizard-request-error" role="alert"></div>
+  {% if step == 1 and client.id %}<form hx-post="/admin/chat-clients/revoke" hx-target="#wizard-revoke-result" hx-confirm="Revoke {{ client_label }} access for all existing {{ client_label }} connectors? They will need to authorize again."><input type="hidden" name="provider" value="{{ client.provider }}"><input type="hidden" name="confirm" value="yes"><button class="chat-action chat-action-danger">Revoke {{ client_label }} access</button></form><div id="wizard-revoke-result" role="status"></div>{% endif %}
+  {% if error %}<p role="alert" data-wizard-save-error class="wizard-error">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% if step == 1 %}
+  <form id="wizard-save" hx-post="/admin/chat-clients" hx-target="body" class="space-y-4">
+    <input type="hidden" name="provider" value="{{ client.provider }}"><input type="hidden" name="id" value="{{ client.id }}">
+    <input type="hidden" name="credential" value="{{ client.credential_id ~ '|' ~ client.credential_endpoint if client.credential_id else 'new' }}">
+    <label class="block">Connection name<input name="name" required maxlength="120" value="{{ draft.name }}" class="block w-full border rounded p-2"></label>
+    <label class="block">Cloudflare tunnel ID<input name="tunnel_id" required value="{{ draft.tunnel_id }}" class="block w-full border rounded p-2"></label>
+    {% if client.credential_id %}
+    <label class="block">Saved token<input readonly value="***************" class="block w-full border rounded p-2"></label>
+    <button type="button" class="chat-action" id="replace-token">Replace token</button>
+    {% endif %}
+    <div id="token-editor" {% if client.credential_id %}hidden{% endif %}>
+      <label class="block">Tunnel token<input type="password" name="api_key" autocomplete="new-password" {% if not client.credential_id %}required{% endif %} class="block w-full border rounded p-2"></label>
+      <p id="token-state" role="status">Paste your Cloudflare tunnel token.</p>
+    </div>
+    <label class="block"><input name="enabled" type="checkbox" {% if client.enabled %}checked{% endif %}> Enable this connection</label>
+    <p>Saving changed settings requires verification again. Existing {{ client_label }} authorization is not revoked automatically.</p>
+    <button class="chat-action">Save and verify</button>
+  </form>
+  {% elif step == 2 %}
+  <p>Create or edit the published application route in Cloudflare using these settings.</p>
+  <table class="wizard-route-table"><thead><tr><th>Cloudflare field</th><th>Value</th></tr></thead><tbody>
+    <tr><td>Hostname</td><td>Your chosen subdomain and Cloudflare-managed domain{% if client.public_origin %}. Saved RokoRAG address: <strong>{{ client.public_origin }}</strong>{% endif %}.</td></tr>
+    <tr><td>Service type</td><td>HTTP</td></tr>
+    <tr><td>Service URL</td><td>{% with copy_value=service_address, copy_label='Copy service address' %}{% include 'admin/partials/copy_value.html' %}{% endwith %}</td></tr>
+    <tr><td>Path</td><td>{% with copy_value=route_filter, copy_label='Copy Path filter' %}{% include 'admin/partials/copy_value.html' %}{% endwith %}</td></tr>
+  </tbody></table>
+  <p><strong>Existing connection:</strong> replace your old Path filter with this complete value. It includes setup verification, Personal login callbacks, and Keycloak sign-in through this tunnel.</p>
+  <p>Save the route in Cloudflare, then verify its public address below. Next becomes available when all checks pass.</p>
+  <form id="wizard-save" data-saved-origin="{{ client.public_origin }}" hx-post="/admin/chat-clients/{{ client.id }}/wizard/address" hx-target="body" class="space-y-4">
+    <label class="block">Public address<input name="origin" type="url" required placeholder="Enter the HTTPS address you configured in Cloudflare" value="{{ draft.public_origin }}" class="block w-full border rounded p-2"></label>
+    <label class="block"><input type="checkbox" name="confirm" {% if draft.address_confirmed or (client.public_origin and draft.public_origin == client.public_origin) %}checked{% endif %}> I understand that changing the address may require existing {{ client_label }} connectors to authorize again.</label>
+    <button id="verify-address" class="chat-action">{{ 'Verify Public Address' if client.public_origin and draft.public_origin == client.public_origin else 'Save and verify public address' }}</button>
+  </form>
+  {% elif step == 3 %}
+  <p><strong>Existing connector:</strong> refresh its tools in {{ client_label }}, or make a request using it. When activity is detected, confirm that you initiated it. You do not need to recreate a working connector.</p>
+  {% if not login.ready %}
+  <h3 class="font-semibold">Check connection sign-in</h3>
+  <p role="status">{{ login.message }}</p>
+  <p>This affects new sign-ins. You can still verify an existing connection and finish setup after successful search and document tests.</p>
+  <p>Sign-in uses this connection's Cloudflare address. Check that its Path filter includes /identity/ and /personal/ as shown in step 2. Checking sign-in does not change the local server address or restart services.</p>
+  <form hx-post="/admin/chat-clients/{{ client.id }}/wizard/authorize" hx-target="body"><button class="chat-action chat-action-primary">Check sign-in</button></form>
+  <p>Wait for this check to pass before starting authorization in {{ client_label }}.</p>
+  {% else %}
+  {% if login.url %}<p><strong>RokoRAG sign-in address:</strong> <code>{{ login.url }}</code></p>{% endif %}
+  <p><strong>New connector:</strong> add this MCP address in {{ client_label }} and authorize access:</p>
+  {% with copy_value=client.public_origin ~ '/mcp', copy_label='Copy MCP URL' %}{% include 'admin/partials/copy_value.html' %}{% endwith %}
+  <p>Sign in to RokoRAG when {{ client_label }} opens the login page. An account with Personal approval authority can authorize this connection. You will return to {{ client_label }} automatically.</p>
+  <form hx-post="/admin/chat-clients/{{ client.id }}/wizard/authorize" hx-target="body"><button class="chat-action">Check again</button></form>
+  <p>Check again starts a new verification attempt. Existing {{ client_label }} access is retained.</p>
+  {% endif %}
+  {% else %}
+  {% if setup and setup.status == 'complete' %}
+  <p>Setup complete. Search and document delivery were observed, and you confirmed the expected document opened correctly.</p>
+  <a class="chat-action" href="/admin/chat-clients/{{ client.id }}/edit?step=finalize">Verify again</a>
+  {% else %}
+  <ol class="list-decimal pl-6 space-y-2">
+    <li><strong>Search in {{ client_label }}.</strong> Ask it to find a document you know is indexed.</li>
+    <li><strong>Open a document link.</strong> Click the original-document link in {{ client_label }}'s answer. If no link is shown, ask {{ client_label }} for the original document link.</li>
+    <li><strong>Confirm the document opened.</strong> Your browser reuses its RokoRAG sign-in. If it has no valid session, sign in and the document will open automatically.</li>
+  </ol>
+  <p id="document-next-action" role="status">Waiting for a search from this {{ client_label }} connection.</p>
+  <form hx-post="/admin/chat-clients/{{ client.id }}/wizard/complete" hx-target="body">
+    <label id="document-confirmation" class="block" hidden><input id="document-confirm" type="checkbox" name="confirm" required> {{ client_label }} found the expected document and its original opened correctly.</label>
+    <button id="wizard-complete" disabled class="chat-action">Finish setup</button>
+    <p id="finish-reason" role="status">Complete the search and open a matching document before finishing.</p>
+  </form>
+  {% endif %}
+  {% endif %}
+  {% if step >= 3 %}
+  <section id="activity-evidence" hidden aria-live="polite">
+    <p id="activity-summary"></p>
+    <button id="activity-review" type="button" class="chat-action">Confirm this request</button>
+  </section>
+  <dialog id="activity-dialog" aria-labelledby="activity-title" class="rounded p-6 max-w-lg">
+    <h2 id="activity-title" class="text-xl font-semibold">{{ client_label }} activity detected</h2>
+    <p id="activity-description" class="mt-3"></p>
+    <p id="activity-progress" role="status" aria-live="polite" class="mt-3"></p>
+    <p class="mt-3">Did you just make this request using the {{ client_label }} connector you are setting up?</p>
+    <div class="chat-actions mt-3">
+      <button id="activity-accept" type="button" class="chat-action">Yes, that was me</button>
+      <button id="activity-reject" type="button" class="chat-action">No, keep waiting</button>
+      <button id="activity-dismiss" type="button" class="chat-action">Decide later</button>
+    </div>
+    <p id="activity-error" role="alert"></p>
+  </dialog>
+  {% endif %}
+  <section class="wizard-checks" aria-live="polite"><h3 class="font-semibold">Verification results</h3><p id="verification-state">{{ 'Waiting for saved settings.' if not client.id else 'Checking current evidence…' }}</p><ul id="verification-checks"></ul><ul id="verification-events"></ul></section>
+  {% if client.id %}<details data-copy-group><summary class="font-semibold cursor-pointer">Technical details</summary>
+  <textarea id="wizard-log" data-copy-fallback readonly rows="10" aria-label="Connection diagnostics" style="width:100%;max-height:15em;line-height:1.5;overflow:auto;resize:none"></textarea>
+  <button id="wizard-copy" data-copy-value="" type="button" class="chat-action">Copy diagnostics</button><span data-copy-status role="status"></span></details>{% endif %}
+  <nav class="chat-actions mt-3">
+    <a class="chat-action" href="{{ '/admin/chat-clients/new' if step == 1 else '/admin/chat-clients/' ~ client.id ~ '/edit?step=' ~ ['connection','route','authorize'][step-2] }}">Back</a>
+    {% if step < 4 %}<button id="wizard-next" type="button" class="chat-action" disabled data-url="/admin/chat-clients/{{ client.id }}/edit?step={{ ['route','authorize','test'][step-1] }}">Next →</button>{% endif %}
+  </nav>
+</section>
+<aside class="wizard-help"><nav aria-label="Setup steps"><h2 class="font-semibold">Setup steps</h2><ol>
+{% for title in steps %}<li {% if loop.index == step %}aria-current="step"{% endif %}>
+{% if client.id and loop.index < step %}<a href="/admin/chat-clients/{{ client.id }}/edit?step={{ ['connection','route','authorize','test'][loop.index0] }}">{{ loop.index }}. {{ title }}</a>{% else %}{{ loop.index }}. {{ title }}{% endif %}</li>{% endfor %}</ol></nav>
+<section class="wizard-instructions"><p>Step {{ step }} of {{ steps|length }}</p><h2 class="text-lg font-semibold">{{ steps[step-1] }}</h2>
+{% if step == 1 %}
+<ol><li>In Cloudflare, go to <strong>Networking → Tunnels</strong>, then create or select a remotely managed tunnel.</li><li>Copy its tunnel ID into the field on the left.</li><li>Open the tunnel’s connector installation instructions. Copy only the token, not the whole installation command. Remove <code>cloudflared.exe service install</code> from the copied string.</li><li>Select Save and verify. RokoRAG runs the connector; you do not need to install another one.</li></ol>
+<p>Success means the connector established an authenticated connection to Cloudflare. The public hostname is configured in the next step.</p>
+<a class="chat-action" target="_blank" rel="noopener" href="https://dash.cloudflare.com/">Open Cloudflare ↗</a>
+{% elif step == 2 %}
+<ol><li>In Cloudflare, go to <strong>Networking → Tunnels</strong> and select the tunnel you connected.</li><li>Open <strong>Published application routes</strong>.</li><li>Add a route, or edit the existing route for your RokoRAG hostname.</li><li>Enter the hostname and service settings shown on the left.</li><li>In the <strong>Path</strong> field, paste the entire filter using <strong>Copy Path filter</strong>. Replace any existing expression.</li><li>Save the route in Cloudflare, then enter its HTTPS address on the left and run verification.</li></ol>
+<p>Route this hostname to the {{ client_label }} MCP service, not the console or Windows Native port. Keep the MCP and OAuth paths reachable without an additional Cloudflare Access browser login.</p>
+<a class="chat-action" target="_blank" rel="noopener" href="https://dash.cloudflare.com/">Open Cloudflare ↗</a>
+<h3 class="font-semibold mt-3">Verify the public address</h3>
+<ol><li>Enter the HTTPS address for the hostname you just configured in Cloudflare. Do not append <code>/mcp</code>.</li><li>Confirm and save a changed address, or select <strong>Verify Public Address</strong> to retry the saved address.</li><li>Wait for Native acknowledgement, public DNS, HTTPS routing, and OAuth discovery to pass before continuing.</li></ol>
+<p>If verification returns HTTP 404, check the route's hostname, service destination and complete Path filter. If those match, check that the updated MCP service has been deployed.</p>
+<p>The verification runs from RokoRAG’s environment. {{ client_label }}’s reachability is confirmed when its requests arrive in the next step.</p>
+{% elif step == 3 and not login.ready %}
+<p>Finish configuring public sign-in on the left before adding or reconnecting the connector in {{ client_label }}. This makes the Keycloak login page reachable through the existing tunnel.</p>
+{% elif step == 3 %}
+<p>RokoRAG listens for activity while this step is open. For an existing connector, refresh tools in {{ client_label }} or make a request, then confirm the detected activity here.</p>
+{% if client.provider == 'openai' %}
+<ol><li>In ChatGPT, open <strong>Plugins</strong>, select <strong>+</strong>, then <strong>Add custom MCP server</strong>.</li><li>Choose <strong>Server URL</strong> and paste the MCP URL shown on the left. Choose OAuth and dynamic registration if prompted. Review ChatGPT's trust warning before continuing.</li><li>Create the plugin and install it. Sign in on the RokoRAG login page. Authorization completes automatically and returns you to ChatGPT.</li></ol>
+{% else %}
+<ol><li>In Claude, open <strong>Settings → Customize</strong>, select <strong>Connectors</strong>, then press <strong>+ Add</strong> to add a custom connector.</li><li>Paste the MCP URL. Choose Sign in now and Register automatically where those options appear.</li><li>Sign in on the RokoRAG login page. Authorization completes automatically and returns you to Claude.</li></ol>
+{% endif %}
+<p>Next becomes available after a successful token exchange or your confirmation of a successful authenticated request. Search and document delivery are tested separately in the next step.</p>
+<p>If authorization expires or fails, reconnect the existing connector in {{ client_label }} and authorize again. Use Check again to start a fresh verification attempt. If no request arrives, we cannot yet identify whether the issue is {{ client_label }} or the public route.</p>
+{% else %}
+<ol><li>Use this {{ client_label }} connector to search for a known document.</li><li>Open the original-document link in {{ client_label }}'s answer.</li><li>The browser reuses its existing RokoRAG sign-in. If prompted, sign in and the document opens automatically.</li><li>Confirm the expected document opened, then select Finish setup.</li></ol>
+<p>Successful delivery alone cannot tell us that the document displayed correctly. Your confirmation completes the test.</p>
+{% endif %}
+<p>To correct settings, use Back. Changes invalidate the affected verification; saved credentials remain available.</p>
+</section></aside></div>
+  <script src="/static/chat_wizard.js?v=20261103-verification-evidence"></script>
+{% endblock %}

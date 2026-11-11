@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+
+ARG PYTHON_IMAGE=python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
+FROM ${PYTHON_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:${PATH}"
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock ./
+ARG FASTEMBED_EXTRA=fastembed-service
+RUN pip install --no-cache-dir uv==0.8.17 \
+    && uv sync --frozen --no-dev --no-install-project --extra ${FASTEMBED_EXTRA} \
+    && if [ "${FASTEMBED_EXTRA}" = "fastembed-gpu-service" ]; then \
+         for library in libcublasLt.so.12 libcublas.so.12 libnvrtc.so.12 libcurand.so.10 libcufft.so.11 libcudart.so.12 libcudnn.so.9; do \
+           find /app/.venv/lib -name "${library}" -print -quit | grep -q . || { echo "FastEmbed GPU image is missing ${library}" >&2; exit 1; }; \
+         done; \
+       fi
+
+COPY fastembed_service ./fastembed_service
+COPY shared ./shared
+
+EXPOSE 8020
+
+CMD ["uvicorn", "fastembed_service.main:app", "--host", "0.0.0.0", "--port", "8020", "--no-access-log"]

@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "models": {
+    "code-formula": {
+      "revision": "ecedbe111d15c2dc60bfd4a823cbe80127b58af4",
+      "directory": "docling-project--CodeFormulaV2",
+      "license": "CDLA-Permissive-2.0",
+      "runtime": "docling-slim==2.107.0",
+      "files": [
+        {
+          "path": "README.md",
+          "bytes": 1511,
+          "sha256": "684604c08aa8cc32b3d65049bc9794b57f3fc510953148ad3ba61d35f60bef9a",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/README.md"
+        },
+        {
+          "path": "added_tokens.json",
+          "bytes": 975,
+          "sha256": "002686b2efb9535c359458cd1121de8e1b58e67426a46e2bd4425843766a3a5e",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/added_tokens.json"
+        },
+        {
+          "path": "chat_template.json",
+          "bytes": 422,
+          "sha256": "c9d21553af689882ac89ad8e8412164662d1605f6595119664e85626df7be421",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/chat_template.json"
+        },
+        {
+          "path": "config.json",
+          "bytes": 2638,
+          "sha256": "98f55cfe07dd168f9fab1f1eec35f754b23631ea1a9a7c9759b1b7cb41ab76b1",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/config.json"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 169,
+          "sha256": "b17f1890b2b2baf172761c9c4d6eb956482ffa05964f357e67544ec998c9851f",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/generation_config.json"
+        },
+        {
+          "path": "model.safetensors",
+          "bytes": 630993616,
+          "sha256": "4b04e77af34c4e682a7ab1617628340d658f3c3dcd12456dd2a7fff805cf79d2",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/model.safetensors"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 486,
+          "sha256": "6cb6e36d6fcb88ca1502c4a26750715dc3e7dedddc9a8f17b27d8d167d1457e7",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/preprocessor_config.json"
+        },
+        {
+          "path": "processor_config.json",
+          "bytes": 68,
+          "sha256": "e7bff42da73ae9eec9042ef20e066e11f1ee20f025358ff79131e3c0fb549b46",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/processor_config.json"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 1071,
+          "sha256": "1b17e900a73384d256db6f1a7591fd0d95c09e6aede680022b047386b97afcba",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/special_tokens_map.json"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 7160031,
+          "sha256": "5ec5d3780a2e01b140cf34f023eb600263855a99aacdc3eb0f2600d7b1b4ac96",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/tokenizer.json"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 24952,
+          "sha256": "37a0e94be9c9ab5197b2188e61cf764bbc015f45261013881fe37bd2fe8599e6",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/tokenizer_config.json"
+        },
+        {
+          "path": "vocab.json",
+          "bytes": 1612747,
+          "sha256": "8922f7e91084b9862d270c16ce1027071214aa252a1567a4b410f952101005fc",
+          "url": "https://huggingface.co/docling-project/CodeFormulaV2/resolve/ecedbe111d15c2dc60bfd4a823cbe80127b58af4/vocab.json"
+        }
+      ]
+    },
+    "whisper-tiny": {
+      "revision": "65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9",
+      "directory": "whisper",
+      "license": "MIT",
+      "runtime": "openai-whisper==20250625",
+      "files": [
+        {
+          "path": "tiny.pt",
+          "bytes": 75572083,
+          "sha256": "65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9",
+          "url": "https://openaipublic.azureedge.net/main/whisper/models/65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9/tiny.pt"
+        }
+      ]
+    },
+    "rapidocr-latin": {
+      "revision": "v3.8.0",
+      "directory": "RapidOcr",
+      "runtime": "docling-slim==2.107.0; rapidocr==3.9.0",
+      "license": "Apache-2.0",
+      "license_source": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE",
+      "files": [
+        {
+          "path": "torch/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile.pth",
+          "bytes": 8987979,
+          "sha256": "caf8e0f2572a7dea2d901c7f50bd78fc310a4246a655d062b69f30258c15bf90",
+          "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.8.0/torch/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile.pth"
+        },
+        {
+          "path": "paddle/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile/latin_dict.txt",
+          "bytes": 468,
+          "sha256": "8e6d4e3629788c35c31f7e530287d6147b549bb7a265bd6708bb281134429e2c",
+          "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.8.0/paddle/PP-OCRv4/rec/latin_PP-OCRv3_rec_mobile/latin_dict.txt"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+
+{% block content %}
+<section class="space-y-6">
+  <a href="/admin/folders" class="text-sm font-medium text-blue-700 hover:underline">← Watched folders</a>
+  {% if error %}
+  <div class="rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">{{ error }}</div>
+  {% elif folder %}
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div><p class="text-sm font-medium text-blue-700">Folder index coverage</p><h2 class="mt-1 text-2xl font-semibold">{{ folder.display_name }}</h2><p class="mt-2 break-all font-mono text-sm text-slate-600">{{ folder.folder_path }}</p></div>
+    <a href="/admin/folders" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">Edit folder settings</a>
+  </div>
+  <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Owned indexed files</p><p class="mt-2 text-3xl font-semibold">{{ folder.indexed_files }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Include rules</p><p class="mt-2 text-3xl font-semibold">{{ folder.include_patterns | length }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Exclude rules</p><p class="mt-2 text-3xl font-semibold">{{ folder.exclude_patterns | length }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Filesystem identity</p><p class="mt-2 text-lg font-semibold {{ 'text-emerald-700' if folder.filesystem_device_id and folder.filesystem_directory_id else 'text-amber-700' }}">{{ "Recorded" if folder.filesystem_device_id and folder.filesystem_directory_id else "Required" }}</p><p class="mt-1 text-xs text-slate-500">Rechecked before and after every full inventory.</p></div>
+  </div>
+  <section class="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+    <div class="border-b border-slate-200 px-5 py-4"><h3 class="font-semibold">Files by extension</h3><p class="mt-1 text-sm text-slate-500">Durable indexed documents owned directly by this folder scope. Extracted text and vectors are never shown.</p></div>
+    {% if extensions %}
+    <table class="w-full text-left text-sm"><thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th class="px-5 py-3">Extension</th><th class="px-5 py-3 text-right">Files</th><th class="px-5 py-3 text-right">Share</th></tr></thead><tbody class="divide-y divide-slate-100">{% for item in extensions %}<tr><td class="px-5 py-3 font-mono">{{ item.extension }}</td><td class="px-5 py-3 text-right font-medium">{{ item.file_count }}</td><td class="px-5 py-3 text-right text-slate-500">{{ ((item.file_count / folder.indexed_files * 100) | round(1)) if folder.indexed_files else 0 }}%</td></tr>{% endfor %}</tbody></table>
+    {% else %}<p class="p-8 text-center text-sm text-slate-500">No indexed files are currently assigned to this folder.</p>{% endif %}
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="space-y-5">
+  <a class="underline" href="/">Back to Console</a>
+  <h1 class="text-xl font-semibold">HTTPS and certificates</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <section class="rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Current connection</h2>
+    {% if state.active %}
+    <p>HTTPS enabled for {{ state.active.hostname }} - {{ state.active.mode }}</p>
+    <ul>{% for name, label in url_labels.items() %}<li>{{ label }}: <a class="underline" href="{{ state.urls[name] }}">{{ state.urls[name] }}</a></li>{% endfor %}</ul>
+    {% else %}<p>HTTPS has not been enabled. Existing service addresses remain active.</p>{% endif %}
+    {% if state.certificate %}<p>Issuer: {{ state.certificate.issuer }}. Expires: {{ state.certificate.expires }}. {{ state.certificate.warning }}</p>{% endif %}
+    {% if state.certificate and state.certificate.renewal_error %}<p role="alert">Traefik reported an ACME issuance or renewal error in the last 24 hours. Check DNS credentials and validation connectivity; the existing certificate remains in use.</p>{% endif %}
+    {% if state.job %}<p role="status">{{ state.job.state }}: {{ state.job.message }}</p>{% endif %}
+    <a href="/admin/https" class="underline">Refresh status</a>
+  </section>
+  {% if not secure %}<p>Use server setup or the host CLI to configure HTTPS before accessing certificate management.</p>{% endif %}
+  <form hx-post="/admin/https" hx-target="body" hx-encoding="multipart/form-data" class="rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Certificate configuration</h2>
+    <input type="hidden" name="action" value="configure">
+    <label class="block">Hostname or IP address<input name="hostname" value="{{ profile.hostname }}" placeholder="rokorag.example.com" required class="block rounded border p-2 w-full"></label>
+    <label class="block">Certificate provisioning<select name="mode" id="https-mode" class="block rounded border p-2"><option value="acme" {% if profile.mode == 'acme' %}selected{% endif %}>ACME (Let's Encrypt)</option><option value="manual" {% if profile.mode == 'manual' %}selected{% endif %}>Provide my own certificate</option><option value="generated" {% if profile.mode == 'generated' %}selected{% endif %}>Generate a certificate for me (non-production)</option></select></label>
+    <fieldset id="generated-fields" class="space-y-3">
+      <label class="block">Certificate validity in days<input type="number" name="validity_days" min="1" max="36500" value="{{ profile.validity_days or 365 }}" required></label>
+      <p>Install the public local CA certificate on client machines. Replace the server certificate through these settings before it expires.</p>
+      <label class="block"><input type="checkbox" name="replace_ca"> Replace the local CA. I understand client machines will need to trust the new CA certificate.</label>
+    </fieldset>
+    <fieldset id="manual-fields" class="space-y-3">
+      <label class="block">Format<select name="format"><option value="pem">PEM certificate chain and private key</option><option value="pfx">PFX / PKCS#12</option></select></label>
+      <label class="block">Certificate chain or PFX<input type="file" name="certificate" class="block"></label>
+      <label class="block">Private key (PEM only)<input type="file" name="key" class="block"></label>
+      <label class="block">PFX or encrypted key password<input type="password" name="password" autocomplete="new-password" class="block rounded border p-2"></label>
+      <label class="block">Internal CA trust bundle (optional PEM)<input type="file" name="trust" class="block"></label>
+      <p>Upload the full chain. Customer IT must also install internal CA trust on employee devices.</p>
+    </fieldset>
+    <fieldset id="acme-fields" class="space-y-3">
+      <label class="block">Account email<input type="email" name="email" value="{{ profile.email }}" class="block rounded border p-2"></label>
+      <label class="block">Validation method<select name="challenge"><option value="http" {% if profile.challenge != 'cloudflare' %}selected{% endif %}>HTTP - public port 80</option><option value="cloudflare" {% if profile.challenge == 'cloudflare' %}selected{% endif %}>Cloudflare DNS - no inbound validation port</option></select></label>
+      <label class="block">Cloudflare DNS API token<input type="password" name="dns_token" autocomplete="new-password" class="block rounded border p-2"></label>
+      <label><input type="checkbox" name="staging" {% if profile.staging %}checked{% endif %}> Test with Let's Encrypt staging (cannot activate)</label>
+      <p>HTTP validation requires public DNS and inbound port 80. DNS validation requires a scoped DNS token, not a Cloudflare tunnel. Certificates renew automatically.</p>
+    </fieldset>
+    <button {% if not secure %}disabled{% endif %} class="rounded border px-4 py-2 disabled:opacity-50">Save pending configuration</button>
+  </form>
+  <script>(() => {const mode=document.getElementById('https-mode'); const update=()=>{for(const [id,value] of [['manual-fields','manual'],['acme-fields','acme'],['generated-fields','generated']]){const field=document.getElementById(id);field.hidden=mode.value!==value;field.disabled=field.hidden;}};mode.addEventListener('change',update);update();})();</script>
+  {% if state.pending %}
+  <section class="rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Validate and apply</h2>
+    <p>Pending hostname: {{ state.pending.hostname }}. Applying these settings updates the managed service addresses below.</p>
+    <ul>{% for name, label in url_labels.items() %}<li>{{ label }}: {{ state.proposed_urls[name] }}</li>{% endfor %}</ul>
+    <form hx-post="/admin/https" hx-target="body"><input type="hidden" name="action" value="validate"><button {% if not secure or state.job.state == 'running' %}disabled{% endif %} class="rounded border px-4 py-2 disabled:opacity-50">Validate configuration</button></form>
+    <form hx-post="/admin/https" hx-target="body" class="space-y-3"><input type="hidden" name="action" value="apply">
+      <label class="block"><input type="checkbox" name="confirm" required> Apply these addresses. Web access may briefly stop, and I may need to sign in again.</label>
+      <button {% if not secure or state.job.state != 'validated' or state.pending.staging %}disabled{% endif %} class="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">Apply HTTPS changes</button>
+    </form>
+  </section>
+  {% endif %}
+</section>
+{% endblock %}

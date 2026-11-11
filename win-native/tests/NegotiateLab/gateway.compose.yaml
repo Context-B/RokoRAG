@@ -1,0 +1,12 @@
+# Isolated Traefik forwarding experiment; no production networks or Docker socket.
+services:
+  gateway:
+    image: traefik:v3.7.11@sha256:5203c3f39ca70de6790d964624e042463ffbd57715bc82be155cf224c0dd5144
+    command:
+      - --entrypoints.lab.address=:18443
+      - --providers.file.filename=/etc/traefik/gateway.yml
+    ports:
+      - "18443:18443"
+    volumes:
+      - ./gateway.yml:/etc/traefik/gateway.yml:ro
+      - ./certs:/certs:ro

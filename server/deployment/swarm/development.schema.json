@@ -1,0 +1,512 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "ingress": {
+      "type": "object",
+      "description": "Host-managed HTTPS configuration. Use deploy.py https or Console HTTPS and certificates; private keys and tokens are never stored here.",
+      "additionalProperties": false,
+      "required": ["version", "hostname", "mode", "revision"],
+      "properties": {
+        "version": {"const": 1},
+        "hostname": {"type": "string"},
+        "identity_origin": {"type": "string", "format": "uri"},
+          "mode": {"enum": ["manual", "acme", "generated"]},
+          "validity_days": {"type": "integer", "minimum": 1, "maximum": 36500},
+        "revision": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+        "challenge": {"enum": ["http", "cloudflare"]},
+        "email": {"type": "string"},
+        "staging": {"type": "boolean"}
+      }
+    },
+    "wsl_runtime_sid": {
+      "type": "string",
+      "pattern": "^S-1-5-21-(\\d+-){3}\\d+$",
+      "description": "Windows account owning the WSL distribution; commands use its administrator-only local runtime task."
+    },
+    "image_repository_prefix": {
+      "type": "string",
+      "description": "Installation override for release-built image repositories, such as registry.example.com:5001/rokorag-dev. Preserves pinned digests and upstream third-party image locations."
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "_instructions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "docker_context": {
+      "description": "Docker context selecting the engine to deploy to. Check docker context ls if the engine cannot be reached. Changing this value does not move the installation to another engine.",
+      "type": "string"
+    },
+    "wsl_distribution": {
+      "description": "Windows-only direct Docker connection through this running WSL distribution and unix:///var/run/docker.sock. Overrides docker_context; select with deploy.py engine. Omit to use Docker contexts.",
+      "type": "string",
+      "minLength": 1
+    },
+    "insecure_local_development": {
+      "description": "Explicit selection of the legacy HTTP development profile. HTTPS activation sets this to false; false requires a validated ingress configuration. This does not change the application environment or other deployment security settings.",
+      "type": "boolean"
+    },
+    "native_agent": {
+      "description": "Whether to use the existing Native Agent trust boundary. If enabled, the host Native Agent must be available for protocol 2 enrollment. Disabling it does not install an alternative native implementation or remove existing services.",
+      "type": "boolean"
+    },
+    "observability": {
+      "description": "Whether to deploy the SigNoz services. If disabled, monitoring links may be unavailable. Disabling this option does not delete existing services or telemetry data.",
+      "type": "boolean"
+    },
+    "settings": {
+      "additionalProperties": false,
+      "properties": {
+        "BACKUPS_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "deprecated": true,
+          "description": "Legacy compatibility setting; ignored. Databasus and PostgreSQL backup prerequisites are always deployed, including when this is false. Remove this setting. Complete backup setup and recovery verification in docs/BACKUPS.md."
+        },
+        "BACKUPS_HTTPS_PORT": {
+          "type": "string",
+          "pattern": "[1-9][0-9]{3,4}",
+          "description": "HTTPS port for the dashboard Backups link (default 8445). Uses the existing server hostname, certificate and Console administrator session. Choose 1024–65535 excluding reserved ports 8082/8443 and other service ports; allow it through the server firewall. Databasus port 4005 stays private."
+        },
+        "BACKUPS_WAL_LIMIT_MB": {
+          "type": "string",
+          "pattern": "[1-9][0-9]{0,6}",
+          "description": "Maximum WAL retained by replication slots in MB (default 10240). Size for measured WAL production and available disk. Exceeding this limit can break PITR continuity; monitor slots and take a new full backup after a gap."
+        },
+        "APP_DEBUG_PORT": {
+          "description": "TCP listener port for App Debug. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "APP_DEBUG_WAIT_FOR_SERVER": {
+          "description": "Whether startup waits for a PyCharm debug server. Keep false for normal updates. If the service waits during startup, start the configured debug server or set this to false.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "APP_ENV": {
+          "description": "Runtime mode. Keep development for this Swarm profile; changing this value does not turn the stack into a production deployment.",
+          "enum": [
+            "development"
+          ],
+          "type": "string"
+        },
+        "APP_HOST_PORT": {
+          "description": "TCP listener port for App. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "APP_VERSION": {
+          "description": "Legacy image-tag fallback. The deploy app versions built images automatically; normally omit this setting and do not edit image hashes in deployment state.",
+          "type": "string"
+        },
+        "CONSOLE_DEBUG_PORT": {
+          "description": "TCP listener port for Console Debug. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "CONSOLE_DEBUG_WAIT_FOR_SERVER": {
+          "description": "Whether startup waits for a PyCharm debug server. Keep false for normal updates. If the service waits during startup, start the configured debug server or set this to false.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "CONSOLE_HOST_PORT": {
+          "description": "TCP listener port for Console. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "CONSOLE_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Console address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "CRAWL_PATH_CASE_SENSITIVE": {
+          "description": "Optional source path case-sensitivity override. Leave empty for the existing default. If paths match incorrectly, verify the source filesystem semantics before overriding it.",
+          "type": "string"
+        },
+        "DOCLING_HOST_PORT": {
+          "description": "TCP listener port for Docling. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "DOCLING_IMAGE": {
+          "description": "Optional upstream image override for Docling. Usually omit it to use the tested pinned image. If pulling fails, check registry access and the exact image reference; do not substitute an arbitrary latest version.",
+          "type": "string"
+        },
+        "FASTEMBED_HOST_PORT": {
+          "description": "TCP listener port for Fastembed. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "FASTEMBED_VOLUME_EXTERNAL": {
+          "description": "Legacy import compatibility setting. Swarm deployment always preserves the model volume as an external resource; changing this flag has no effect.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "FASTEMBED_VOLUME_NAME": {
+          "description": "Docker volume holding fastembed data. Keep the installed name. A new name selects different storage; it does not move or restore data. If data appears missing, inspect the original volume before changing anything.",
+          "type": "string"
+        },
+        "KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME": {
+          "description": "Initial Keycloak administrator username, not a password. On an existing database, changing it does not rename or recover an administrator. If login fails, check the selected realm and the existing Keycloak account before changing credentials.",
+          "type": "string"
+        },
+        "KEYCLOAK_HOST_PORT": {
+          "description": "TCP listener port for Keycloak. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "KEYCLOAK_IMAGE": {
+          "description": "Optional upstream image override for Keycloak. Usually omit it to use the tested pinned image. If pulling fails, check registry access and the exact image reference; do not substitute an arbitrary latest version.",
+          "type": "string"
+        },
+        "KEYCLOAK_MEMORY_LIMIT": {
+          "description": "Keycloak container memory limit, such as 1g. If Keycloak is killed for lack of memory, check Docker Desktop memory availability before increasing this limit.",
+          "type": "string"
+        },
+        "KEYCLOAK_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Keycloak address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "LITELLM_HOST_PORT": {
+          "description": "TCP listener port for Litellm. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "LITELLM_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Litellm address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "NATIVE_AGENT_CLIENT_MODE": {
+          "description": "Managed from the top-level native_agent option. When enabled the workload uses its private native proxy. If RPCs fail, check the Native Agent, role certificate maintenance and proxy health; do not bypass the proxy.",
+          "type": "string"
+        },
+        "OAUTH2_PROXY_COOKIE_SECURE": {
+          "description": "Whether the browser sends the session cookie only over HTTPS. Keep false for this explicit HTTP development profile. If sign-in loops, check that the cookie setting matches the public URL scheme.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "OAUTH2_PROXY_IMAGE": {
+          "description": "Optional upstream image override for Oauth2 Proxy. Usually omit it to use the tested pinned image. If pulling fails, check registry access and the exact image reference; do not substitute an arbitrary latest version.",
+          "type": "string"
+        },
+        "OAUTH2_PROXY_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Oauth2 Proxy address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "OAUTH2_PROXY_WHITELIST_DOMAINS": {
+          "description": "Comma-separated host:port destinations allowed after login. If a return URL is rejected, add only the exact intended destination and check its matching PUBLIC_URL. Do not use a wildcard to hide a configuration error.",
+          "type": "string"
+        },
+        "POSTGRES_DB": {
+          "description": "Application database name. Keep the installed name. If tables appear missing, verify the selected database and volume; changing this value does not migrate existing data.",
+          "type": "string"
+        },
+        "POSTGRES_HOST_PORT": {
+          "description": "TCP listener port for Postgres. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "POSTGRES_USER": {
+          "description": "PostgreSQL login used by the services. Keep the installed role. If authentication fails, verify the existing database role and its Swarm secret; editing this value does not create or rename a role.",
+          "type": "string"
+        },
+        "POSTGRES_VOLUME_EXTERNAL": {
+          "description": "Legacy import compatibility setting. Swarm deployment always preserves this volume as an external resource; edit POSTGRES_VOLUME_NAME only as part of an explicit data migration.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "POSTGRES_VOLUME_NAME": {
+          "description": "Docker volume holding postgres data. Keep the installed name. A new name selects different storage; it does not move or restore data. If data appears missing, inspect the original volume before changing anything.",
+          "type": "string"
+        },
+        "PYDEVD_PYCHARM_VERSION": {
+          "description": "Debugger package version installed in development images. If attachment fails after an IDE upgrade, match the version required by PyCharm and run update to rebuild affected images.",
+          "type": "string"
+        },
+        "SIGNOZ_CLICKHOUSE_VOLUME_NAME": {
+          "description": "Docker volume holding signoz clickhouse data. Keep the installed name. A new name selects different storage; it does not move or restore data. If data appears missing, inspect the original volume before changing anything.",
+          "type": "string"
+        },
+        "SIGNOZ_FLUENT_HOST_PORT": {
+          "description": "TCP listener port for Signoz Fluent. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "SIGNOZ_HOST_PORT": {
+          "description": "TCP listener port for Signoz. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "SIGNOZ_KEEPER_VOLUME_NAME": {
+          "description": "Docker volume holding signoz keeper data. Keep the installed name. A new name selects different storage; it does not move or restore data. If data appears missing, inspect the original volume before changing anything.",
+          "type": "string"
+        },
+        "SIGNOZ_OTLP_GRPC_HOST_PORT": {
+          "description": "TCP listener port for Signoz Otlp Grpc. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "SIGNOZ_OTLP_HTTP_HOST_PORT": {
+          "description": "TCP listener port for Signoz Otlp Http. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "SIGNOZ_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Signoz address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "SIGNOZ_USER_ROOT_EMAIL": {
+          "description": "SigNoz bootstrap administrator email. Changing this setting is not an account-recovery procedure for an already initialized SigNoz database. Use existing account management if login fails.",
+          "type": "string"
+        },
+        "SIGNOZ_USER_ROOT_ORG_NAME": {
+          "description": "Organization name used for SigNoz bootstrap. Keep the existing value after initialization; changing it does not rename an existing organization.",
+          "type": "string"
+        },
+        "STACK_NAME": {
+          "description": "Managed from the top-level stack setting. Do not add a second value here. Changing a stack name selects different Swarm resources and is not a rename operation.",
+          "type": "string"
+        },
+        "TRAEFIK_DASHBOARD_ENABLED": {
+          "description": "Whether the Traefik dashboard route is enabled. A 404 is expected when false. Enable only when you need the dashboard, then run update.",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string"
+        },
+        "TRAEFIK_DASHBOARD_PORT": {
+          "description": "TCP listener port for Traefik Dashboard. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings.",
+          "pattern": "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])",
+          "type": "string"
+        },
+        "TRAEFIK_DASHBOARD_PUBLIC_URL": {
+          "description": "Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Traefik Dashboard address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser.",
+          "type": "string"
+        },
+        "SCAN_SUBMISSION_CONCURRENCY": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "default": "64",
+          "description": "Direct scan consumer capacity; independent of file processing activity capacity."
+        },
+        "SCAN_BUFFER_RECORDS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "default": "1000",
+          "description": "Direct scan consumer capacity; independent of file processing activity capacity."
+        },
+        "SCAN_BUFFER_BYTES": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "default": "4194304",
+          "description": "Direct scan consumer capacity; independent of file processing activity capacity."
+        },
+        "RABBITMQ_USER": {
+          "type": "string",
+          "default": "rokorag",
+          "pattern": "^[A-Za-z0-9_.-]+$",
+          "description": "Development RabbitMQ user. Password uses the existing protected database secret."
+        },
+        "PIPELINE_QUEUE_COUNT": {
+          "type": "string",
+          "default": "4",
+          "pattern": "^(?:[4-9]|[1-5][0-9]|6[0-4])$",
+          "description": "Path-hashed queues and Swarm runner replicas, 4\u201364 (default 4). Empty and stop the backlog before changing."
+        },
+        "PIPELINE_BUFFER_BYTES": {
+          "type": "string",
+          "default": "4194304",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Maximum bounded chunk plus estimated vector bytes per runner."
+        },
+        "DOCLING_ARTIFACT_BYTES": {
+          "type": "string",
+          "default": "1073741824",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Maximum temporary parser response bytes per active file; not Docling internal RAM."
+        },
+        "DOCLING_TIMEOUT_SECONDS": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "default": "300",
+          "description": "Runner HTTP timeout for synchronous Docling conversion; timed-out tasks retry inline."
+        },
+        "INDEXING_EXCLUDE_PATTERNS": {
+          "type": "string",
+          "description": "JSON array of global indexing exclusion globs, combined with folder exclusions. Use [] to disable global exclusions. Delivered as a versioned Docker config; no image rebuild needed for pattern changes."
+        },
+        "DOCLING_GPU_UUID": {
+          "type": "string",
+          "pattern": "(?:GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?",
+          "description": "Intended GPU for DOCLING. Use deploy.py gpu to select by model and memory; empty selects CPU. Docling selection enables CUDA and requires the NVIDIA default Docker runtime; FastEmbed selects the CPU or GPU image automatically from its saved GPU choice."
+        },
+        "FASTEMBED_GPU_UUID": {
+          "type": "string",
+          "pattern": "(?:GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?",
+          "description": "Intended GPU for FASTEMBED. Use deploy.py gpu to select by model and memory; empty selects CPU. Docling selection enables CUDA and requires the NVIDIA default Docker runtime; FastEmbed selects the CPU or GPU image automatically from its saved GPU choice."
+        },
+        "PARSING_CONCURRENCY": {
+          "type": "string",
+          "pattern": "^(?:[1-9]|[1-5][0-9]|6[0-4])$",
+          "description": "Total stage processors across replicas (at most 4 workers per replica), 1\u201364 (default 1), limited by PIPELINE_QUEUE_COUNT. Configure during interactive deployment; --yes keeps saved choices."
+        },
+        "EMBEDDING_CONCURRENCY": {
+          "type": "string",
+          "pattern": "^(?:[1-9]|[1-5][0-9]|6[0-4])$",
+          "description": "Total stage processors across replicas (at most 4 workers per replica), 1\u201364 (default 1), limited by PIPELINE_QUEUE_COUNT. Configure during interactive deployment; --yes keeps saved choices."
+        },
+        "MCP_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "description": "Deploy authorized internal MCP search. Requires Native pairing; deployment configures Native authorization and its issuer. No MCP host port is published."
+        },
+        "MCP_DOCUMENT_AUTHZ_STUB": {
+          "type": "string",
+          "enum": [
+            "false"
+          ],
+          "default": "false",
+          "description": "Must remain false. Every deployment requires Native authentication and file-permission checks; the former allow-all development bypass has been removed."
+        },
+        "ROKORAG_SEARCH_TRACE": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "default": "true",
+          "description": "Temporary development search diagnostics: log queries, candidate passages, Native authorization details and MCP results. Set false and redeploy to disable. Credentials are excluded."
+        },
+        "MCP_AUTH_MODE": {
+          "type": "string",
+          "enum": [
+            "native_single_user",
+            "local_ad",
+            "entra"
+          ],
+          "description": "Authorization is required. Native single-user is implemented; local_ad and entra are To Be Implemented and rejected by deployment."
+        },
+        "MCP_IDENTITY_MODE": {
+          "type": "string",
+          "enum": [
+            "native_single_user",
+            "entra",
+            "okta"
+          ],
+          "description": "Deployment-owned chat identity policy for both ChatGPT and Claude. Interactive deployment asks and defaults to the saved value; switching to single Windows user requires security confirmation. Entra obtains the user's on-premises AD SID through Graph; legacy Claude-only Okta reads the AD SID from a configured user-profile attribute. Configure the provider in Chat Clients before enterprise use."
+        },
+        "ROKORAG_CHAT_LOCAL_PORT": {
+          "type": "string",
+          "default": "7447",
+          "description": "Native loopback OAuth listener, configured through pairing by RokoRAG deployment."
+        },
+        "MCP_OPENAI_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "default": "true",
+          "description": "Enable the existing OpenAI MCP tunnel instance."
+        },
+        "MCP_CLAUDE_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "default": "false",
+          "description": "Legacy setting. Claude enablement is now managed by its saved Chat clients connection; MCP_ENABLED remains the global gate."
+        },
+        "ROKORAG_CLAUDE_ORIGIN": {
+          "type": "string",
+          "description": "Legacy origin default. Use Finalize Tunnel in Chat clients to set the authoritative public HTTPS origin."
+        },
+        "ROKORAG_CLAUDE_LOCAL_PORT": {
+          "type": "string",
+          "default": "7448",
+          "description": "Separate Native loopback listener for Claude OAuth."
+        },
+        "ROKORAG_WINDOWS_AUTH_URL": {
+          "type": "string",
+          "description": "Optional Native HTTPS /auth/windows/token URL for Windows MCPB authentication. Empty disables the listener."
+        },
+        "ROKORAG_WINDOWS_AUTH_PROVIDER": {
+          "type": "string", "enum": ["direct", "claude"], "default": "direct",
+          "description": "MCP connection allowed to use Windows sessions."
+        },
+        "ROKORAG_WINDOWS_AUTH_BIND": {
+          "type": "string", "default": "0.0.0.0",
+          "description": "Windows Native listener bind IP."
+        },
+        "ROKORAG_WINDOWS_AUTH_PORT": {
+          "type": "string", "default": "7451",
+          "description": "Separate Native Windows authentication TCP port."
+        },
+        "ROKORAG_WINDOWS_AUTH_CERTIFICATE": {
+          "type": "string", "description": "Absolute Windows path to the Native authentication PEM certificate."
+        },
+        "ROKORAG_WINDOWS_AUTH_KEY": {
+          "type": "string", "description": "Absolute Windows path to its PEM private key; restrict access to the Native service account."
+        },
+        "DOCLING_AUDIO_ENABLED": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false"
+          ],
+          "description": "Enable optional audio transcription service and persistent Whisper tiny model download."
+        },
+        "DOCLING_CPU_IMAGE": {
+          "type": "string",
+          "description": "Reviewed CPU Docling upstream override; requires a matching custom release."
+        }
+      },
+      "type": "object"
+    },
+    "stack": {
+      "description": "Swarm installation name. Keep rokorag for this installation. If resources appear missing, check the selected stack. Use a separate settings file for a new installation; do not rename the current one by editing this value.",
+      "type": "string"
+    },
+    "version": {
+      "description": "Settings file format version. Keep 1; this is not the application version.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "version",
+    "stack",
+    "docker_context",
+    "observability",
+    "native_agent",
+    "insecure_local_development",
+    "settings"
+  ],
+  "title": "RokoRAG development settings",
+  "type": "object"
+}

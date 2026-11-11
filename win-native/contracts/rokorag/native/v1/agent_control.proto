@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Context B LLC
+
+syntax = "proto3";
+
+package rokorag.native.v1;
+
+option csharp_namespace = "RokoRAG.Native.V1";
+
+import "rokorag/native/v1/common.proto";
+
+service AgentControl {
+  rpc GetAgentInfo(Empty) returns (AgentInfo);
+  rpc ListSources(ListSourcesRequest) returns (ListSourcesResponse);
+  rpc GetSource(GetSourceRequest) returns (SourceDescriptor);
+  rpc WatchSourceState(WatchSourceStateRequest) returns (stream SourceDescriptor);
+}
+
+message ListSourcesRequest {
+  bool include_removed = 1;
+}
+
+message ListSourcesResponse {
+  repeated SourceDescriptor sources = 1;
+}
+
+message GetSourceRequest {
+  string source_id = 1;
+}
+
+message WatchSourceStateRequest {
+  repeated string source_ids = 1;
+}
+

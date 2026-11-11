@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% if error %}<p class="text-sm text-red-800" role="alert">{{ error }}</p>{% endif %}
+{% if preview %}
+<p class="font-medium text-slate-800">{{ preview.summary }}</p>
+<p class="mt-2 text-sm text-slate-600">Next five scheduled times:</p>
+<ul class="mt-1 text-sm text-slate-600">{% for time in preview.next_runs %}<li>{{ time }}</li>{% endfor %}</ul>
+{% if preview.warning %}<p role="status" class="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900"><strong>Frequent Sync schedule:</strong> {{ preview.warning }}</p>{% endif %}
+{% endif %}

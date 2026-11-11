@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% if error %}<p class="text-red-700">{{ error }}</p>{% endif %}
+<p class="mb-3 text-sm text-slate-500">Queued tasks and deliveries still being processed. Bytes measure task messages, not source files. Throughput is the recent acknowledgement rate expressed as tasks per minute, including skipped and failed tasks. Automatic native event ingestion is disabled in this experiment.</p>
+<table class="w-full text-left text-sm">
+  <thead><tr><th>Queue</th><th>Waiting</th><th>In progress</th><th>Message bytes</th><th>Throughput (tasks/min)</th></tr></thead>
+  <tbody>{% for item in items %}<tr>
+    <td>{{ item.name }}</td><td>{{ item.messages_ready }}</td><td>{{ item.messages_unacknowledged }}</td>
+    <td>{{ item.message_bytes }}</td><td>{{ "%.1f" | format(item.ack_rate * 60) }}</td>
+  </tr>{% endfor %}</tbody>
+</table>

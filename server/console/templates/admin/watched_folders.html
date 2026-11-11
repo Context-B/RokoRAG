@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+
+{% block content %}
+<section class="space-y-6">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <p class="text-sm font-medium text-blue-700">Index coverage</p>
+      <h2 class="mt-1 text-2xl font-semibold tracking-tight">Watched folders</h2>
+      <p class="mt-2 max-w-3xl text-sm text-slate-600">
+        Manage file locations, watched folders, and include/exclude rules. Start and monitor jobs on the Indexing page.
+      </p>
+    </div>
+    <a href="/admin/indexing" class="text-sm font-medium text-blue-700 hover:underline">Open Indexing →</a>
+    <button type="button" hx-get="/admin/storage-sources/new" hx-target="#storage-source-dialog-host" hx-swap="innerHTML" class="shrink-0 rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600">Add location</button>
+  </div>
+
+  <section class="space-y-4">
+    <div class="rounded-lg border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-950">
+      <p class="font-semibold">Available locations</p>
+      <p class="mt-1 text-xs leading-5 text-blue-800">Configure drives, shares, or paths from which watched folders can be selected. Adding or enabling a location does not index its contents; only watched folders you select and enable can be indexed.</p>
+      {% if discovery_error %}<p class="mt-2 text-xs font-medium text-amber-800">{{ discovery_error }}</p>{% endif %}
+    </div>
+    <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">Refresh sources</button>
+    <div id="storage-source-list" hx-get="/admin/storage-sources/list" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":45000}' class="space-y-5">
+      <p data-locations-loading role="status" class="rounded-md bg-blue-50 p-4 text-sm text-blue-900">Loading locations and checking the Native Agent connection… You can continue using the page while this completes.</p>
+    </div>
+  </section>
+
+</section>
+<div id="folder-dialog-host"></div>
+{% if edit_folder %}<div hx-get="/admin/folders/{{ edit_folder }}/edit" hx-trigger="load" hx-target="#folder-dialog-host" hx-swap="innerHTML"></div>{% endif %}
+<div id="storage-source-dialog-host"></div>
+<dialog id="location-connectivity-dialog" aria-labelledby="location-connectivity-title" class="w-[min(32rem,calc(100%-2rem))] rounded-xl border border-blue-200 bg-white p-0 shadow-2xl backdrop:bg-slate-950/40">
+  <div class="p-6">
+    <h3 id="location-connectivity-title" class="text-lg font-semibold text-slate-950">Checking connectivity</h3>
+    <p id="location-connectivity-message" role="status" aria-live="polite" class="mt-3 text-sm leading-6 text-slate-700"></p>
+    <p class="mt-3 text-sm text-slate-600">Only enabled watched folders already selected within this location will sync. Enabling the location does not select the whole drive or share for indexing.</p>
+    <div class="mt-5 flex justify-end"><button id="location-connectivity-close" type="button" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Close</button></div>
+  </div>
+</dialog>
+<div id="folder-status-poll" hx-get="/admin/storage-sources/status" hx-trigger="every 10s [!document.querySelector('#storage-source-list [data-locations-loading]')]" hx-sync="this:drop" hx-swap="none"></div>
+<script src="/static/watched-folder-status.js"></script>
+<script src="/static/location-connectivity.js"></script>
+{% endblock %}

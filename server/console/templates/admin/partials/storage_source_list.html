@@ -1,0 +1,39 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+    <div id="storage-source-list" class="space-y-5" hx-get="/admin/storage-sources/list" hx-trigger="sourcesChanged from:body" hx-swap="outerHTML">
+      {% include 'admin/partials/storage_connection_status.html' %}
+      {% if source_message %}<p role="status" class="rounded-md bg-blue-50 p-4 text-sm text-blue-900">{{ source_message }}</p>{% endif %}
+      {% if source_error or discovery_error %}<p role="alert" class="rounded-md bg-red-50 p-4 text-sm text-red-900">{{ source_error or discovery_error }}</p>{% endif %}
+      {% if credential_authorization %}
+      <dialog open aria-labelledby="credential-title" class="fixed inset-0 z-50 m-auto w-[min(32rem,calc(100%-2rem))] rounded-xl border border-blue-200 bg-white p-0 shadow-2xl backdrop:bg-slate-950/40">
+        <div class="p-6">
+          <h3 id="credential-title" class="text-lg font-semibold text-slate-950">Credentials required</h3>
+          <p class="mt-2 text-sm leading-6 text-slate-600">The Native Agent could not authenticate to this share. Open its protected Windows credential dialog to continue. RokoRAG will not receive the username or password.</p>
+          <div class="mt-5 flex flex-wrap justify-end gap-3">
+            <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancel</button>
+            <a href="{{ credential_authorization.launchUri }}" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Open Native Agent</a>
+          </div>
+          <p class="mt-4 text-xs text-slate-500">This request expires at {{ credential_authorization.expiresAt }}.</p>
+        </div>
+      </dialog>
+      <div class="hidden" hx-get="/admin/storage-sources/{{ credential_authorization.source_id }}/credential-authorizations/{{ credential_authorization.requestId }}?revision={{ credential_authorization.revision }}" hx-trigger="every 2s" hx-target="#storage-source-list" hx-swap="outerHTML"></div>
+      {% endif %}
+      {% for source in sources %}
+      <article id="location-{{ source.source_id }}" class="overflow-hidden rounded-lg border border-blue-200 bg-white shadow-sm">
+        <header class="flex flex-col gap-4 border-b border-blue-200 bg-blue-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold uppercase tracking-wide text-blue-700">Location</p>
+            <div class="mt-1 flex flex-wrap items-center gap-2"><h3 class="font-semibold text-slate-950">{{ source.display_name }}</h3>{% include 'admin/partials/storage_source_status.html' %}<span class="text-xs text-slate-500">Read-only · {{ "Native Agent" if source.is_native else "Legacy Docker source" if source.lifecycle == 'Disconnected' else "Docker mount" }}</span></div>
+            <p class="mt-1 text-xs text-slate-500"><span class="font-medium text-slate-700">{{ source.type_label }}:</span> <span class="break-all font-mono">{{ source.source_location or 'Location not supplied' }}</span></p>
+            <p id="source-health-{{ source.source_id }}" data-folder-live class="mt-2 text-xs text-amber-800">{{ source.health_message or ('The Native Agent could not verify access. Check the path and Agent connection, then retry.' if source.lifecycle == 'Disconnected' else '') }}</p>
+          </div>
+{% include 'admin/partials/storage_source_actions.html' %}
+        </header>
+        <div id="source-guidance-{{ source.source_id }}" data-folder-live>{% if not source.can_browse %}<p class="px-5 py-4 text-sm text-slate-600">{{ 'Check the status above and retry connectivity to resume syncing selected watched folders.' if source.lifecycle == 'Disconnected' else 'Enable this location to check access and select watched folders. Enabling it alone does not index the location.' }}</p>{% endif %}</div>
+        <section id="folder-list-{{ source.source_id }}" hx-get="/admin/folders/list?source_id={{ source.source_id | urlencode }}" hx-trigger="load, foldersChanged from:body" hx-swap="innerHTML" class="min-h-28">
+          <p class="p-6 text-sm text-slate-500">Loading watched folders…</p>
+        </section>
+      </article>
+      {% else %}<div class="rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">No file locations are configured.</div>{% endfor %}
+    </div>

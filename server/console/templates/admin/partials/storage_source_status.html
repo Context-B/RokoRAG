@@ -1,0 +1,5 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% set connection_status = 'Checking connectivity' if source.lifecycle == 'Pending' else 'Connected' if source.health_status == 'healthy' else 'Connection issue' if source.lifecycle in ['Failed', 'Disconnected'] else 'Disabled' if source.lifecycle == 'Inactive' else 'Status unavailable' %}
+<span id="source-status-{{ source.source_id }}" data-folder-live data-connection-status="{{ connection_status }}" class="rounded-full px-2 py-0.5 text-xs {{ 'bg-red-100 text-red-800' if connection_status == 'Connection issue' else 'bg-amber-100 text-amber-900' if connection_status == 'Checking connectivity' else 'bg-emerald-100 text-emerald-800' if connection_status == 'Connected' else 'bg-slate-200 text-slate-700' }}">Status: {{ connection_status }}</span>

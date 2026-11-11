@@ -1,0 +1,106 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% if error %}
+<div class="m-5 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ error }}</div>
+{% else %}
+<div class="border-b border-slate-200 px-5 py-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h3 class="font-semibold">Bifrost model deployments</h3>
+      <p class="mt-1 text-sm text-slate-500">
+        {{ models|length }} configured deployment{% if models|length != 1 %}s{% endif %} available for embeddings and future AI processing tasks.
+      </p>
+    </div>
+    <button
+      type="button"
+      hx-get="/admin/ai/models/new"
+      hx-target="#model-editor"
+      hx-swap="innerHTML"
+      class="rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-slate-700">
+      Add model
+    </button>
+  </div>
+</div>
+
+{% if models %}
+<div class="overflow-x-auto">
+  <table class="w-full text-left text-sm">
+    <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+      <tr>
+        <th class="px-5 py-3 font-medium">Provider model</th>
+        <th class="px-5 py-3 font-medium">Provider connection</th>
+        <th class="px-5 py-3 font-medium">Applicability</th>
+        <th class="px-5 py-3 font-medium">Status</th>
+        <th class="px-5 py-3"><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for model in models %}
+      <tr class="hover:bg-slate-50">
+        <td class="px-5 py-4">
+          <div class="font-medium text-slate-900">{{ model.provider }}/{{ model.provider_model_name }}</div>
+          <div class="mt-1 break-all font-mono text-xs text-slate-500">{{ model.model_id }}</div>
+          {% if model.model_id in used_model_ids %}<div class="mt-1 text-xs font-medium text-blue-700">Used by embedding profile</div>{% endif %}
+        </td>
+        <td class="px-5 py-4 text-slate-600">
+          <p class="text-xs text-slate-500">
+            {% if model.source_id %}<a class="text-blue-700 underline" href="/admin/ai?tab=providers#connection-{{ model.source_id }}">{{ model.source_name }}</a>
+            {% else %}{{ model.source_name }}{% endif %}
+          </p>
+        </td>
+        <td class="px-5 py-4">
+          <span class="inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">{{ model.purpose_label }}</span>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-slate-500">{{ model.applicability_summary }}</p>
+          {% if model.capability_labels %}
+          <div class="mt-2 flex max-w-sm flex-wrap gap-1.5">
+            {% for capability in model.capability_labels %}
+            <span class="rounded bg-slate-100 px-2 py-1 text-xs text-slate-600">{{ capability }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </td>
+        <td class="px-5 py-4">
+          <p class="mb-2 text-xs">Configuration: {{ model.sync_state }}</p>
+          {% if model.obsolete %}
+          <p class="text-xs text-amber-800">Obsolete Bifrost record. Delete it to remove the stored deployment.</p>
+          {% elif model.sync_state != 'applied' %}<button hx-post="/admin/ai/models/{{ model.model_id }}/retry" hx-target="#model-sources" class="text-blue-700">Retry application</button>{% endif %}
+          {% if not model.obsolete %}
+          {% if model.is_active %}
+          <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">Active</span>
+          {% else %}
+          <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Disabled</span>
+          {% endif %}
+          {% endif %}
+        </td>
+        <td class="px-5 py-4 text-right">
+          {% if not model.obsolete %}
+          <button
+            type="button"
+            hx-get="/admin/ai/models/{{ model.model_id }}/edit"
+            hx-target="#model-editor"
+            hx-swap="innerHTML"
+            class="font-medium text-blue-700 hover:text-blue-900">
+            Edit
+          </button>
+          {% endif %}
+          <button type="button" hx-post="/admin/ai/models/{{ model.model_id }}/delete"
+            hx-target="#model-editor" hx-swap="innerHTML"
+            hx-confirm="Delete deployment {{ model.provider_model_name }} ({{ model.model_id }})?"
+            {% if model.model_id in used_model_ids %}disabled title="Clear or replace the embedding selection before deleting this model."{% endif %}
+            class="ml-3 font-medium text-red-700 disabled:opacity-50">Delete</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="px-6 py-14 text-center">
+  <h4 class="font-medium text-slate-900">No Bifrost models configured</h4>
+  <p class="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">
+    Add a deployment here before assigning a cloud embedding, vision, reranking, or generative model.
+  </p>
+</div>
+{% endif %}
+{% endif %}

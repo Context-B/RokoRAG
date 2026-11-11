@@ -1,0 +1,12 @@
+apiVersion: v1alpha1
+kind: Installation
+metadata:
+  name: rokorag-signoz
+spec:
+  deployment:
+    flavor: compose
+    mode: docker
+  metastore:
+    kind: sqlite
+  telemetrykeeper:
+    kind: clickhousekeeper

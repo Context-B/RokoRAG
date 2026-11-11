@@ -1,0 +1,32 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% if error %}
+<p class="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">{{ error }}</p>
+{% elif folders %}
+<ul role="group" class="space-y-1 border-l border-slate-200 pl-4">
+  {% for folder in folders %}
+  <li role="treeitem" aria-expanded="false">
+    <div class="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-slate-100">
+      <button
+        type="button"
+        aria-label="Show folders beneath {{ folder.display_name }}"
+        title="Show subfolders"
+        hx-get="/admin/folders/tree?source_id={{ source_id | urlencode }}&parent={{ folder.relative_path | urlencode }}"
+        hx-target="#folder-tree-{{ folder.node_id }}"
+        hx-swap="innerHTML"
+        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-slate-900">›</button>
+      <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+        <input type="radio" name="folder_path" value="{{ folder.relative_path }}" {% if selected_path == folder.relative_path %}checked{% endif %} required>
+        <span aria-hidden="true">📁</span>
+        <span class="truncate text-sm text-slate-800">{{ folder.display_name }}</span>
+        <span class="ml-auto hidden truncate font-mono text-xs text-slate-400 sm:block">{{ folder.relative_path }}</span>
+      </label>
+    </div>
+    <div id="folder-tree-{{ folder.node_id }}" class="ml-3"></div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="px-3 py-2 text-xs text-slate-500">No subfolders are available here.</p>
+{% endif %}

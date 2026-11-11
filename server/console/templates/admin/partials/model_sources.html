@@ -1,0 +1,45 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="space-y-4 p-6">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h3 class="text-lg font-semibold">AI Providers</h3>
+      <p class="mt-1 text-sm text-slate-600">Manage the providers your models use. API keys are stored securely by the Native App.</p>
+    </div>
+    <button id="add-provider" type="button" hx-get="/admin/ai/sources/new" hx-target="#model-sources"
+      class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white">Add Provider</button>
+  </div>
+  {% if message %}<p role="status" class="rounded bg-green-50 p-3 text-green-800">{{ message }}</p>{% endif %}
+  {% if error and not editing %}<p role="alert" class="rounded bg-red-50 p-3 text-red-800">{{ error }}</p>{% endif %}
+  {% if sources %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead class="bg-slate-50 text-slate-600"><tr>
+        <th class="px-3 py-3">Provider</th><th class="px-3 py-3">Endpoint</th><th class="px-3 py-3">Credential</th><th class="px-3 py-3">Actions</th>
+      </tr></thead>
+      <tbody class="divide-y">
+      {% for source in sources %}
+        {% set model_count = usage_counts.get(source.id|string, 0) if usage_counts is defined else 0 %}
+        <tr id="connection-{{ source.id }}">
+          <td class="px-3 py-4 font-medium">{{ source.local_name if source.provider == 'local' else provider_label(source.provider) }}{% if source.provider == 'local' %}<p class="text-xs text-slate-500">Local / OpenAI-compatible</p>{% endif %}</td>
+          <td class="px-3 py-4 break-all">{{ source.endpoint }}{% if source.api_version %}<p class="text-xs text-slate-500">API version: {{ source.api_version }}</p>{% endif %}</td>
+          <td class="px-3 py-4">{{ 'Stored in Native App' if source.credential_id else 'No key required' }}</td>
+          <td class="px-3 py-4">{% if model_count %}<p class="mb-2 text-xs text-slate-600">In use by {{ model_count }} model{{ 's' if model_count != 1 else '' }}. Remove or reassign them before removing this provider.</p>{% endif %}<div class="flex flex-wrap gap-3">
+            <button type="button" hx-get="/admin/ai/sources/{{ source.id }}/edit" hx-target="#model-sources" class="text-blue-700">Edit / replace key</button>
+            {% for action,label in [('status','Check credential'),('test','Test connection'),('delete','Remove')] %}
+            <button type="button" hx-post="/admin/ai/sources/{{ source.id }}/{{ action }}" hx-target="#model-sources"
+              {% if action == 'delete' %}hx-confirm="Remove this AI provider?" {% if model_count %}disabled title="In use by {{ model_count }} model(s)"{% endif %}{% endif %}
+              class="disabled:opacity-50 {{ 'text-red-700' if action == 'delete' else 'text-blue-700' }}">{{ label }}</button>
+            {% endfor %}
+          </div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="py-8 text-center text-slate-600">No AI providers configured. Choose Add Provider to connect a cloud or local model service.</p>
+  {% endif %}
+</div>
+{% if editing %}{% include 'admin/partials/provider_form.html' %}{% endif %}

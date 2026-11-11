@@ -1,0 +1,26 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="/static/chat_clients.css">
+<section class="max-w-3xl space-y-5">
+  <a class="chat-action" href="/admin/chat-clients">Chat clients</a>
+  <h1 class="text-2xl font-semibold">Manage {{ 'Claude' if client == 'claude' else 'ChatGPT' }} Local</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% if row %}
+  <p><strong>{{ row.name }}</strong></p>
+  <p>{{ 'Enabled' if enabled and direct.enabled else 'Disabled or awaiting setup' }}. {{ 'Native has applied the current settings.' if direct.ready else 'Waiting for Native to apply settings. Changes normally take 30-60 seconds.' }}</p>
+  <a class="chat-action" href="{{ base }}/manage">Refresh status</a>
+  <a class="chat-action" href="{{ base }}">{{ 'Review setup and test connection' if row.complete else 'Resume setup' }}</a>
+  <p>Setup guides you through installing the {{ 'extension in Claude Desktop' if client == 'claude' else 'plugin in ChatGPT Desktop' }}, signing in, and testing search and citations.</p>
+  <form method="post" action="{{ base }}/manage" hx-post="{{ base }}/manage" hx-target="body" class="space-y-3">
+    <input type="hidden" name="installation_id" value="{{ row.installation_id }}">
+    <input type="hidden" name="revision" value="{{ direct.revision }}">
+    <p>These controls affect {{ 'Claude' if client == 'claude' else 'ChatGPT' }} Local only, including all desktop installations authorized through it. Other chat clients keep their configuration and permissions.</p>
+    <button name="action" value="revoke" class="chat-action" onclick="return confirm('Revoke access for this local client? Its desktop installations will need to sign in again.')">Revoke access</button>
+    <button name="action" value="{{ 'disable' if enabled else 'enable' }}" class="chat-action">{{ 'Disable connection' if enabled else 'Enable connection' }}</button>
+    <button name="action" value="remove" class="chat-action chat-action-danger" onclick="return confirm('Remove this local connection and revoke its access? Other chat clients are kept.')">Remove</button>
+  </form>
+  <p>After removal, {{ "uninstall RokoRAG from Claude Desktop's Extensions settings" if client == 'claude' else 'run uninstall.ps1 from the downloaded ChatGPT plugin package and restart ChatGPT Desktop' }}. RokoRAG cannot uninstall software from your workstation.</p>
+  {% elif not error %}<p>This connection has been removed. Use Add chat client to create it again.</p>{% endif %}
+</section>
+{% endblock %}

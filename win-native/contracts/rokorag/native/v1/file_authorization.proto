@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Context B LLC
+
+syntax = "proto3";
+
+package rokorag.native.v1;
+
+option csharp_namespace = "RokoRAG.Native.V1";
+
+import "rokorag/native/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+service FileAuthorization {
+  rpc AuthorizeBatch(AuthorizeBatchRequest) returns (AuthorizeBatchResponse);
+  rpc AuthorizeChatBatch(AuthorizeChatBatchRequest) returns (AuthorizeBatchResponse);
+  rpc ReadSourceDocument(ReadSourceDocumentRequest) returns (stream SourceDocumentChunk);
+}
+
+message ReadSourceDocumentRequest {
+  string access_token = 1;
+  RelativePath path = 2;
+  string range = 3;
+  bool metadata_only = 4;
+  string if_range = 5;
+}
+
+message SourceDocumentChunk {
+  bytes data = 1;
+  uint64 size = 2;
+  uint64 offset = 3;
+  uint64 length = 4;
+  bool partial = 5;
+  string etag = 6;
+}
+
+message AuthorizeChatBatchRequest {
+  string provider = 1;
+  string access_token = 2;
+  repeated AuthorizationItem items = 3;
+}
+
+enum AuthorizationResult {
+  AUTHORIZATION_RESULT_UNSPECIFIED = 0;
+  AUTHORIZATION_RESULT_ALLOW = 1;
+  AUTHORIZATION_RESULT_DENY = 2;
+  AUTHORIZATION_RESULT_INDETERMINATE = 3;
+}
+
+message AuthorizationItem {
+  string item_id = 1;
+  RelativePath path = 2;
+  string requested_access = 3;
+}
+
+message AuthorizeBatchRequest {
+  string user_sid = 1;
+  repeated AuthorizationItem items = 2;
+}
+
+message AuthorizationDecision {
+  string item_id = 1;
+  AuthorizationResult result = 2;
+  string reason = 3;
+  google.protobuf.Timestamp observed_at = 4;
+}
+
+message AuthorizeBatchResponse {
+  repeated AuthorizationDecision decisions = 1;
+}

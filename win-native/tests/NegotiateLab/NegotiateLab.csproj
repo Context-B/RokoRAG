@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj" /></ItemGroup>
+</Project>

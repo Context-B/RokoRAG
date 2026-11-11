@@ -1,0 +1,39 @@
+[[services]]
+name = "global-db"
+migrations_dir = "/sql/migrations/global-db"
+migrations_table = "public.schema_migrations_global"
+
+[[services]]
+name = "service-admin"
+migrations_dir = "/sql/migrations/admin"
+migrations_table = "admin.schema_migrations"
+
+[[services]]
+name = "service-crawl"
+migrations_dir = "/sql/migrations/crawl"
+migrations_table = "crawl.schema_migrations"
+
+[[services]]
+name = "service-queue"
+migrations_dir = "/sql/migrations/queue"
+migrations_table = "queue.schema_migrations"
+
+[[services]]
+name = "service-ai"
+migrations_dir = "/sql/migrations/ai"
+migrations_table = "ai.schema_migrations"
+
+[[services]]
+name = "service-indexing"
+migrations_dir = "/sql/migrations/indexing"
+migrations_table = "indexing.schema_migrations"
+
+[[services]]
+name = "service-ops"
+migrations_dir = "/sql/migrations/ops"
+migrations_table = "ops.schema_migrations"
+
+[[services]]
+name = "service-litellm"
+migrations_dir = "/sql/migrations/litellm"
+migrations_table = "litellm.schema_migrations"

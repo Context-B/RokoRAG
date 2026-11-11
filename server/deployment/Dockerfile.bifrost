@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+FROM maximhq/bifrost:v2.3.2@sha256:f5b18826349fe9e1c402c10d19f1cbb5567a3c800ad928580d07f72e69106ec7 AS bifrost
+FROM python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:${PATH}"
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv==0.8.17 && uv sync --frozen --no-dev --no-install-project --extra model-gateway
+COPY --from=bifrost /app/main /usr/local/bin/bifrost
+COPY shared ./shared
+COPY rokorag ./rokorag
+COPY bifrost_adapter ./bifrost_adapter
+COPY deployment/bifrost ./deployment/bifrost
+RUN useradd --uid 1000 --create-home rokorag
+USER 1000:1000
+EXPOSE 4000
+ENTRYPOINT ["python", "-m", "bifrost_adapter"]

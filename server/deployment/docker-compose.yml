@@ -1,0 +1,538 @@
+name: rokorag
+
+x-rokorag-logging: &rokorag-logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:${SIGNOZ_FLUENT_HOST_PORT:?set SIGNOZ_FLUENT_HOST_PORT}"
+    fluentd-async: "true"
+    fluentd-async-reconnect-interval: "1s"
+    tag: "{{.Name}}"
+
+services:
+  rabbitmq:
+    image: rabbitmq:4.2-management@sha256:b05cfa8ce8177ee3a27654ae3c4c855e57ed727bda931a45ea220af2f3f43386
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rokorag}
+      RABBITMQ_DEFAULT_PASS: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}
+    volumes:
+    - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+    - rokorag
+    healthcheck:
+      test:
+      - CMD
+      - rabbitmq-diagnostics
+      - -q
+      - ping
+      interval: 10s
+      timeout: 10s
+      retries: 12
+  indexing-worker:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.pipeline-worker
+    image: rokorag-pipeline-worker:${APP_VERSION:-dev}
+    environment:
+      ROKORAG_PARSING_GPU_UUID: ""
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD
+        through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
+      DOCLING_URL: http://docling:5001
+      DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      FASTEMBED_URL: http://fastembed:8020
+      NATIVE_AGENT_CLIENT_MODE: ${NATIVE_AGENT_CLIENT_MODE:-logging}
+      NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD
+        through deploy.py}@rabbitmq:5672/
+      PIPELINE_QUEUE_COUNT: ${PIPELINE_QUEUE_COUNT:-4}
+      PIPELINE_SLOT: ${PIPELINE_SLOT:-all}
+      PIPELINE_BUFFER_BYTES: ${PIPELINE_BUFFER_BYTES:-4194304}
+      DOCLING_ARTIFACT_BYTES: ${DOCLING_ARTIFACT_BYTES:-1073741824}
+      RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+    networks:
+    - rokorag
+    volumes:
+    - indexer_agent_socket:/run/rokorag-agent:ro
+  scan-worker:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.pipeline-worker
+    image: rokorag-pipeline-worker:${APP_VERSION:-dev}
+    environment:
+      ROKORAG_PARSING_GPU_UUID: ""
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD
+        through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
+      DOCLING_URL: http://docling:5001
+      DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      FASTEMBED_URL: http://fastembed:8020
+      NATIVE_AGENT_CLIENT_MODE: ${NATIVE_AGENT_CLIENT_MODE:-logging}
+      NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD
+        through deploy.py}@rabbitmq:5672/
+      PIPELINE_QUEUE_COUNT: ${PIPELINE_QUEUE_COUNT:-4}
+      PIPELINE_SLOT: all
+      PIPELINE_BUFFER_BYTES: ${PIPELINE_BUFFER_BYTES:-4194304}
+      DOCLING_ARTIFACT_BYTES: ${DOCLING_ARTIFACT_BYTES:-1073741824}
+      PIPELINE_ROLE: scan
+      SCAN_SUBMISSION_CONCURRENCY: ${SCAN_SUBMISSION_CONCURRENCY:-64}
+      SCAN_BUFFER_RECORDS: ${SCAN_BUFFER_RECORDS:-1000}
+      SCAN_BUFFER_BYTES: ${SCAN_BUFFER_BYTES:-4194304}
+      RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+    networks:
+    - rokorag
+    volumes:
+    - indexer_agent_socket:/run/rokorag-agent:ro
+
+  traefik:
+    # Host bindings are required parameters in the selected environment file.
+    image: traefik:v3.7.11@sha256:5203c3f39ca70de6790d964624e042463ffbd57715bc82be155cf224c0dd5144
+    logging: *rokorag-logging
+    restart: always
+    command:
+      - --api.dashboard=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --providers.file.watch=true
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.console-ui.address=:8010
+      - --entrypoints.signoz-ui.address=:8040
+      - --entrypoints.traefik-dashboard.address=:8080
+      - --experimental.plugins.rewritebody.modulename=github.com/packruler/rewrite-body
+      - --experimental.plugins.rewritebody.version=v1.2.0
+      - --ping=true
+      - --ping.entrypoint=web
+    ports:
+      - "${TRAEFIK_WEB_PORT:?set TRAEFIK_WEB_PORT}:80"
+      - "${TRAEFIK_WEBSECURE_PORT:?set TRAEFIK_WEBSECURE_PORT}:443"
+    environment:
+      CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}
+      SIGNOZ_PUBLIC_URL: ${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}
+      LITELLM_PUBLIC_URL: ${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}
+      TRAEFIK_DASHBOARD_PUBLIC_URL: ${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}
+      TRAEFIK_DASHBOARD_ENABLED: ${TRAEFIK_DASHBOARD_ENABLED:-false}
+    labels:
+      - traefik.enable=${TRAEFIK_DASHBOARD_ENABLED:-false}
+      - traefik.http.routers.traefik-dashboard.entrypoints=traefik-dashboard
+      - traefik.http.routers.traefik-dashboard.rule=PathPrefix(`/api`) || PathPrefix(`/dashboard`)
+      - traefik.http.routers.traefik-dashboard.service=api@internal
+      - traefik.http.routers.traefik-dashboard.middlewares=rokorag-oidc@docker,rokorag-navigation@file
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping", "--ping.entrypoint=web", "--entrypoints.web.address=:80"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rokorag
+    depends_on:
+      - postgres
+
+  postgres:
+    # The host binding is a required deployment parameter.
+    image: percona/percona-distribution-postgresql:18.6@sha256:cb5f7ccfe482645b373732944759821a233261f7d6ff77d15814b780fd136dbc
+    user: "0"
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      PGDATA: /var/lib/postgresql/18/docker
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+      POSTGRES_DB: ${POSTGRES_DB:-rokorag}
+      POSTGRES_USER: ${POSTGRES_USER:-rokorag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rokorag} -d ${POSTGRES_DB:-rokorag}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rokorag
+
+  keycloak:
+    # The required development host binding is loopback-only.
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.keycloak
+      args:
+        KEYCLOAK_BASE_IMAGE: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.7.2@sha256:831330513f55695572286e521f94fcd3c7e285250ed5b848090265a33192f669}
+    image: rokorag-keycloak:${APP_VERSION:-dev}
+    logging: *rokorag-logging
+    container_name: rokorag-keycloak
+    restart: always
+    command: ["start", "--optimized", "--http-enabled=true"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-rokorag}
+      KC_DB_SCHEMA: keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER:-rokorag}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}
+      KC_CACHE: local
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}
+      KC_LOG_CONSOLE_OUTPUT: json
+      KC_LOG_SERVICE_NAME: rokorag-keycloak
+      KC_LOG_SERVICE_ENVIRONMENT: ${APP_ENV:-development}
+    mem_limit: ${KEYCLOAK_MEMORY_LIMIT:-1g}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/127.0.0.1/9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  oauth2-proxy:
+    # Shared OIDC session boundary for Traefik ForwardAuth. Application routes
+    # opt into the rokorag-oidc middleware. RokoRAG's policy adapter bypasses this
+    # verifier only for a completed development-only no-auth setup.
+    image: ${OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: RokoRAG
+      OAUTH2_PROXY_CLIENT_ID: rokorag-gateway
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET}
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+      OAUTH2_PROXY_LOGIN_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/auth
+      OAUTH2_PROXY_REDEEM_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/token
+      OAUTH2_PROXY_OIDC_JWKS_URL: http://keycloak:8080/realms/rokorag/protocol/openid-connect/certs
+      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}/oauth2/callback
+      OAUTH2_PROXY_WHITELIST_DOMAINS: ${OAUTH2_PROXY_WHITELIST_DOMAINS:?set OAUTH2_PROXY_WHITELIST_DOMAINS}
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PING_PATH: /oauth2/ping
+      OAUTH2_PROXY_READY_PATH: /oauth2/ready
+      OAUTH2_PROXY_UPSTREAMS: static://202
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_ALLOWED_ROLES: rokorag-admin,rokorag-operator,rokorag-viewer
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS: RS256
+      OAUTH2_PROXY_INSECURE_OIDC_SKIP_NONCE: "false"
+      # Local administrators can be bootstrapped before SMTP exists. Access is
+      # authorized by signed realm roles, never by the unverified email claim.
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      OAUTH2_PROXY_SKIP_CLAIMS_FROM_PROFILE_URL: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_TRUSTED_PROXY_IPS: 172.16.0.0/12
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_COOKIE_NAME: rokorag_oauth2_proxy
+      OAUTH2_PROXY_COOKIE_SECURE: ${OAUTH2_PROXY_COOKIE_SECURE:?set OAUTH2_PROXY_COOKIE_SECURE}
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      OAUTH2_PROXY_COOKIE_REFRESH: 1h
+      OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST: "true"
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_ACCESS_TOKEN: "false"
+      OAUTH2_PROXY_SILENCE_PING_LOGGING: "true"
+    healthcheck:
+      test: ["CMD", "/bin/oauth2-proxy", "--config-test"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.oauth2-proxy.rule=PathPrefix(`/oauth2/`)
+      - traefik.http.routers.oauth2-proxy.entrypoints=web
+      - traefik.http.routers.oauth2-proxy.priority=1000
+      - traefik.http.services.oauth2-proxy.loadbalancer.server.port=4180
+      - traefik.http.middlewares.rokorag-oidc-auth.forwardauth.address=http://rokorag:8000/gateway-auth/shared
+      - traefik.http.middlewares.rokorag-oidc-auth.forwardauth.trustForwardHeader=true
+      - traefik.http.middlewares.rokorag-oidc-auth.forwardauth.authResponseHeaders=X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username
+      - traefik.http.middlewares.rokorag-oidc-errors.errors.status=401
+      - traefik.http.middlewares.rokorag-oidc-errors.errors.statusRewrites.401=302
+      - traefik.http.middlewares.rokorag-oidc-errors.errors.service=oauth2-proxy
+      - traefik.http.middlewares.rokorag-oidc-errors.errors.query=/oauth2/sign_in?rd={url}
+      - traefik.http.middlewares.rokorag-oidc.chain.middlewares=rokorag-oidc-errors,rokorag-oidc-auth
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  signoz-authz:
+    # SigNoz impersonation grants its root-admin identity to every admitted
+    # request, so this dedicated verifier narrows the shared gateway session to
+    # RokoRAG administrators without exposing another browser endpoint.
+    image: ${OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      OAUTH2_PROXY_PROVIDER: keycloak-oidc
+      OAUTH2_PROXY_CLIENT_ID: rokorag-gateway
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET}
+      OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_PROXY_COOKIE_SECRET:?set OAUTH2_PROXY_COOKIE_SECRET}
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+      OAUTH2_PROXY_LOGIN_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/auth
+      OAUTH2_PROXY_REDEEM_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/token
+      OAUTH2_PROXY_OIDC_JWKS_URL: http://keycloak:8080/realms/rokorag/protocol/openid-connect/certs
+      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}/oauth2/callback
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: static://202
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_ALLOWED_ROLES: rokorag-admin
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS: RS256
+      OAUTH2_PROXY_INSECURE_OIDC_SKIP_NONCE: "false"
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      OAUTH2_PROXY_SKIP_CLAIMS_FROM_PROFILE_URL: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_TRUSTED_PROXY_IPS: 172.16.0.0/12
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_COOKIE_NAME: rokorag_oauth2_proxy
+      OAUTH2_PROXY_COOKIE_SECURE: ${OAUTH2_PROXY_COOKIE_SECURE:?set OAUTH2_PROXY_COOKIE_SECURE}
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      OAUTH2_PROXY_COOKIE_REFRESH: 1h
+      OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_ACCESS_TOKEN: "false"
+      OAUTH2_PROXY_SILENCE_PING_LOGGING: "true"
+    healthcheck:
+      test: ["CMD", "/bin/oauth2-proxy", "--config-test"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    labels:
+      - traefik.enable=true
+      - traefik.http.middlewares.rokorag-signoz-auth.forwardauth.address=http://rokorag:8000/gateway-auth/administrator
+      - traefik.http.middlewares.rokorag-signoz-auth.forwardauth.trustForwardHeader=true
+      - traefik.http.middlewares.rokorag-signoz-auth.forwardauth.authResponseHeaders=X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username
+      - traefik.http.middlewares.rokorag-signoz-oidc.chain.middlewares=rokorag-oidc-errors,rokorag-signoz-auth
+      # Traefik requires an explicit internal port to load labels from a
+      # middleware-only container; no router or host port exposes this service.
+      - traefik.http.services.signoz-authz.loadbalancer.server.port=4180
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  litellm:
+    # Stable internal service alias; this image contains Bifrost, not LiteLLM.
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.bifrost
+    image: rokorag-bifrost:${APP_VERSION:-dev}
+    restart: always
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      ROKORAG_DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}
+      NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
+    labels:
+      traefik.enable: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 75s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - litellm_agent_socket:/run/rokorag-agent:ro
+    networks:
+      - rokorag
+
+  console:
+    # The CONSOLE_HOST_PORT binding is loopback-only until the
+    # authenticated production edge is configured.
+    profiles:
+      - console
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.console
+    image: rokorag-console:${APP_VERSION:-dev}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      ROKORAG_PARSING_GPU_UUID: ""
+      ROKORAG_PARSING_REPLICAS: "1"
+      ROKORAG_PARSING_WORKERS: "1"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@rabbitmq:5672/
+      RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+      PIPELINE_QUEUE_COUNT: ${PIPELINE_QUEUE_COUNT:-4}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
+      CRAWL_PATH_CASE_SENSITIVE: ${CRAWL_PATH_CASE_SENSITIVE:-}
+      CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}
+      CONSOLE_OIDC_CLIENT_SECRET: ${CONSOLE_OIDC_CLIENT_SECRET:?set CONSOLE_OIDC_CLIENT_SECRET}
+      OAUTH2_PROXY_PUBLIC_URL: ${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}
+      OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET}
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}
+      KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}
+      KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      LITELLM_OIDC_CLIENT_SECRET: ${LITELLM_OIDC_CLIENT_SECRET:?set LITELLM_OIDC_CLIENT_SECRET}
+      ROKORAG_URL: http://rokorag:8000
+      FASTEMBED_URL: http://fastembed:8020
+      SIGNOZ_PUBLIC_URL: ${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}
+      LITELLM_PUBLIC_URL: ${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}
+      TRAEFIK_DASHBOARD_PUBLIC_URL: ${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.console-ui.rule: "PathPrefix(`/`)"
+      traefik.http.routers.console-ui.entrypoints: console-ui
+      traefik.http.routers.console-ui.middlewares: rokorag-navigation@file
+      traefik.http.services.console-ui.loadbalancer.server.port: "8010"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      rokorag:
+        condition: service_healthy
+      fastembed:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  rokorag:
+    # The orchestration API host binding is a required deployment parameter.
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.app
+    image: rokorag-app:${APP_VERSION:-dev}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      ROKORAG_PARSING_GPU_UUID: ""
+      APP_ENV: ${APP_ENV:-development}
+      FASTEMBED_URL: http://fastembed:8020
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
+      DOCLING_URL: http://docling:5001
+      DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
+      SIGNOZ_URL: http://signoz:8080
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      OAUTH2_PROXY_AUTH_URL: http://oauth2-proxy:4180/oauth2/auth
+      SIGNOZ_AUTH_PROXY_URL: http://signoz-authz:4180/oauth2/auth
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  fastembed:
+    # Local embedding compute is exposed over a configured host binding.
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.fastembed
+    image: rokorag-fastembed:${APP_VERSION:-dev}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      FASTEMBED_CACHE_PATH: /var/lib/rokorag/fastembed
+    volumes:
+      - fastembed_models:/var/lib/rokorag/fastembed
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8020/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rokorag
+
+  db-migrate:
+    # Tool-only service for database migrations.
+    profiles:
+      - tools
+    build:
+      context: .
+      dockerfile: dbmate/Dockerfile
+    image: rokorag-db-migrate:${APP_VERSION:-dev}
+    logging: *rokorag-logging
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - rokorag
+
+  # Extend the published Docling image only with process-level log hygiene.
+  # Docling handles parsing and chunking for this pipeline.
+  # We are favoring structural chunking because authored documents usually
+  # expose the right boundaries already, and text-only semantic splitting can
+  # discard useful cues.
+  # Embedding is a separate downstream concern with two compatible paths:
+  # cloud embeddings via LiteLLM, or local embeddings via FastEmbed.
+  docling:
+    # The optional Docling host binding is a required deployment parameter.
+    profiles:
+      - docling
+    image: ${DOCLING_IMAGE:-ghcr.io/docling-project/docling-serve@sha256:a8a3f8bb7b4da118fd5921519819080defc4e742e4626c5f39b1628ff31f3348}
+    logging: *rokorag-logging
+    restart: always
+    environment:
+      UVICORN_HOST: 0.0.0.0
+      UVICORN_PORT: 5001
+      DOCLING_SERVE_ENABLE_UI: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      - rokorag
+
+networks:
+  rokorag:
+    driver: bridge
+
+volumes:
+  litellm_agent_socket:
+  indexer_agent_socket:
+  rabbitmq-data:
+  postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:-rokorag_postgres_data}
+    external: ${POSTGRES_VOLUME_EXTERNAL:-false}
+  fastembed_models:
+    name: ${FASTEMBED_VOLUME_NAME:-rokorag_fastembed_models}
+    external: ${FASTEMBED_VOLUME_EXTERNAL:-false}

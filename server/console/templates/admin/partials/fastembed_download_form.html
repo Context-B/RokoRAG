@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto px-4 py-8 sm:items-center" role="presentation">
+  <div class="fixed inset-0 bg-slate-950/55" aria-hidden="true"></div>
+  <section role="dialog" aria-modal="true" aria-labelledby="fastembed-download-title" class="relative z-10 w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h3 id="fastembed-download-title" class="font-semibold text-slate-900">Download FastEmbed model</h3>
+        <p class="mt-1 text-sm text-slate-500">Add a supported model to the persistent local model cache.</p>
+      </div>
+      <button type="button" hx-get="/admin/ai/fastembed/download/close" hx-target="#fastembed-model-editor" hx-swap="innerHTML" hx-disabled-elt="this"
+        hx-on::before-request="this.style.cursor = 'wait'; this.setAttribute('aria-busy', 'true'); this.textContent = 'Closing…'"
+        hx-on::after-request="this.style.cursor = ''; this.removeAttribute('aria-busy'); this.textContent = 'Close'"
+        aria-label="Close FastEmbed model downloader" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-50">Close</button>
+    </div>
+
+    {% if message %}<div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>{% endif %}
+    {% if error %}<div class="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ error }}</div>{% endif %}
+
+    {% if completed %}
+    <p class="mt-4 text-sm text-slate-600">The model is now available in the Local FastEmbed models list and embedding configuration.</p>
+    {% elif models %}
+    <form class="mt-5 space-y-4" hx-post="/admin/ai/fastembed/download" hx-target="#fastembed-model-editor" hx-swap="innerHTML" hx-disabled-elt="button" hx-indicator="#fastembed-modal-progress">
+      <div>
+        <label for="fastembed_download_model" class="block text-sm font-medium">Model</label>
+        <select id="fastembed_download_model" name="model_name" required class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+          {% for model in models %}
+          <option value="{{ model.model_name }}">{{ model.model_name }} · {{ model.dimensions }} dimensions · {{ '%.2f'|format(model.size_gb) }} GB</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div id="fastembed-modal-progress" class="htmx-indicator" role="progressbar" aria-label="Downloading and validating FastEmbed model" aria-valuetext="In progress">
+        <div class="h-2 w-full overflow-hidden rounded-full bg-blue-100">
+          <div class="h-full w-full animate-pulse rounded-full bg-blue-600"></div>
+        </div>
+        <p class="mt-2 text-sm text-blue-700">Downloading and validating the model… This can take several minutes.</p>
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-600 disabled:cursor-wait disabled:opacity-60">Download</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="mt-5 rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">All supported FastEmbed models have been downloaded.</p>
+    {% endif %}
+  </section>
+</div>

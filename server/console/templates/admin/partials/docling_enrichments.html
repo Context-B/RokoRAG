@@ -1,0 +1,24 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<h4 class="font-semibold">Document enrichments</h4>
+<p class="mt-2 text-sm text-slate-600">These optional models add detail to searchable chunks from newly parsed documents. They increase GPU use and parsing time.</p>
+{% if message %}<p role="status" class="mt-3 text-sm text-emerald-800">{{ message }}</p>{% endif %}
+{% if error %}<p role="alert" class="mt-3 text-sm text-red-800">{{ error }}</p>{% endif %}
+{% if choices is not none %}
+  {% if not gpu_available %}<p class="mt-3 text-sm text-amber-800">Assign a GPU to Docling and redeploy to enable enrichments.</p>{% endif %}
+  <form class="mt-4 space-y-3" hx-post="/admin/ai/parsing/enrichments" hx-target="#docling-enrichments" hx-swap="innerHTML">
+    <p class="text-sm text-slate-600">Enabling code or formula understanding downloads one shared 611 MiB model if it is not cached. Downloads survive upgrades; existing documents are not automatically reindexed.</p>
+    <div hx-get="/admin/ai/parsing/model-status" hx-trigger="load, every 5s" hx-swap="innerHTML" role="status"></div>
+    {% for name, label, help in [
+      ('code', 'Code understanding', 'Extract code text and language from code blocks.'),
+      ('formula', 'Formula understanding', 'Convert detected equations to searchable text.')
+    ] %}
+    <label class="flex items-start gap-3 text-sm text-slate-700">
+      <input type="checkbox" name="{{ name }}" class="mt-1" {% if choices[name] %}checked{% endif %} {% if not gpu_available %}disabled{% endif %}>
+      <span><strong>{{ label }}</strong><span class="block text-slate-600">{{ help }}</span></span>
+    </label>
+    {% endfor %}
+    <button type="submit" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800" {% if not gpu_available %}disabled{% endif %}>Save enrichment settings</button>
+  </form>
+{% endif %}

@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<datalist id="available-source-folders">
+  {% for folder in available_folders %}<option value="{{ folder.relative_path }}">{{ folder.host_path }}</option>{% endfor %}
+</datalist>
+{% if discovery_error %}
+<span class="mt-1 block text-xs text-amber-700">{{ discovery_error }}</span>
+{% elif available_folders %}
+<span class="mt-1 block text-xs text-blue-700">Available now: {{ available_folders | map(attribute='relative_path') | join(', ') }}</span>
+{% elif selected_source %}
+<span class="mt-1 block text-xs text-amber-700">No top-level folders are currently visible in this source.</span>
+{% endif %}

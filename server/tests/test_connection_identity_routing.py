@@ -1,0 +1,92 @@
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+from starlette.requests import Request
+
+from shared.identity_routing import proxy_headers, require_connection_host
+from console import personal_login
+from mcp_service.public_login import check_response, check_discovery
+
+
+@pytest.mark.parametrize('origin', ['https://192.168.13.8', 'https://claude.example.test', 'https://chatgpt.example.test'])
+def test_login_service_uses_connection_origin_not_console_setting(origin, monkeypatch):
+    monkeypatch.setenv('KEYCLOAK_PUBLIC_URL', 'https://wrong.example.test/identity')
+    monkeypatch.setenv('CONSOLE_OIDC_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('DATABASE_URL', 'unused')
+    monkeypatch.setenv('MCP_IDENTITY_MODE', 'native_single_user')
+    provider = 'direct' if '192.' in origin else 'claude' if 'claude' in origin else 'openai'
+    bootstrap = Mock()
+    bootstrap.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
+    bootstrap.keycloak.provision_personal_client.return_value = 'rokorag-personal-' + provider
+    with patch.object(personal_login.IdentityBootstrapService, 'from_environment', return_value=bootstrap), \
+         patch.object(personal_login, 'verify_public_issuer') as verify:
+        service = personal_login.authorization_service(provider, origin)
+    assert service.oidc.issuer == origin + '/identity/realms/rokorag'
+    assert service.oidc.callback_uri == origin + '/personal/callback'
+    assert service.oidc.repository.binding == ('rokorag-personal-' + provider,
+                                              service.oidc.issuer, service.oidc.callback_uri)
+    if provider == 'direct':
+        verify.assert_not_called()
+    else:
+        verify.assert_called_once_with(origin + '/identity')
+
+
+def test_changed_connection_origin_cannot_complete_another_callback():
+    with patch.object(personal_login, 'origin_for', return_value='https://local.example.test'), \
+         patch.object(personal_login, 'authorization_service') as service:
+        with pytest.raises(personal_login.PersonalRoutingError):
+            personal_login.dispatch('direct', 'callback', personal_login.LoginRequest(
+                origin='https://remote.example.test', cookie='cookie', code='code', state='state'))
+        service.assert_not_called()
+
+
+@pytest.mark.parametrize('headers', [
+    [('host', 'evil.example.test')],
+    [('host', 'chat.example.test'), ('x-forwarded-host', 'evil.example.test')],
+    [('host', 'chat.example.test'), ('host', 'evil.example.test')],
+    [('host', 'chat.example.test'), ('x-forwarded-proto', 'http')],
+    [('host', 'chat.example.test'), ('forwarded', 'host=evil.example.test')],
+])
+def test_untrusted_hosts_cannot_choose_issuer(headers):
+    request = Request({'type': 'http', 'headers': [(k.encode(), v.encode()) for k, v in headers]})
+    with pytest.raises(ValueError):
+        require_connection_host(request, 'https://chat.example.test')
+
+
+def test_validated_origin_builds_all_keycloak_forwarding_headers():
+    headers = proxy_headers('https://server.example.test/identity')
+    assert headers == {'Host': 'server.example.test', 'X-Forwarded-Host': 'server.example.test',
+                       'X-Forwarded-Proto': 'https', 'X-Forwarded-Port': '443',
+                       'X-Forwarded-Prefix': '/identity'}
+
+
+def test_other_public_connection_is_not_an_acceptable_login_redirect():
+    with pytest.raises(ValueError):
+        check_response({'location': 'https://other.example.test/personal/callback'}, b'', 'https://chat.example.test')
+    with pytest.raises(ValueError):
+        check_response({'content-type': 'text/html'}, b'<form action="https://other.example.test/login">', 'https://chat.example.test')
+    with pytest.raises(ValueError):
+        check_discovery({'issuer': 'https://other.example.test/identity/realms/rokorag'},
+                        'https://chat.example.test/identity/realms/rokorag')
+
+
+def test_keycloak_reconciliation_removes_only_fixed_frontend_attribute():
+    from console.services.identity_bootstrap_service import KeycloakAdminClient
+    client = KeycloakAdminClient('http://keycloak:8080', 'admin', 'secret')
+    with patch.object(client, '_request', side_effect=[
+        (200, {'attributes': {'frontendUrl': 'https://old.example.test/identity', 'other': 'retained'}}),
+        (204, None)]) as request, patch.object(client, '_ensure_console_client'):
+        client.provision_base_realm('https://server.example.test', 'client-secret')
+    assert request.call_args.args[2] == {'attributes': {'other': 'retained'}}
+
+
+def test_local_proxy_overwrites_browser_headers_and_preserves_prefix():
+    import json
+    from scripts.deployment.ingress_render import dynamic
+    profile = {'version': 1, 'hostname': '192.168.13.8', 'mode': 'generated', 'revision': 'a' * 32}
+    headers = json.loads(dynamic(profile))['http']['middlewares']['identity-origin']['headers']['customRequestHeaders']
+    assert headers['X-Forwarded-Host'] == '192.168.13.8'
+    assert headers['X-Forwarded-Proto'] == 'https'
+    assert headers['X-Forwarded-Prefix'] == '/identity'
+    assert headers['Forwarded'] == ''

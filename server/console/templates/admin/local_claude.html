@@ -1,0 +1,112 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="/static/chat_clients.css">
+<section id="local-claude" class="max-w-3xl space-y-5" data-base="{{ base }}" data-phase="{{ phase|default(1) }}" data-attempt="{{ row.attempt if row else '' }}">
+  <a href="/admin/chat-clients" class="chat-action">Close</a>
+  <h1 class="text-2xl font-semibold">Connect {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }} Desktop to RokoRAG locally</h1>
+  <p class="text-sm text-slate-600">Connection: <strong class="text-slate-900">{{ row.name if row else name }}</strong></p>
+  <p><a class="underline" href="https://github.com/Context-B/RokoRAG/blob/main/server/docs/{{ 'CHATGPT_LOCAL_SETUP.md' if client == 'chatgpt' else 'CLAUDE_LOCAL_SETUP.md' }}" target="_blank" rel="noopener">Latest step-by-step instructions</a> | <a class="underline" href="/static/guides/{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.html" target="_blank" rel="noopener">Offline instructions</a></p>
+  <p>The Windows {{ 'plugin' if client == 'chatgpt' else 'extension' }} connects to this server over HTTPS using Personal browser sign-in. Sign in when the browser opens; no approval code needs to be copied. {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }} still sends conversation content and tool results to its cloud model.</p>
+  {% if server_address %}<p><strong>RokoRAG server address:</strong> <code>{{ server_address }}</code> <a class="chat-action" href="/admin/https">Change server address</a></p>{% endif %}
+  {% if address_issue %}<p role="alert" class="rounded border border-amber-300 bg-amber-50 p-3">{{ address_issue }}</p>{% endif %}
+  {% if error and error_action != 'verify' %}<p role="alert">{{ error }}</p>{% endif %}
+  <p id="local-error" role="alert"></p>
+  {% if not supported|default(false) %}
+  <p>This wizard supports Windows with Single Windows user identity. Mac and organizational sign-in support will be added separately.</p>
+  {% else %}
+  <nav aria-label="Setup steps">1. HTTPS access → 2. Install {{ 'plugin' if client == 'chatgpt' else 'extension' }} → 3. Verify connection → 4. Test search and links</nav>
+  {% macro action(value, label, primary=true) %}
+    <form method="post" action="{{ base }}" class="local-form">
+      <input type="hidden" name="action" value="{{ value }}"><input type="hidden" name="attempt" value="{{ row.attempt if row else '' }}">
+      <button class="chat-action {{ 'chat-action-primary' if primary else '' }}" {% if not ready %}disabled{% endif %}>{{ label }}</button>
+    </form>
+  {% endmacro %}
+  {% if phase <= 2 %}
+  <section class="rounded-lg border border-slate-300 bg-white p-5 space-y-3">
+    <h2 class="text-xl font-semibold">1. HTTPS access</h2>
+    <p>On this Windows computer, try <code>ping {{ server_host }}</code>, then open the HTTPS Console address in a browser. Some networks block ping even when HTTPS works.</p>
+    <p>If the server uses a generated, self-signed, or private CA certificate, install its <strong>public CA certificate</strong> in Windows Trusted Root Certification Authorities. For a generated certificate, use <code>local-ca.pem</code>. Never copy the private CA key or bypass certificate warnings.</p>
+    <p><strong>MCP endpoint</strong><br><code id="local-endpoint">{{ endpoint }}</code> {% if address_ready %}<button type="button" id="local-copy" class="chat-action">Copy URL</button>{% endif %}</p>
+    {% if not valid or not direct.enabled %}
+    <form method="post" action="{{ base }}" class="local-form">
+      <input type="hidden" name="action" value="prepare"><input type="hidden" name="revision" value="{{ direct.revision }}">
+      <input type="hidden" name="name" value="{{ row.name if row else name }}">
+      <button class="chat-action chat-action-primary" {% if not address_ready %}disabled{% endif %}>{{ 'Enable direct HTTPS access' if not direct.enabled else 'Start local setup' }}</button>
+    </form>
+    {% endif %}
+    <p id="local-status" role="status">{{ access.title }} - {{ access.detail }}</p>
+    <p class="text-sm">Last checked: <span id="local-checked">{{ checked_at }}</span></p>
+    <button type="button" id="local-refresh" class="chat-action">Refresh status</button>
+  </section>
+  <section class="rounded-lg border border-slate-300 bg-white p-5 space-y-3">
+    <h2 class="text-xl font-semibold">2. Download and install the Windows {{ 'plugin' if client == 'chatgpt' else 'extension' }}</h2>
+    {% if valid and direct.enabled and address_ready %}
+    <p>Windows Settings → System → About → System type identifies x64 or ARM64. Download the matching package:</p>
+    <div class="flex flex-wrap gap-2"><a class="chat-action" href="{{ base }}/download/amd64">Download Windows x64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a>
+    <a class="chat-action" href="{{ base }}/download/arm64">Download Windows ARM64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a></div>
+    {% if client == 'chatgpt' %}
+    <ol class="list-decimal pl-6 space-y-2">
+      <li>Extract the ZIP on the Windows computer that runs ChatGPT Desktop. It creates one versioned RokoRAG-ChatGPT-Local folder.</li>
+      <li>In PowerShell, run <code>.\install.ps1</code> from the extracted folder. It installs the plugin for your Windows user and preserves other personal plugins. If scripts are blocked by organization policy, ask IT to install it.</li>
+      <li>Quit and restart ChatGPT Desktop. Find RokoRAG Local in Plugins, enable it, and open a local Work thread. Web chat cannot run this local plugin.</li>
+    </ol>
+    <p>The executable is currently unsigned. No ChatGPT connector URL, OAuth approval code, or JSON editing is needed.</p>
+    {% else %}
+    <ol class="list-decimal pl-6 space-y-2">
+      <li>Claude Desktop → Settings → Desktop app → Extensions → Manage (or Settings → Extensions in older versions).</li>
+      <li>Advanced settings → Install Extension → select the downloaded .mcpb file, then enable it.</li>
+      <li>If your organization blocks installation, give this package to IT. The executable is currently unsigned.</li>
+    </ol>
+    <p>No JSON edits or additional runtimes are needed. Do not install the diagnostic variant alongside this extension.</p>
+    {% endif %}
+    {% if error and error_action == 'verify' %}<p role="alert" class="rounded border border-red-300 bg-red-50 p-3">{{ error }}</p>{% endif %}
+    {{ action('verify', 'Continue to connection test') }}
+    {% else %}<p>{{ 'Check the RokoRAG server address above before downloading.' if not address_ready else 'Enable direct HTTPS access above to download the package.' }}</p>{% endif %}
+  </section>
+  {% elif phase == 3 %}
+  <h2 class="text-xl font-semibold">3. Verify the local connection</h2>
+  <p>In {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }} Desktop, enable RokoRAG Local{{ ' in a local Work thread' if client == 'chatgpt' else ' and deselect the Cloudflare RokoRAG connector for this test' }}. Refresh its tools, or ask: “List my RokoRAG documents.”</p>
+  <p id="local-activity">Waiting for a successful authenticated request. If nothing appears, sign in when prompted, check certificate trust, enable the extension, and update Native and the server together.</p>
+  <form method="post" action="{{ base }}" class="local-form space-y-3" id="local-confirm-form">
+    <input type="hidden" name="action" value="confirm"><input type="hidden" name="attempt" value="{{ row.attempt }}"><input type="hidden" name="activity" id="local-activity-id">
+    <label><input type="checkbox" name="confirm" id="local-confirm"> This was my test request</label>
+    <button id="local-confirm-button" disabled class="chat-action chat-action-primary">Continue to search test</button>
+  </form>
+  {{ action('restart', 'Discard this request and test again', false) }}
+  {% else %}
+  <h2 class="text-xl font-semibold">4. Test search and document links</h2>
+  <p>Configured Windows file identity: <code>{{ row.subject }}</code></p>
+  {% if row.complete %}<p role="status">Setup complete. Your settings and test results are saved. {{ 'Document-link testing was skipped because citation URLs were disabled.' if row.events.get('citations_skipped') else '' }}</p>
+  {% else %}
+  <p>Ask {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }}: “Search RokoRAG for [a document you know], and include its citation link.”</p>
+  <p id="local-search">Waiting for a successful direct search.</p>
+  {% if citations %}
+  <p>Open a citation. Your browser reuses its existing RokoRAG sign-in. If it has no valid session, sign in and the document opens automatically. File access uses the configured Windows service account.</p>
+  <p id="local-document">Waiting for a document to be delivered.</p>
+  {% else %}<p>Citation URLs are disabled. Document-link testing will be recorded as skipped.</p>{% endif %}
+  <form method="post" action="{{ base }}" class="local-form space-y-3">
+    <input type="hidden" name="action" value="complete"><input type="hidden" name="attempt" value="{{ row.attempt }}">
+    {% if citations %}<label><input type="checkbox" id="local-document-confirm" name="confirm" disabled> The expected document opened correctly</label>{% endif %}
+    <button id="local-complete" disabled class="chat-action chat-action-primary">Finish setup</button>
+  </form>
+  {% endif %}
+  {{ action('restart', 'Test connection again', false) }}
+  {% endif %}
+  {% if phase > 2 %}
+  <section class="rounded-lg border border-slate-300 bg-white p-5 space-y-3">
+    <h2 class="font-semibold">Install or update the {{ 'plugin' if client == 'chatgpt' else 'extension' }}</h2>
+    <p>Download the version for your Windows computer, then {{ 'extract it and run install.ps1 again' if client == 'chatgpt' else "install it from Claude Desktop's Extensions settings" }}.</p>
+    <div class="flex flex-wrap gap-2"><a class="chat-action" href="{{ base }}/download/amd64">Download Windows x64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a>
+    <a class="chat-action" href="{{ base }}/download/arm64">Download Windows ARM64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a></div>
+  </section>
+  {% endif %}
+  <details><summary>Manage or repair this connection</summary>
+    <p><a class="chat-action" href="{{ base }}/manage">Manage connection</a> to revoke access, disable, or remove this local client.</p>
+    <p>To update the {{ 'plugin' if client == 'chatgpt' else 'extension' }}, install a fresh download. If the server hostname changes, repeat setup and download again.</p>
+    <p><a class="underline" href="/admin/chat-clients/direct">Direct HTTPS settings</a> controls all direct clients. Disabling access blocks subsequent requests from them; Cloudflare connections are separate. {{ 'Run the downloaded uninstall.ps1 and restart ChatGPT Desktop to remove the local plugin.' if client == 'chatgpt' else 'Uninstall the extension in Claude to stop it running locally.' }}</p>
+    <p>A local MCP connection does not make the AI model run locally. Document access uses Native's configured service account.</p>
+  </details>
+  {% endif %}
+</section>
+<script src="/static/local_claude.js?v=20261102-setup-flow"></script>
+{% endblock %}

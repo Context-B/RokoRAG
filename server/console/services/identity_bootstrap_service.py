@@ -1,0 +1,890 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parseaddr
+from typing import Any, Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode, urlparse
+from urllib.request import Request, urlopen
+
+import psycopg
+
+
+REALM_NAME = "rokorag"
+CONSOLE_CLIENT_ID = "rokorag-console"
+GATEWAY_CLIENT_ID = "rokorag-gateway"
+LITELLM_CLIENT_ID = "rokorag-litellm"
+ADMIN_GROUP = "rokorag-administrators"
+ADMIN_ROLE = "rokorag-admin"
+OPERATOR_ROLE = "rokorag-operator"
+VIEWER_ROLE = "rokorag-viewer"
+IDENTITY_CONFIG_VERSION = 1
+_CONFIGURE_LOCK = threading.Lock()
+
+
+class IdentityBootstrapError(RuntimeError):
+    """Raised when first-install identity configuration cannot safely continue."""
+
+
+@dataclass(frozen=True, slots=True)
+class IdentityBootstrapState:
+    status: str = "pending"
+    identity_mode: str | None = None
+    issuer_url: str | None = None
+    provider_alias: str | None = None
+    administrator_claim: str | None = None
+    administrator_claim_value: str | None = None
+    last_error: str | None = None
+    completed_at: datetime | None = None
+
+    @property
+    def setup_required(self) -> bool:
+        return self.status != "complete" or self.identity_mode == "no_auth"
+
+
+@dataclass(frozen=True, slots=True)
+class LocalIdentityInput:
+    username: str
+    email: str
+    temporary_password: str
+
+
+@dataclass(frozen=True, slots=True)
+class EnterpriseOidcInput:
+    issuer_url: str
+    client_id: str
+    client_secret: str
+    administrator_claim: str
+    administrator_claim_value: str
+    provider_alias: str = "enterprise"
+
+
+class IdentityBootstrapRepository:
+    def __init__(self, database_url: str) -> None:
+        self.database_url = database_url
+
+    def get(self) -> IdentityBootstrapState:
+        query = """
+            SELECT status, identity_mode, issuer_url, provider_alias,
+                   administrator_claim, administrator_claim_value,
+                   last_error, completed_at
+            FROM admin.identity_bootstrap
+            WHERE singleton = true
+        """
+        try:
+            with psycopg.connect(self.database_url) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(query)
+                    row = cursor.fetchone()
+        except psycopg.Error as error:
+            raise IdentityBootstrapError("Unable to load identity setup state.") from error
+        if row is None:
+            return IdentityBootstrapState()
+        return IdentityBootstrapState(
+            status=str(row[0]),
+            identity_mode=str(row[1]),
+            issuer_url=str(row[2]) if row[2] else None,
+            provider_alias=str(row[3]) if row[3] else None,
+            administrator_claim=str(row[4]) if row[4] else None,
+            administrator_claim_value=str(row[5]) if row[5] else None,
+            last_error=str(row[6]) if row[6] else None,
+            completed_at=row[7],
+        )
+
+    def save(
+        self,
+        *,
+        status: str,
+        identity_mode: str,
+        issuer_url: str | None = None,
+        provider_alias: str | None = None,
+        administrator_claim: str | None = None,
+        administrator_claim_value: str | None = None,
+        last_error: str | None = None,
+    ) -> IdentityBootstrapState:
+        completed = status == "complete"
+        query = """
+            INSERT INTO admin.identity_bootstrap (
+                singleton, status, identity_mode, issuer_url, provider_alias,
+                administrator_claim, administrator_claim_value, config_version,
+                last_error, completed_at
+            )
+            VALUES (true, %s, %s, %s, %s, %s, %s, %s, %s,
+                    CASE WHEN %s THEN now() ELSE NULL END)
+            ON CONFLICT (singleton) DO UPDATE SET
+                status = EXCLUDED.status,
+                identity_mode = EXCLUDED.identity_mode,
+                issuer_url = EXCLUDED.issuer_url,
+                provider_alias = EXCLUDED.provider_alias,
+                administrator_claim = EXCLUDED.administrator_claim,
+                administrator_claim_value = EXCLUDED.administrator_claim_value,
+                config_version = EXCLUDED.config_version,
+                last_error = EXCLUDED.last_error,
+                updated_at = now(),
+                completed_at = EXCLUDED.completed_at
+        """
+        try:
+            with psycopg.connect(self.database_url) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        query,
+                        (
+                            status,
+                            identity_mode,
+                            issuer_url,
+                            provider_alias,
+                            administrator_claim,
+                            administrator_claim_value,
+                            IDENTITY_CONFIG_VERSION,
+                            last_error,
+                            completed,
+                        ),
+                    )
+        except psycopg.Error as error:
+            raise IdentityBootstrapError("Unable to save identity setup state.") from error
+        return self.get()
+
+    def complete_after_verified_administrator(self) -> IdentityBootstrapState:
+        try:
+            with psycopg.connect(self.database_url) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        UPDATE admin.identity_bootstrap
+                        SET status = 'complete', completed_at = now(), updated_at = now(),
+                            last_error = NULL
+                        WHERE singleton = true
+                          AND status = 'awaiting_login_verification'
+                        """
+                    )
+                    if cursor.rowcount != 1:
+                        cursor.execute(
+                            "SELECT status FROM admin.identity_bootstrap WHERE singleton = true"
+                        )
+                        row = cursor.fetchone()
+                        if row is None or str(row[0]) != "complete":
+                            raise IdentityBootstrapError(
+                                "Identity setup is not waiting for administrator verification."
+                            )
+        except IdentityBootstrapError:
+            raise
+        except psycopg.Error as error:
+            raise IdentityBootstrapError("Unable to complete identity setup.") from error
+        return self.get()
+
+
+class KeycloakAdminClient:
+    def __init__(
+        self,
+        base_url: str,
+        admin_username: str,
+        admin_password: str,
+        *,
+        opener: Callable[..., Any] = urlopen,
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.admin_username = admin_username
+        self.admin_password = admin_password
+        self.opener = opener
+        self.timeout_seconds = timeout_seconds
+        self._access_token: str | None = None
+
+    def provision_base_realm(
+        self,
+        console_public_url: str,
+        console_client_secret: str,
+        gateway_public_url: str = "",
+        gateway_client_secret: str = "",
+        litellm_public_url: str = "",
+        litellm_client_secret: str = "",
+    ) -> None:
+        if not console_client_secret:
+            raise IdentityBootstrapError("The Console OIDC client secret is not configured.")
+        realm = {
+            "realm": REALM_NAME,
+            "displayName": "RokoRAG",
+            "enabled": True,
+            "registrationAllowed": False,
+            "resetPasswordAllowed": True,
+            "loginWithEmailAllowed": True,
+            "duplicateEmailsAllowed": False,
+            "roles": {
+                "realm": [
+                    {"name": ADMIN_ROLE, "description": "Full RokoRAG administration"},
+                    {"name": OPERATOR_ROLE, "description": "RokoRAG operational control"},
+                    {"name": VIEWER_ROLE, "description": "Read-only RokoRAG access"},
+                ]
+            },
+            "groups": [
+                {"name": ADMIN_GROUP, "realmRoles": [ADMIN_ROLE]},
+                {"name": "rokorag-operators", "realmRoles": [OPERATOR_ROLE]},
+                {"name": "rokorag-viewers", "realmRoles": [VIEWER_ROLE]},
+            ],
+        }
+        status, existing = self._request("GET", f"/admin/realms/{REALM_NAME}", expected={200, 404})
+        if status == 404:
+            self._request("POST", "/admin/realms", realm, expected={201})
+        elif isinstance(existing, dict) and (existing.get('attributes') or {}).get('frontendUrl'):
+            attributes = dict(existing['attributes'])
+            attributes.pop('frontendUrl')
+            self._request('PUT', f'/admin/realms/{REALM_NAME}', {'attributes': attributes}, expected={204})
+        self._ensure_console_client(console_public_url, console_client_secret)
+        if gateway_public_url and gateway_client_secret:
+            self._ensure_gateway_client(gateway_public_url, gateway_client_secret)
+        # Model management uses the Console session; no separate gateway OIDC client.
+
+    def provision_local_administrator(self, local: LocalIdentityInput) -> None:
+        users_path = f"/admin/realms/{REALM_NAME}/users"
+        query = urlencode({"username": local.username, "exact": "true"})
+        _, users = self._request("GET", f"{users_path}?{query}", expected={200})
+        if users:
+            user_id = str(users[0]["id"])
+            _, groups = self._request('GET', f"{users_path}/{quote(user_id, safe='')}/groups", expected={200})
+            if not any(group.get('path') == '/' + ADMIN_GROUP for group in groups):
+                raise IdentityBootstrapError('That username already exists and is not the initial administrator. Choose another username.')
+            # A previous create may have succeeded before setup lost its response.
+            # Never reset credentials, re-enable an account, or replace MFA on retry.
+            return
+        else:
+            _, _, headers = self._request_with_headers(
+                "POST",
+                users_path,
+                {
+                    "username": local.username,
+                    "email": local.email,
+                    "enabled": True,
+                    "emailVerified": False,
+                    "requiredActions": ["CONFIGURE_TOTP"],
+                    "groups": ['/' + ADMIN_GROUP],
+                    "credentials": [{"type": "password", "value": local.temporary_password, "temporary": True}],
+                },
+                expected={201},
+            )
+            user_id = headers.get("Location", "").rstrip("/").rsplit("/", 1)[-1]
+            if not user_id:
+                raise IdentityBootstrapError("Keycloak did not identify the created administrator.")
+
+
+    def provision_enterprise_oidc(self, enterprise: EnterpriseOidcInput) -> str:
+        discovery_url = enterprise.issuer_url.rstrip("/") + "/.well-known/openid-configuration"
+        discovery = self._public_json(discovery_url)
+        discovered_issuer = str(discovery.get("issuer") or "").rstrip("/")
+        if discovered_issuer != enterprise.issuer_url.rstrip("/"):
+            raise IdentityBootstrapError("The OIDC discovery issuer does not match the configured issuer.")
+        required = ("authorization_endpoint", "token_endpoint", "jwks_uri")
+        if any(not discovery.get(key) for key in required):
+            raise IdentityBootstrapError("The OIDC discovery document is missing required endpoints.")
+
+        alias = enterprise.provider_alias
+        provider = {
+            "alias": alias,
+            "displayName": "Enterprise sign-in",
+            "providerId": "oidc",
+            "enabled": True,
+            "trustEmail": False,
+            "storeToken": False,
+            "addReadTokenRoleOnCreate": False,
+            "firstBrokerLoginFlowAlias": "first broker login",
+            "config": {
+                "clientId": enterprise.client_id,
+                "clientSecret": enterprise.client_secret,
+                "issuer": discovered_issuer,
+                "authorizationUrl": str(discovery["authorization_endpoint"]),
+                "tokenUrl": str(discovery["token_endpoint"]),
+                "jwksUrl": str(discovery["jwks_uri"]),
+                "userInfoUrl": str(discovery.get("userinfo_endpoint") or ""),
+                "useJwksUrl": "true",
+                "defaultScope": "openid profile email",
+                "syncMode": "FORCE",
+            },
+        }
+        path = f"/admin/realms/{REALM_NAME}/identity-provider/instances"
+        status, _ = self._request("GET", f"{path}/{quote(alias, safe='')}", expected={200, 404})
+        if status == 404:
+            self._request("POST", path, provider, expected={201})
+        else:
+            self._request("PUT", f"{path}/{quote(alias, safe='')}", provider, expected={204})
+
+        mapper = {
+            "name": "enterprise-administrators",
+            "identityProviderAlias": alias,
+            "identityProviderMapper": "oidc-advanced-group-idp-mapper",
+            "config": {
+                "claims": json.dumps(
+                    [{"key": enterprise.administrator_claim, "value": enterprise.administrator_claim_value}],
+                    separators=(",", ":"),
+                ),
+                "syncMode": "FORCE",
+                "are.claim.values.regex": "false",
+                "group": f"/{ADMIN_GROUP}",
+            },
+        }
+        mapper_path = f"{path}/{quote(alias, safe='')}/mappers"
+        _, mappers = self._request("GET", mapper_path, expected={200})
+        existing = next((item for item in mappers if item.get("name") == mapper["name"]), None)
+        if existing:
+            self._request(
+                "PUT",
+                f"{mapper_path}/{quote(str(existing['id']), safe='')}",
+                mapper,
+                expected={204},
+            )
+        else:
+            self._request("POST", mapper_path, mapper, expected={200, 201, 204})
+        return discovered_issuer
+
+    def _ensure_console_client(self, console_public_url: str, client_secret: str) -> None:
+        origin = console_public_url.rstrip("/")
+        path = f"/admin/realms/{REALM_NAME}/clients"
+        query = urlencode({"clientId": CONSOLE_CLIENT_ID})
+        _, clients = self._request("GET", f"{path}?{query}", expected={200})
+        representation = {
+            "clientId": CONSOLE_CLIENT_ID,
+            "name": "RokoRAG Console",
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "secret": client_secret,
+            "standardFlowEnabled": True,
+            "directAccessGrantsEnabled": False,
+            "serviceAccountsEnabled": False,
+            "redirectUris": [f"{origin}/auth/callback"],
+            "webOrigins": [origin],
+            "attributes": {
+                "post.logout.redirect.uris": f"{origin}/*",
+                "pkce.code.challenge.method": "S256",
+            },
+            "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "basic", "email"],
+        }
+        if clients:
+            client_id = quote(str(clients[0]["id"]), safe="")
+            self._request("PUT", f"{path}/{client_id}", representation, expected={204})
+        else:
+            self._request("POST", path, representation, expected={201})
+            _, clients = self._request("GET", f"{path}?{query}", expected={200})
+            if not clients:
+                raise IdentityBootstrapError(
+                    "Keycloak did not identify the created Console client."
+                )
+            client_id = quote(str(clients[0]["id"]), safe="")
+        self._ensure_console_role_mapper(client_id)
+
+    def provision_personal_client(self, provider: str, origin: str, client_secret: str) -> str:
+        """A distinct OIDC client for Personal grants, with one exact callback."""
+        from console.services.personal_authorization import APPROVAL_ROLE
+        if provider not in {'claude', 'openai', 'direct'}:
+            raise IdentityBootstrapError('Unknown chat provider.')
+        parsed = urlparse(origin)
+        if (parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password
+                or parsed.path or parsed.query or parsed.fragment):
+            raise IdentityBootstrapError('Personal sign-in requires a configured HTTPS origin.')
+        role_path = f'/admin/realms/{REALM_NAME}/roles/{APPROVAL_ROLE}'
+        status, role = self._request('GET', role_path, expected={200, 404})
+        if status == 404:
+            self._request('POST', f'/admin/realms/{REALM_NAME}/roles',
+                          {'name': APPROVAL_ROLE, 'description': 'Authorize Personal access using the configured Windows service account'}, expected={201})
+            _, role = self._request('GET', role_path, expected={200})
+        # Personal's initial administrators are the installation's approvers.
+        # This is called only after verifying standalone identity mode.
+        _, groups = self._request('GET', f'/admin/realms/{REALM_NAME}/groups?' +
+                                  urlencode({'search': ADMIN_GROUP, 'exact': 'true'}), expected={200})
+        group = next((g for g in groups if g.get('name') == ADMIN_GROUP), None)
+        if group is None:
+            raise IdentityBootstrapError('The Personal administrator group is unavailable.')
+        if status == 404:
+            self._request('POST', f'/admin/realms/{REALM_NAME}/groups/{quote(str(group["id"]), safe="")}/role-mappings/realm',
+                          [role], expected={204})
+        name = 'rokorag-personal-' + provider
+        path = f'/admin/realms/{REALM_NAME}/clients'
+        lookup = path + '?' + urlencode({'clientId': name})
+        _, clients = self._request('GET', lookup, expected={200})
+        representation = dict(clientId=name, name='RokoRAG Personal ' + provider, enabled=True,
+            protocol='openid-connect', publicClient=False, secret=client_secret,
+            standardFlowEnabled=True, directAccessGrantsEnabled=False, serviceAccountsEnabled=False,
+            consentRequired=False, redirectUris=[origin + '/personal/callback'], webOrigins=[],
+            attributes={'pkce.code.challenge.method': 'S256'},
+            defaultClientScopes=['roles', 'profile', 'basic', 'email'])
+        if clients:
+            self._request('PUT', path + '/' + quote(str(clients[0]['id']), safe=''), representation, expected={204})
+        else:
+            self._request('POST', path, representation, expected={201})
+            _, clients = self._request('GET', lookup, expected={200})
+        if not clients:
+            raise IdentityBootstrapError('Personal sign-in client provisioning failed.')
+        self._ensure_console_role_mapper(quote(str(clients[0]['id']), safe=''))
+        return name
+
+    def _ensure_console_role_mapper(self, client_id: str) -> None:
+        path = (
+            f"/admin/realms/{REALM_NAME}/clients/{client_id}"
+            "/protocol-mappers/models"
+        )
+        _, mappers = self._request("GET", path, expected={200})
+        representation = {
+            "name": "RokoRAG realm roles in ID token",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-usermodel-realm-role-mapper",
+            "consentRequired": False,
+            "config": {
+                "claim.name": "realm_access.roles",
+                "jsonType.label": "String",
+                "multivalued": "true",
+                "id.token.claim": "true",
+                "access.token.claim": "false",
+                "userinfo.token.claim": "false",
+                "introspection.token.claim": "false",
+            },
+        }
+        existing = next(
+            (mapper for mapper in mappers if mapper.get("name") == representation["name"]),
+            None,
+        )
+        if existing:
+            existing_id = str(existing["id"])
+            mapper_id = quote(existing_id, safe="")
+            representation = {**representation, "id": existing_id}
+            self._request("PUT", f"{path}/{mapper_id}", representation, expected={204})
+        else:
+            self._request("POST", path, representation, expected={201})
+
+    def _ensure_gateway_client(self, gateway_public_url: str, client_secret: str) -> None:
+        origin = gateway_public_url.rstrip("/")
+        path = f"/admin/realms/{REALM_NAME}/clients"
+        query = urlencode({"clientId": GATEWAY_CLIENT_ID})
+        _, clients = self._request("GET", f"{path}?{query}", expected={200})
+        representation = {
+            "clientId": GATEWAY_CLIENT_ID,
+            "name": "RokoRAG authentication gateway",
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "secret": client_secret,
+            "standardFlowEnabled": True,
+            "directAccessGrantsEnabled": False,
+            "serviceAccountsEnabled": False,
+            "redirectUris": [f"{origin}/oauth2/callback"],
+            "webOrigins": [origin],
+            "attributes": {
+                "post.logout.redirect.uris": f"{origin}/*",
+                "pkce.code.challenge.method": "S256",
+            },
+            "defaultClientScopes": [
+                "web-origins",
+                "acr",
+                "roles",
+                "profile",
+                "basic",
+                "email",
+            ],
+        }
+        if clients:
+            client_id = quote(str(clients[0]["id"]), safe="")
+            self._request("PUT", f"{path}/{client_id}", representation, expected={204})
+        else:
+            self._request("POST", path, representation, expected={201})
+            _, clients = self._request("GET", f"{path}?{query}", expected={200})
+            if not clients:
+                raise IdentityBootstrapError(
+                    "Keycloak did not identify the created authentication gateway client."
+                )
+            client_id = quote(str(clients[0]["id"]), safe="")
+        self._ensure_gateway_mappers(client_id)
+
+    def _ensure_gateway_mappers(self, client_id: str) -> None:
+        path = (
+            f"/admin/realms/{REALM_NAME}/clients/{client_id}"
+            "/protocol-mappers/models"
+        )
+        _, existing = self._request("GET", path, expected={200})
+        representations = [
+            {
+                "name": "RokoRAG gateway realm roles",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                "consentRequired": False,
+                "config": {
+                    "claim.name": "realm_access.roles",
+                    "jsonType.label": "String",
+                    "multivalued": "true",
+                    "id.token.claim": "true",
+                    "access.token.claim": "true",
+                    "userinfo.token.claim": "false",
+                    "introspection.token.claim": "true",
+                },
+            },
+            {
+                "name": "RokoRAG gateway audience",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-audience-mapper",
+                "consentRequired": False,
+                "config": {
+                    "included.client.audience": GATEWAY_CLIENT_ID,
+                    "id.token.claim": "true",
+                    "access.token.claim": "true",
+                    "introspection.token.claim": "true",
+                },
+            },
+        ]
+        for representation in representations:
+            mapper = next(
+                (
+                    item
+                    for item in existing
+                    if item.get("name") == representation["name"]
+                ),
+                None,
+            )
+            if mapper:
+                existing_id = str(mapper["id"])
+                mapper_id = quote(existing_id, safe="")
+                representation = {**representation, "id": existing_id}
+                self._request(
+                    "PUT", f"{path}/{mapper_id}", representation, expected={204}
+                )
+            else:
+                self._request("POST", path, representation, expected={201})
+
+    def _ensure_litellm_client(self, litellm_public_url: str, client_secret: str) -> None:
+        origin = litellm_public_url.rstrip("/")
+        path = f"/admin/realms/{REALM_NAME}/clients"
+        query = urlencode({"clientId": LITELLM_CLIENT_ID})
+        _, clients = self._request("GET", f"{path}?{query}", expected={200})
+        representation = {
+            "clientId": LITELLM_CLIENT_ID,
+            "name": "RokoRAG LiteLLM",
+            "enabled": True,
+            "protocol": "openid-connect",
+            "publicClient": False,
+            "secret": client_secret,
+            "standardFlowEnabled": True,
+            "directAccessGrantsEnabled": False,
+            "serviceAccountsEnabled": False,
+            "redirectUris": [f"{origin}/sso/callback"],
+            "webOrigins": [origin],
+            "attributes": {
+                "post.logout.redirect.uris": f"{origin}/*",
+                "pkce.code.challenge.method": "S256",
+            },
+            "defaultClientScopes": [
+                "web-origins",
+                "acr",
+                "roles",
+                "profile",
+                "basic",
+                "email",
+            ],
+        }
+        if clients:
+            client_id = quote(str(clients[0]["id"]), safe="")
+            self._request("PUT", f"{path}/{client_id}", representation, expected={204})
+        else:
+            self._request("POST", path, representation, expected={201})
+            _, clients = self._request("GET", f"{path}?{query}", expected={200})
+            if not clients:
+                raise IdentityBootstrapError(
+                    "Keycloak did not identify the created LiteLLM client."
+                )
+            client_id = quote(str(clients[0]["id"]), safe="")
+        self._ensure_litellm_role_mapper(client_id)
+
+    def _ensure_litellm_role_mapper(self, client_id: str) -> None:
+        path = (
+            f"/admin/realms/{REALM_NAME}/clients/{client_id}"
+            "/protocol-mappers/models"
+        )
+        _, mappers = self._request("GET", path, expected={200})
+        representation = {
+            "name": "RokoRAG LiteLLM realm roles",
+            "protocol": "openid-connect",
+            "protocolMapper": "oidc-usermodel-realm-role-mapper",
+            "consentRequired": False,
+            "config": {
+                "claim.name": "realm_access.roles",
+                "jsonType.label": "String",
+                "multivalued": "true",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true",
+                "introspection.token.claim": "true",
+            },
+        }
+        existing = next(
+            (mapper for mapper in mappers if mapper.get("name") == representation["name"]),
+            None,
+        )
+        if existing:
+            existing_id = str(existing["id"])
+            mapper_id = quote(existing_id, safe="")
+            representation = {**representation, "id": existing_id}
+            self._request("PUT", f"{path}/{mapper_id}", representation, expected={204})
+        else:
+            self._request("POST", path, representation, expected={201})
+
+    def _find_group_id(self, group_name: str) -> str:
+        query = urlencode({"search": group_name, "exact": "true"})
+        _, groups = self._request(
+            "GET", f"/admin/realms/{REALM_NAME}/groups?{query}", expected={200}
+        )
+        for group in groups:
+            if group.get("name") == group_name:
+                return str(group["id"])
+        raise IdentityBootstrapError(f"The required Keycloak group {group_name!r} is missing.")
+
+    def _token(self) -> str:
+        if self._access_token:
+            return self._access_token
+        body = urlencode(
+            {
+                "grant_type": "password",
+                "client_id": "admin-cli",
+                "username": self.admin_username,
+                "password": self.admin_password,
+            }
+        ).encode()
+        request = Request(
+            f"{self.base_url}/realms/master/protocol/openid-connect/token",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        payload = self._open_json(request, "Keycloak rejected the temporary setup administrator.")
+        token = str(payload.get("access_token") or "")
+        if not token:
+            raise IdentityBootstrapError("Keycloak did not return a setup access token.")
+        self._access_token = token
+        return token
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        data: dict[str, Any] | None = None,
+        *,
+        expected: set[int],
+    ) -> tuple[int, Any]:
+        status, payload, _ = self._request_with_headers(method, path, data, expected=expected)
+        return status, payload
+
+    def _request_with_headers(
+        self,
+        method: str,
+        path: str,
+        data: dict[str, Any] | None = None,
+        *,
+        expected: set[int],
+    ) -> tuple[int, Any, Any]:
+        body = json.dumps(data).encode() if data is not None else None
+        request = Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self._token()}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method=method,
+        )
+        try:
+            with self.opener(request, timeout=self.timeout_seconds) as response:
+                status = int(response.status)
+                raw = response.read()
+                headers = response.headers
+        except HTTPError as error:
+            if error.code in expected:
+                return error.code, None, error.headers
+            raise IdentityBootstrapError(
+                f"Keycloak rejected an identity configuration operation (HTTP {error.code})."
+            ) from error
+        except (URLError, TimeoutError) as error:
+            raise IdentityBootstrapError("Keycloak is unavailable during identity setup.") from error
+        if status not in expected:
+            raise IdentityBootstrapError(
+                f"Keycloak returned an unexpected response during setup (HTTP {status})."
+            )
+        payload = json.loads(raw) if raw else None
+        return status, payload, headers
+
+    def _public_json(self, url: str) -> dict[str, Any]:
+        request = Request(url, headers={"Accept": "application/json"})
+        return self._open_json(request, "Unable to read the OIDC discovery document.")
+
+    def _open_json(self, request: Request, message: str) -> dict[str, Any]:
+        try:
+            with self.opener(request, timeout=self.timeout_seconds) as response:
+                payload = json.loads(response.read())
+        except (HTTPError, URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
+            raise IdentityBootstrapError(message) from error
+        if not isinstance(payload, dict):
+            raise IdentityBootstrapError(message)
+        return payload
+
+
+class IdentityBootstrapService:
+    def __init__(
+        self,
+        repository: IdentityBootstrapRepository,
+        keycloak: KeycloakAdminClient,
+        *,
+        environment: str,
+        console_public_url: str,
+        console_client_secret: str,
+        gateway_public_url: str = "",
+        gateway_client_secret: str = "",
+        litellm_public_url: str = "",
+        litellm_client_secret: str = "",
+    ) -> None:
+        self.repository = repository
+        self.keycloak = keycloak
+        self.environment = environment.lower()
+        self.console_public_url = console_public_url
+        self.console_client_secret = console_client_secret
+        self.gateway_public_url = gateway_public_url
+        self.gateway_client_secret = gateway_client_secret
+        self.litellm_public_url = litellm_public_url
+        self.litellm_client_secret = litellm_client_secret
+
+    @classmethod
+    def from_environment(cls) -> IdentityBootstrapService:
+        from shared.public_urls import from_environment
+        return cls(
+            IdentityBootstrapRepository(os.environ["DATABASE_URL"]),
+            KeycloakAdminClient(
+                os.environ.get("KEYCLOAK_URL", "http://keycloak:8080"),
+                os.environ["KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME"],
+                os.environ["KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD"],
+            ),
+            environment=os.environ.get("APP_ENV", "development"),
+            console_public_url=from_environment("CONSOLE_PUBLIC_URL"),
+            console_client_secret=os.environ.get("CONSOLE_OIDC_CLIENT_SECRET", ""),
+            gateway_public_url=from_environment("OAUTH2_PROXY_PUBLIC_URL"),
+            gateway_client_secret=os.environ.get("OAUTH2_PROXY_CLIENT_SECRET", ""),
+            litellm_public_url=from_environment("LITELLM_PUBLIC_URL"),
+            litellm_client_secret=os.environ.get("LITELLM_OIDC_CLIENT_SECRET", ""),
+        )
+
+    def get_state(self) -> IdentityBootstrapState:
+        return self.repository.get()
+
+    def complete_after_verified_administrator(self) -> IdentityBootstrapState:
+        return self.repository.complete_after_verified_administrator()
+
+    def configure_local(self, values: LocalIdentityInput) -> IdentityBootstrapState:
+        self._validate_local(values)
+        with _CONFIGURE_LOCK:
+            self._ensure_not_complete()
+            self.repository.save(status="configuring", identity_mode="local")
+            try:
+                self.keycloak.provision_base_realm(
+                    self.console_public_url,
+                    self.console_client_secret,
+                    self.gateway_public_url,
+                    self.gateway_client_secret,
+                    self.litellm_public_url,
+                    self.litellm_client_secret,
+                )
+                self.keycloak.provision_local_administrator(values)
+            except IdentityBootstrapError as error:
+                self.repository.save(
+                    status="failed", identity_mode="local", last_error=str(error)
+                )
+                raise
+            state = self.repository.save(
+                status="awaiting_login_verification", identity_mode="local"
+            )
+            return state
+
+    def configure_enterprise(self, values: EnterpriseOidcInput) -> IdentityBootstrapState:
+        normalized = self._validate_enterprise(values)
+        with _CONFIGURE_LOCK:
+            self._ensure_not_complete()
+            self.repository.save(
+                status="configuring",
+                identity_mode="enterprise_oidc",
+                issuer_url=normalized.issuer_url,
+                provider_alias=normalized.provider_alias,
+                administrator_claim=normalized.administrator_claim,
+                administrator_claim_value=normalized.administrator_claim_value,
+            )
+            try:
+                self.keycloak.provision_base_realm(
+                    self.console_public_url,
+                    self.console_client_secret,
+                    self.gateway_public_url,
+                    self.gateway_client_secret,
+                    self.litellm_public_url,
+                    self.litellm_client_secret,
+                )
+                issuer = self.keycloak.provision_enterprise_oidc(normalized)
+            except IdentityBootstrapError as error:
+                self.repository.save(
+                    status="failed",
+                    identity_mode="enterprise_oidc",
+                    issuer_url=normalized.issuer_url,
+                    provider_alias=normalized.provider_alias,
+                    administrator_claim=normalized.administrator_claim,
+                    administrator_claim_value=normalized.administrator_claim_value,
+                    last_error=str(error),
+                )
+                raise
+            state = self.repository.save(
+                status="awaiting_login_verification",
+                identity_mode="enterprise_oidc",
+                issuer_url=issuer,
+                provider_alias=normalized.provider_alias,
+                administrator_claim=normalized.administrator_claim,
+                administrator_claim_value=normalized.administrator_claim_value,
+            )
+            return state
+
+    def configure_no_auth(self) -> IdentityBootstrapState:
+        raise IdentityBootstrapError("Sign-in is required for every installation. Select Keycloak local users or organizational sign-in.")
+
+    def _ensure_not_complete(self) -> None:
+        state = self.repository.get()
+        if state.status == 'awaiting_login_verification' or not state.setup_required:
+            raise IdentityBootstrapError("Identity setup has already been provisioned. Sign in with the existing account.")
+
+    @staticmethod
+    def _validate_local(values: LocalIdentityInput) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}", values.username):
+            raise IdentityBootstrapError(
+                "The administrator username must be 3-64 letters, numbers, dots, dashes, or underscores."
+            )
+        parsed_email = parseaddr(values.email)[1]
+        if parsed_email != values.email or "@" not in parsed_email:
+            raise IdentityBootstrapError("Enter a valid administrator email address.")
+        if len(values.temporary_password) < 14:
+            raise IdentityBootstrapError("The temporary password must contain at least 14 characters.")
+
+    def _validate_enterprise(self, values: EnterpriseOidcInput) -> EnterpriseOidcInput:
+        issuer = values.issuer_url.strip().rstrip("/")
+        parsed = urlparse(issuer)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.query or parsed.fragment:
+            raise IdentityBootstrapError("Enter a valid OIDC issuer URL without a query or fragment.")
+        if parsed.scheme != "https" and self.environment not in {"development", "dev", "test"}:
+            raise IdentityBootstrapError("Production OIDC issuers must use HTTPS.")
+        if not values.client_id.strip() or not values.client_secret.strip():
+            raise IdentityBootstrapError("The upstream OIDC client ID and secret are required.")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", values.administrator_claim.strip()):
+            raise IdentityBootstrapError("Enter a valid administrator claim name.")
+        if not values.administrator_claim_value.strip():
+            raise IdentityBootstrapError("Enter the claim value that identifies administrators.")
+        if not re.fullmatch(r"[a-z0-9-]{1,32}", values.provider_alias):
+            raise IdentityBootstrapError("The identity-provider alias is invalid.")
+        return EnterpriseOidcInput(
+            issuer_url=issuer,
+            client_id=values.client_id.strip(),
+            client_secret=values.client_secret.strip(),
+            administrator_claim=values.administrator_claim.strip(),
+            administrator_claim_value=values.administrator_claim_value.strip(),
+            provider_alias=values.provider_alias,
+        )

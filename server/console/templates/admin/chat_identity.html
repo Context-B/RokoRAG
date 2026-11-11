@@ -1,0 +1,45 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends 'base.html' %}
+{% block content %}
+<section class="space-y-4 max-w-2xl">
+  <a href="/admin/chat-clients" class="underline">Chat clients</a>
+  <h2 class="text-2xl font-semibold">{{ 'Direct HTTPS identity' if direct else 'Chat identity' }}</h2>
+  {% if direct %}<p>Use a separate Entra API application from the tunnel connections. Expose the delegated rokorag.search scope, grant Graph User.Read, and configure approved client applications in Entra. Add this server's /documents/callback URL as a Web redirect for citation browser sign-in. Legacy Okta is not supported for direct access.</p>{% endif %}
+  <p>Active identity mode: <strong>{{ 'Microsoft Entra' if settings.get('mode') == 'entra' else ('Legacy Okta (Claude only)' if settings.get('mode') == 'okta' else 'Single Windows user') }}</strong>. Change MCP_IDENTITY_MODE in deployment settings and run a deployment update to change this mode.</p>
+  {% if settings.get('mode') == 'native_single_user' %}
+  <p>The Entra and Okta settings are read-only while Single Windows user is active. Previously saved values are retained. Deploy an enterprise identity mode before editing them.</p>
+  {% else %}
+  <p>These provider details do not change the active identity mode. Repairing one connector does not reset the other. Blank secret fields retain credentials only for the same configuration.</p>
+  {% endif %}
+  <p>Saving confirms configuration storage, not a live provider connection. Test each connector after setup.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <form hx-post="/admin/chat-clients/identity{{ '?provider=direct' if direct else '' }}" hx-target="body" class="space-y-4">
+    <fieldset {% if settings.get('mode') == 'native_single_user' %}disabled{% endif %} class="space-y-4 {% if settings.get('mode') == 'native_single_user' %}opacity-50{% endif %}">
+    <input type="hidden" name="mode" value="{{ 'okta' if settings.get('mode') == 'okta' else 'entra' }}">
+    <label class="block">SID cache lifetime (minutes)
+      <input name="sidCacheMinutes" type="number" min="1" max="1440" value="{{ settings.get('sidCacheMinutes', 30) }}" class="border p-2">
+    </label>
+    <fieldset class="space-y-2"><legend>Entra</legend>
+      {% if not direct %}<p>Register the RokoRAG API, expose rokorag.search, grant delegated Graph User.Read, and configure separate ChatGPT and Claude OAuth clients with administrator consent. Users may need an initial connector sign-in.</p>{% endif %}
+      {% for name,label in [('tenantId','Tenant UUID'),('clientId','RokoRAG API application UUID')] %}
+      <label class="block">{{ label }} <input name="{{ name }}" value="{{ settings.get(name, '') }}" class="border p-2 w-full"></label>
+      {% endfor %}
+    </fieldset>
+    {% if not direct %}<fieldset class="space-y-2"><legend>Okta</legend>
+      <p>Configure managed authorization and map AD objectSid into the user profile. Grant the directory service app okta.users.read and restricted administrative access. The managed client ID must match the ID-JAG client_id.</p>
+      {% for name,label in [('oktaOrigin','Organization HTTPS origin'),('oktaClientId','Directory service application client ID'),('oktaKeyId','Directory signing key ID'),('managedClientId','Managed connector client ID'),('sidAttribute','Mapped AD SID profile attribute')] %}
+      <label class="block">{{ label }} <input name="{{ name }}" value="{{ settings.get(name, 'adSid' if name == 'sidAttribute' else '') }}" class="border p-2 w-full"></label>
+      {% endfor %}
+      <label class="block">Managed connector client secret <input type="password" name="managedSecret" autocomplete="new-password" class="border p-2 w-full"></label>
+    </fieldset>{% else %}<input type="hidden" name="sidAttribute" value="adSid">{% endif %}
+    <label class="block">{{ 'Entra API client secret' if direct else 'Entra API client secret or Okta directory RSA private key (PEM)' }}
+      <textarea name="secret" autocomplete="off" class="border p-2 w-full" rows="3"></textarea>
+    </label>
+    <button class="rounded bg-blue-700 px-4 py-2 text-white">Save identity settings</button>
+    </fieldset>
+  </form>
+</section>
+{% endblock %}

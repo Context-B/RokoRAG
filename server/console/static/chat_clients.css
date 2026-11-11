@@ -1,0 +1,43 @@
+.chat-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: .5rem .875rem;
+  border: 1px solid #94a3b8;
+  border-radius: .375rem;
+  background: #fff;
+  color: #1e3a8a;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+}
+.chat-action:hover { background: #eff6ff; border-color: #2563eb; }
+.chat-action:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
+.chat-action[aria-current="step"] { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.chat-action-danger { color: #991b1b; border-color: #fca5a5; }
+.chat-action-danger:hover { background: #fef2f2; border-color: #dc2626; }
+.chat-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+.chat-action:disabled { opacity: .45; cursor: not-allowed; }
+.chat-action-primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.chat-action-primary:hover { background: #1e40af; color: #fff; }
+.wizard-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 2rem; margin-top: 1.5rem; }
+.wizard-form, .wizard-help { background: white; border: 1px solid #cbd5e1; border-radius: .5rem; padding: 1.5rem; }
+.wizard-form > * + * { margin-top: 1rem; }
+.wizard-help nav { border-bottom: 1px solid #cbd5e1; padding-bottom: 1rem; }
+.wizard-help nav li { padding: .65rem; margin-top: .25rem; }
+.wizard-help nav [aria-current="step"] { background: #dbeafe; font-weight: 700; border-left: 4px solid #1d4ed8; }
+.wizard-instructions { margin-top: 1.5rem; }
+.wizard-instructions p, .wizard-instructions li { margin-top: .75rem; }
+.wizard-instructions ol { list-style: decimal; padding-left: 1.5rem; }
+.wizard-checks { padding: 1rem; border: 1px solid #94a3b8; border-radius: .375rem; }
+.wizard-error { padding: 1rem; background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+#activity-dialog { margin: auto; width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid #94a3b8; background: white; color: #172b40; }
+#activity-dialog::backdrop { background: rgb(15 23 42 / .45); }
+#activity-dialog[data-busy="true"], #activity-dialog[data-busy="true"] * { cursor: progress; }
+@media(max-width: 800px) { .wizard-layout { grid-template-columns: 1fr; } }
+
+.wizard-route-table { width:100%; table-layout:fixed; border-collapse:collapse; }
+.wizard-route-table th, .wizard-route-table td { text-align:left; vertical-align:top; padding:.75rem; border-bottom:1px solid #cbd5e1; overflow-wrap:anywhere; }
+.wizard-route-table th:first-child { width:30%; }

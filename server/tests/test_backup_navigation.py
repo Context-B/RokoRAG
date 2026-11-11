@@ -1,0 +1,42 @@
+"""Databasus retirement: no backup controls or backend calls remain active."""
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from console.main import app
+from scripts.deployment import docker_operations
+from tests.test_swarm_deploy import configuration
+from tests.test_ingress import profile
+
+
+def test_retired_routes_do_not_call_host_service():
+    bootstrap = Mock()
+    bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
+    auth = Mock()
+    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.csrf_is_valid.return_value = True
+    with patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
+         patch('console.main.oidc_auth_service', return_value=auth), \
+         patch('shared.backup_client.call') as call, TestClient(app) as client:
+        page = client.get('/services/backups')
+        assert page.status_code == 503
+        assert 'not yet implemented' in page.text
+        assert '<form' not in page.text
+        assert client.get('/services/backups/status').json()['protected'] is False
+        for path in ('/services/backups', '/services/backups/key', '/services/backups/key/verify'):
+            assert client.post(path).status_code == 503
+        assert client.get('/internal/backups-auth').status_code == 503
+        call.assert_not_called()
+
+
+def test_no_databasus_service_listener_or_control_mount():
+    config = configuration()
+    config['ingress'] = profile()
+    stack, _, _ = docker_operations.render(config)
+    assert 'databasus' not in stack['services']
+    assert 'databasus_data' not in stack['volumes']
+    assert not any('backups-ui' in command for command in stack['services']['traefik']['command'])
+    console = stack['services']['console']
+    assert console['environment']['ROKORAG_BACKUPS_BROWSER_ENABLED'] == 'false'
+    assert not any(m['target'] == '/run/rokorag-backups' for m in console['volumes'])

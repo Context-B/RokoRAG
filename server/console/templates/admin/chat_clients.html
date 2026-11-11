@@ -1,0 +1,29 @@
+          <!-- @formatter:off -->
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="/static/chat_clients.css">
+<section class="space-y-6">
+  <a href="/" class="chat-action">Administration</a>
+  <div class="flex flex-wrap gap-3 items-center justify-between">
+    <h2 class="text-2xl font-semibold">Chat clients</h2>
+    <a href="/admin/chat-clients/new" class="rounded bg-blue-700 px-4 py-2 text-white">+ Add chat client</a>
+  </div>
+  <p>Connect ChatGPT and Claude to search your RokoRAG documents. Each application can have a remote Cloudflare connection and a local Windows connection.</p>
+  <div class="chat-actions"><a href="https://github.com/Context-B/RokoRAG/blob/main/server/docs/CLAUDE_SETUP.md" target="_blank" rel="noopener" class="chat-action">Claude setup and repair guide ↗</a><a href="/static/guides/claude.html" target="_blank" rel="noopener" class="chat-action">Offline Claude guide ↗</a><a href="https://github.com/Context-B/RokoRAG/blob/main/server/docs/CHATGPT_SETUP.md" target="_blank" rel="noopener" class="chat-action">ChatGPT setup and repair guide ↗</a><a href="/static/guides/chatgpt.html" target="_blank" rel="noopener" class="chat-action">Offline ChatGPT guide ↗</a></div>
+  <div class="chat-actions">
+  <a href="/admin/chat-clients/identity" class="chat-action">Configure chat identity</a>
+  <a href="/admin/chat-clients/browser-access" class="chat-action">Approve browser access</a>
+  <a href="/admin/chat-clients/citations" class="chat-action">Document link settings</a>
+  </div>
+  {% if message and not editing %}<p role="status">{{ message }}</p>{% endif %}
+  {% if request.query_params.get('local_removed') in ['claude', 'chatgpt'] %}
+  <p role="status">{{ 'Claude' if request.query_params.get('local_removed') == 'claude' else 'ChatGPT' }} Local was removed. Native is applying access revocation, normally within 30-60 seconds. Other connections are kept.
+    {{ "Uninstall RokoRAG from Claude Desktop's Extensions settings." if request.query_params.get('local_removed') == 'claude' else 'Run uninstall.ps1 from the downloaded ChatGPT plugin package and restart ChatGPT Desktop.' }}</p>
+  {% endif %}
+  {% include 'admin/partials/chat_clients.html' %}
+</section>
+{% endblock %}
+          <!-- @formatter:on -->

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+
+ARG DOCLING_BASE_IMAGE=ghcr.io/docling-project/docling-serve@sha256:a8a3f8bb7b4da118fd5921519819080defc4e742e4626c5f39b1628ff31f3348
+FROM ${DOCLING_BASE_IMAGE}
+ARG DOCLING_TRITON_VERSION=3.7.1
+
+# Audio transcription is optional in the published Docling Serve image. Install
+# the matching Docling ASR extra plus the ffmpeg executable Whisper uses to
+# decode compressed audio. Weights are prepared separately in the persistent model cache.
+USER 0
+RUN dnf install -y --allowerasing epel-release \
+    && dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm \
+    && dnf install -y ffmpeg-7.1.5-1.el9 \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+RUN /opt/app-root/bin/pip install --no-cache-dir "docling-slim[format-audio]==2.107.0" \
+    "openai-whisper==20250625" "numba==0.68.0" "llvmlite==0.50.0" \
+    "more-itertools==11.2.1" "tiktoken==0.14.0" "triton==${DOCLING_TRITON_VERSION}"
+
+USER 1001
+# Weights are downloaded into the persistent cache by setup, never image layers.
+ENTRYPOINT []
+CMD ["/opt/app-root/bin/uvicorn", "bounded_app:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]

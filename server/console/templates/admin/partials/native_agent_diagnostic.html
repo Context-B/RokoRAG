@@ -1,0 +1,47 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% set connected = diagnostic.status == "connected" %}
+{% set degraded = diagnostic.status == "degraded" %}
+<section class="space-y-5" aria-live="polite">
+  <div class="rounded-lg border border-slate-200 p-5">
+    <h3 class="font-semibold">Runtime configuration recovery</h3>
+    {% if recovery %}
+    <p>{{ 'Waiting for RokoRAG configuration push' if recovery.configurationRequired else 'Configuration applied' }}</p>
+    {% if recovery.required %}<p>Pending: {{ recovery.required|join(', ') }}</p>{% endif %}
+    <p class="text-sm text-slate-500">Watched roots: {{ 'ready' if recovery.hydrated else 'waiting for configuration' }}</p>
+    {% else %}<p>Recovery status unavailable. Check Native connectivity and version.</p>{% endif %}
+  </div>
+  <div class="rounded-lg border {{ 'border-emerald-200 bg-emerald-50' if connected else ('border-amber-200 bg-amber-50' if degraded else 'border-red-200 bg-red-50') }} p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-xs font-semibold uppercase tracking-wide {{ 'text-emerald-700' if connected else ('text-amber-700' if degraded else 'text-red-700') }}">{{ diagnostic.status }}</p>
+        <p class="mt-1 text-lg font-semibold text-slate-950">gRPC health: {{ diagnostic.health }}</p>
+      </div>
+      <div class="text-right text-xs text-slate-600">
+        <p>{{ diagnostic.latency_ms }} ms</p>
+        <p>{{ diagnostic.checked_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</p>
+      </div>
+    </div>
+    {% if diagnostic.error %}<p class="mt-4 text-sm text-red-800"><span class="font-semibold">{{ diagnostic.failure_stage }}:</span> {{ diagnostic.error }}</p>{% endif %}
+  </div>
+
+  {% if diagnostic.info %}
+  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+    <div class="rounded-lg border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Agent instance</p><p class="mt-1 break-all font-mono text-sm">{{ diagnostic.info.agent_instance_id }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Platform</p><p class="mt-1 text-sm font-medium">{{ diagnostic.info.host_platform }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Contract</p><p class="mt-1 font-mono text-sm">{{ diagnostic.info.contract_version }}</p></div>
+    <div class="rounded-lg border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Clock skew</p><p class="mt-1 text-sm font-medium">{{ diagnostic.clock_skew_seconds }} seconds</p></div>
+  </div>
+  <div class="rounded-lg border border-slate-200 bg-white p-5">
+    <h3 class="text-sm font-semibold">Capabilities</h3>
+    <div class="mt-3 flex flex-wrap gap-2">{% for capability in diagnostic.info.capabilities %}<span class="rounded-full bg-slate-100 px-3 py-1 font-mono text-xs">{{ capability }}</span>{% else %}<span class="text-sm text-slate-500">None reported</span>{% endfor %}</div>
+  </div>
+  <div class="overflow-hidden rounded-lg border border-slate-200 bg-white">
+    <div class="border-b border-slate-200 px-5 py-4"><h3 class="text-sm font-semibold">Published storage sources</h3></div>
+    {% if diagnostic.sources %}
+    <div class="divide-y divide-slate-100">{% for source in diagnostic.sources %}<div class="grid gap-2 px-5 py-4 text-sm md:grid-cols-4"><span class="font-medium">{{ source.display_name }}</span><span class="font-mono text-xs">{{ source.source_id }}</span><span>{{ source.kind }}</span><span>{{ source.state }}{% if source.health_reason %} · {{ source.health_reason }}{% endif %}</span></div>{% endfor %}</div>
+    {% else %}<p class="px-5 py-6 text-sm text-slate-500">The Agent published no active storage sources.</p>{% endif %}
+  </div>
+  {% endif %}
+</section>

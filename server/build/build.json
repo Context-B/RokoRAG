@@ -1,0 +1,7 @@
+{
+  "nativeRepository": "../../win-native",
+  "nativeRevision": "HEAD",
+  "imageRepositoryPrefix": null,
+  "bundleImages": false,
+  "dockerCommand": ["docker"]
+}

@@ -1,0 +1,32 @@
+<section class="rounded border border-slate-200 p-4 space-y-3">
+<h3 class="font-semibold">Database search indexes</h3>
+<p>These accelerate database lookups. They do not reparse documents or replace retained embedding versions. Searches remain available while indexes build.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if database %}
+<form hx-post="/admin/indexing/database-indexes" hx-target="#database-indexes" onchange="this.dataset.dirty='true'">
+  <input type="hidden" name="action" value="mode">
+  <label><input type="checkbox" name="exact" {% if database.exact_only %}checked{% endif %}> Use exact search (diagnostic override)</label>
+  <button class="rounded border px-3 py-1">Save search mode</button>
+</form>
+<table class="w-full text-sm"><thead><tr><th>Purpose / model</th><th>State</th><th>Size</th><th>Build progress</th></tr></thead><tbody>
+{% for job in database.jobs %}<tr>
+<td>{{ job.purpose }}{% if job.profile %}<br>{{ job.role }}: {{ job.profile.model_reference }}{% endif %}</td>
+<td>{{ 'exact-search-only' if job.state == 'unsupported' else job.state }}
+{% if job.state == 'ready' and not job.valid %}<strong>Index unavailable; exact search is in use.</strong>{% endif %}
+{% if job.error %}<p role="alert">{{ job.error }}</p>{% endif %}
+{% if job.state == 'failed' %}<form hx-post="/admin/indexing/database-indexes" hx-target="#database-indexes"><input type="hidden" name="action" value="retry"><input type="hidden" name="name" value="{{ job.name }}"><button class="rounded border px-2">Retry</button></form>{% endif %}</td>
+<td>{{ (job.bytes / 1048576)|round(1) if job.bytes else 0 }} MiB</td>
+<td>{{ job.phase or '' }}{% if job.blocks_total %} {{ (100 * job.blocks_done / job.blocks_total)|round(1) }}%{% endif %}{% if job.elapsed_seconds is not none %}<br>{{ job.elapsed_seconds }} seconds elapsed{% endif %}{% if job.started_at %}<br>Started {{ job.started_at }}{% endif %}</td>
+</tr>{% else %}<tr><td colspan="4">Waiting for the scan worker to schedule database indexes.</td></tr>{% endfor %}
+</tbody></table>
+<h4 class="font-semibold">Recent search timings</h4>
+<p>{{ database.sample_count }} recorded searches, {{ database.succeeded_count }} successful. Up to 1,000 samples from the last 24 hours. No query text, document contents, or credentials are recorded.</p>
+<table class="w-full text-sm"><thead><tr><th>Stage</th><th>Median (ms)</th><th>p95 (ms)</th></tr></thead><tbody>
+{% for field,label in [('embedding_ms','Query embedding'),('database_ms','Database candidate search'),('authorization_ms','Native authorization'),('total_ms','Total')] %}
+<tr><td>{{ label }}</td><td>{{ database.summaries[field].median|round(1) if database.summaries[field].median is not none else 'No samples' }}</td><td>{{ database.summaries[field].p95|round(1) if database.summaries[field].p95 is not none else 'No samples' }}</td></tr>{% endfor %}
+</tbody></table>
+<details><summary>Latest requests</summary><table class="w-full text-sm"><thead><tr><th>Time / request</th><th>Mode / fallback</th><th>Total (ms)</th><th>Result</th></tr></thead><tbody>
+{% for sample in database.timings %}<tr><td>{{ sample.recorded_at }}<br>{{ sample.request_id }}</td><td>{{ sample.mode }} {{ sample.reason }}</td><td>{{ sample.total_ms|round(1) }}</td><td>{{ 'Succeeded' if sample.succeeded else 'Failed' }}</td></tr>{% endfor %}
+</tbody></table></details>
+{% endif %}
+</section>

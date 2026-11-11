@@ -1,0 +1,38 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+          <div id="source-actions-{{ source.source_id }}" data-folder-live class="flex shrink-0 flex-wrap gap-2">
+            {% if source.is_native %}
+            {% set source_enabled = source.lifecycle in ['Active', 'Pending', 'Disconnected'] %}
+            {% set toggle_action = 'deactivate' if source_enabled else 'activate' %}
+            <label class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm {% if source.lifecycle == 'Pending' %}cursor-wait opacity-60{% else %}cursor-pointer hover:bg-slate-50{% endif %}">
+              <span>Enabled</span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="Enabled"
+                data-location-check="{{ 'enable' if toggle_action == 'activate' else '' }}"
+                data-source-id="{{ source.source_id }}"
+                data-location-name="{{ source.display_name }}"
+                class="peer sr-only"
+                hx-post="/admin/storage-sources/{{ source.source_id }}/{{ toggle_action }}"
+                hx-vals='{"revision": {{ source.revision }}}'
+                hx-trigger="change"
+                hx-target="#storage-source-list"
+                hx-swap="outerHTML"
+                hx-disabled-elt="this"
+                {% if source_enabled %}checked{% endif %}
+                {% if source.lifecycle == 'Pending' %}disabled{% endif %}>
+              <span aria-hidden="true" class="relative h-6 w-11 rounded-full bg-slate-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-emerald-600 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2"></span>
+            </label>
+            <button type="button" hx-get="/admin/storage-sources/{{ source.source_id }}/edit" hx-target="#storage-source-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-3 py-2 text-xs disabled:opacity-50" {% if source.lifecycle in ['Active', 'Pending', 'Disconnected'] %}disabled title="Disable the location before editing connection settings."{% endif %}>Edit</button>
+            {% if source.lifecycle == 'Disconnected' %}<button type="button" hx-post="/admin/storage-sources/{{ source.source_id }}/reconnect" hx-vals='{"revision": {{ source.revision }}}' hx-target="#storage-source-list" hx-swap="outerHTML" hx-disabled-elt="this" data-location-check="retry" data-source-id="{{ source.source_id }}" data-location-name="{{ source.display_name }}" class="rounded-md border border-blue-300 bg-white px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50">Retry connection</button>{% endif %}
+            {% for action, label in [('probe', 'Test access'), ('remove', 'Remove')] %}
+            <button type="button" hx-post="/admin/storage-sources/{{ source.source_id }}/{{ action }}" hx-vals='{"revision": {{ source.revision }}}' hx-target="#storage-source-list" hx-swap="outerHTML" hx-disabled-elt="this" {% if action == 'remove' %}hx-confirm="Remove {{ source.display_name }} from the Native Agent? Files on disk will not be deleted."{% endif %} class="rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{{ label }}</button>
+            {% endfor %}
+            {% elif source.lifecycle == 'Disconnected' %}
+            {% if source.source_type == 'smb' %}<button type="button" hx-post="/admin/storage-sources/{{ source.source_id }}/reconnect" hx-vals='{"revision": {{ source.revision }}}' hx-target="#storage-source-list" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Reconnect {{ source.display_name }} through the Native Agent using its Windows service account? The previous Docker credential will not be used. A successful connection will start a Sync." class="rounded-md border border-blue-300 bg-white px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50">Reconnect</button>{% endif %}
+            <button type="button" hx-post="/admin/storage-sources/{{ source.source_id }}/remove" hx-vals='{"revision": {{ source.revision }}}' hx-target="#storage-source-list" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Remove the disconnected source {{ source.display_name }}? This removes its RokoRAG database record; files on the share will not be changed." class="rounded-md border border-red-300 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50">Remove</button>
+            {% endif %}
+            <button type="button" hx-get="/admin/folders/new?source_id={{ source.source_id | urlencode }}" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-300" {% if source.health_status != 'healthy' or not source.can_browse %}disabled title="This file location must be available before a watched folder can be added."{% endif %}>Add watched folder</button>
+          </div>

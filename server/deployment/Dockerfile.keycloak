@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+
+ARG KEYCLOAK_BASE_IMAGE=quay.io/keycloak/keycloak:26.7.2@sha256:831330513f55695572286e521f94fcd3c7e285250ed5b848090265a33192f669
+FROM ${KEYCLOAK_BASE_IMAGE}
+
+# Build an immutable single-node runtime with PostgreSQL, readiness checks, and
+# metrics enabled. Runtime secrets and URLs remain deployment configuration.
+ENV KC_DB=postgres \
+    KC_HEALTH_ENABLED=true \
+    KC_METRICS_ENABLED=true
+
+RUN /opt/keycloak/bin/kc.sh build

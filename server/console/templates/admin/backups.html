@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="space-y-5">
+  <a href="/" class="underline">Back to dashboard</a>
+  <h1 class="text-xl font-semibold">Database backups</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  <section class="rounded border bg-white p-4 space-y-3" aria-live="polite">
+    <h2 class="font-semibold" id="backup-state">{{ state.state or 'Protection unverified' }}</h2>
+    <p id="backup-progress">{% if state.job %}{{ state.job.state }}: {{ state.job.message }}{% endif %}</p>
+    <p>Latest recoverable point: <span id="backup-recoverable">{{ state.latest_restorable_at or 'Unknown' }}</span></p>
+    <ul id="backup-reasons">{% for reason in state.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+    <p>Protection requires a successful remote backup, continuous WAL, verified recovery key, recovery package and a recent restore test. A running service is not proof of recoverability.</p>
+    <a href="/services/backups" class="underline">Refresh full page</a>
+  </section>
+  {% if not secure %}<p role="alert">Use the managed HTTPS Console to change backup configuration.</p>{% endif %}
+  <details class="rounded border bg-white p-4">
+    <summary>Connect an existing Databasus installation</summary>
+    <p>New installations receive an integration account automatically. If you already created a Databasus account, connect it here. Existing users and backups are preserved. Accounts requiring an emailed second factor cannot currently be used for unattended management.</p>
+    <form hx-post="/services/backups" hx-target="body" class="space-y-2" autocomplete="off">
+      <input type="hidden" name="action" value="connect">
+      <label class="block">Databasus account email<input type="email" name="email" required></label>
+      <label class="block">Databasus account password<input type="password" name="password" required></label>
+      <button {% if not secure %}disabled{% endif %} class="rounded border px-4 py-2">Connect account</button>
+    </form>
+  </details>
+  <form hx-post="/services/backups" hx-target="body" class="rounded border bg-white p-4 space-y-3" autocomplete="off">
+    <input type="hidden" name="action" value="configure">
+    <h2 class="font-semibold">Storage and backup policy</h2>
+    <label class="block">Destination<select id="backup-storage-type" name="storage_type"><option value="S3" {% if state.storage_type != 'MOUNTED' %}selected{% endif %}>S3-compatible storage</option><option value="MOUNTED" {% if state.storage_type == 'MOUNTED' %}selected{% endif %}>Administrator-managed network mount</option></select></label>
+    <fieldset id="backup-s3" class="space-y-2">
+      {% for name, label in [('s3Bucket','Bucket'),('s3Region','Region'),('s3Endpoint','HTTPS endpoint (blank for AWS)'),('s3Prefix','Dedicated installation prefix'),('s3AccessKey','Access key'),('s3SecretKey','Secret key')] %}
+      <label class="block">{{ label }}<input class="block border rounded p-2 w-full" name="{{ name }}" type="{{ 'password' if name in ['s3AccessKey','s3SecretKey'] else 'text' }}" {% if name != 's3Endpoint' %}required{% endif %}></label>
+      {% endfor %}
+      <label><input type="checkbox" name="virtual_host"> Use virtual-hosted bucket addresses</label>
+    </fieldset>
+    <fieldset id="backup-mounted" class="space-y-2">
+      <p>Your administrator must mount a dedicated remote NFS, SMB or SSHFS filesystem at <code>{{ state.mount_path }}</code> on the Linux server. RokoRAG does not create or secure that network connection.</p>
+      <p>The backup process uses UID/GID 999. Grant that account access to this dedicated directory. RokoRAG checks the mounted filesystem and refuses local-disk fallback. Mount credentials and SSH keys are not shared with Databasus.</p>
+    </fieldset>
+    <label class="block">Daily full backup time (UTC)<input type="time" name="hour" value="{{ state.hour or '02:00' }}" required></label>
+    <label class="block">Recovery history (days)<input type="number" name="days" min="7" max="365" value="{{ state.days or 7 }}" required></label>
+    <p>Hourly incrementals and continuous WAL support point-in-time recovery. The policy keeps an extra daily chain to cover the start of the requested history.</p>
+    <label class="block">Notification webhook (HTTPS)<input type="password" name="webhook" class="block border rounded p-2 w-full" required></label>
+    <label class="block"><input type="checkbox" name="confirm" required> Apply this policy, send a test notification and request an initial backup. Retention removes expired backups.</label>
+    <button {% if not secure %}disabled{% endif %} class="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">Configure backups</button>
+  </form>
+  <section class="rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Independent recovery key and package</h2>
+    <p>Keep the downloaded key outside this server, in your organization's password manager or another secure recovery location. RokoRAG retains its public recipient only. Upload the key once to verify that it decrypts the remotely stored package; the private key is not saved.</p>
+    {% if not state.key_verified %}<button id="download-recovery-key" {% if not secure %}disabled{% endif %} class="rounded border px-4 py-2">{{ 'Replace unverified recovery key' if state.has_recovery_key else 'Download recovery key' }}</button>{% else %}<p>Recovery key verified.</p>{% endif %}
+    <p id="recovery-key-message" role="status"></p>
+    <form hx-post="/services/backups" hx-target="body"><input type="hidden" name="action" value="package"><button {% if not secure or not state.has_recovery_key or not state.storage_type %}disabled{% endif %} class="rounded border px-4 py-2">Create recovery package now</button></form>
+    <p>Package creation briefly pauses Databasus to capture its state consistently. Application PostgreSQL stays online. The host service restarts Databasus and checks WAL freshness afterward.</p>
+    {% if state.package %}<p>Latest package: {{ state.package.created_at }}. {% if state.package.verified %}Integrity and recovery-key checks passed.{% else %}Recovery-key verification pending.{% endif %}</p>
+    <form hx-post="/services/backups/key/verify" hx-target="body" hx-encoding="multipart/form-data"><label class="block">Downloaded recovery key<input type="file" name="key" required></label><button {% if not secure %}disabled{% endif %} class="rounded border px-4 py-2">Verify remote package with this key</button></form>{% endif %}
+  </section>
+  <section class="flex gap-4">
+    {% for action, label in [('backup','Back up now'),('verify','Verify recovery now'),('test-notification','Test notification')] %}
+    <form hx-post="/services/backups" hx-target="body"><input type="hidden" name="action" value="{{ action }}"><button {% if not secure or not state.storage_type %}disabled{% endif %} class="rounded border px-4 py-2 disabled:opacity-50">{{ label }}</button></form>
+    {% endfor %}
+    <a href="{{ advanced_url }}" class="underline" target="_blank" rel="noopener">Advanced Databasus administration</a>
+  </section>
+</section>
+<script>
+(() => {
+  const select = document.getElementById('backup-storage-type');
+  const update = () => { for (const [id, type] of [['backup-s3','S3'],['backup-mounted','MOUNTED']]) { const field = document.getElementById(id); field.hidden = select.value !== type; field.disabled = field.hidden; } };
+  select.addEventListener('change', update); update();
+  const keyButton = document.getElementById('download-recovery-key');
+  if (keyButton) keyButton.addEventListener('click', async () => {
+    keyButton.disabled = true;
+    const message = document.getElementById('recovery-key-message');
+    try {
+      const response = await fetch('/services/backups/key', {method:'POST', credentials:'same-origin', headers:{'X-CSRF-Token': {{ request.state.csrf_token | default('') | tojson }}}});
+      if (!response.ok) throw new Error();
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a'); link.href = url; link.download = 'rokorag-recovery-key.txt'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      message.textContent = 'Save the downloaded key securely, then refresh this page to create and verify a recovery package.';
+    } catch { message.textContent = 'The key could not be downloaded. Refresh backup status before retrying.'; keyButton.disabled = false; }
+  });
+  const poll = async () => {
+    if (!document.getElementById('backup-state')) return;
+    try {
+      const response = await fetch('/services/backups/status', {credentials:'same-origin', cache:'no-store'});
+      const value = await response.json();
+      document.getElementById('backup-state').textContent = value.state;
+      document.getElementById('backup-progress').textContent = value.job ? `${value.job.state}: ${value.job.message}` : '';
+      document.getElementById('backup-recoverable').textContent = value.latest_restorable_at || 'Unknown';
+      const list = document.getElementById('backup-reasons'); list.replaceChildren();
+      for (const reason of [...(value.reasons || []), ...(value.warnings || [])]) { const item = document.createElement('li'); item.textContent = reason; list.append(item); }
+    } catch { document.getElementById('backup-state').textContent = 'Monitoring unavailable — protection unverified'; }
+    setTimeout(poll, 15000);
+  };
+  setTimeout(poll, 15000);
+})();
+</script>
+{% endblock %}

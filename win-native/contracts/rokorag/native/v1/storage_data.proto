@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Context B LLC
+
+syntax = "proto3";
+
+package rokorag.native.v1;
+
+option csharp_namespace = "RokoRAG.Native.V1";
+
+import "rokorag/native/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+service StorageData {
+  rpc ScanFiles(ScanFilesRequest) returns (stream ScanFilesResponse);
+  rpc ListDirectory(ListDirectoryRequest) returns (stream FileEntry);
+  rpc OpenInventory(OpenInventoryRequest) returns (InventoryLease);
+  rpc EnumerateInventory(EnumerateInventoryRequest) returns (stream FileEntry);
+  rpc ValidateInventory(ValidateInventoryRequest) returns (ValidateInventoryResponse);
+  rpc CloseInventory(CloseInventoryRequest) returns (Empty);
+  rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  rpc WatchFileChanges(WatchFileChangesRequest) returns (stream SourceEvent);
+}
+
+message ListDirectoryRequest { RelativePath path = 1; }
+
+// Roots are supplied in a stable order. Each root is traversed depth first,
+// sorting direct children with ordinal (case-sensitive) name comparison.
+message ScanRoot {
+  RelativePath path = 1;
+  repeated string excluded_roots = 2;
+  repeated string include_patterns = 3;
+  repeated string exclude_patterns = 4;
+}
+message ScanCursor { uint32 root_index = 1; string relative_path = 2; }
+message ScanFilesRequest {
+  repeated ScanRoot roots = 1;
+  ScanCursor resume_after = 2;
+}
+message ScanFilesResponse {
+  ScanCursor cursor = 1;
+  oneof result {
+    FileEntry file = 2;
+    bool completed = 3;
+  }
+}
+
+message FileEntry {
+  RelativePath path = 1;
+  string entry_kind = 2;
+  uint64 size = 3;
+  google.protobuf.Timestamp modified_at = 4;
+  string file_version = 5;
+}
+
+message OpenInventoryRequest {
+  string source_id = 1;
+  repeated string enrolled_roots = 2;
+}
+
+message InventoryLease {
+  string lease_id = 1;
+  string source_id = 2;
+  uint64 configuration_revision = 3;
+  string mount_generation = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+message EnumerateInventoryRequest { string lease_id = 1; }
+message ValidateInventoryRequest { string lease_id = 1; }
+message ValidateInventoryResponse { bool valid = 1; string reason = 2; }
+message CloseInventoryRequest { string lease_id = 1; }
+
+message ReadFileRequest {
+  RelativePath path = 1;
+  string expected_file_version = 2;
+}
+
+message FileChunk {
+  bytes data = 1;
+  uint64 ordinal = 2;
+  bool end_of_file = 3;
+  string final_file_version = 4;
+}
+
+message WatchFileChangesRequest { string source_id = 1; }
+
+message SourceEvent {
+  string agent_instance_id = 1;
+  uint64 sequence = 2;
+  RelativePath path = 3;
+  string event_class = 4;
+  string file_version = 5;
+  bool reconciliation_required = 6;
+  string stream_id = 7;
+  google.protobuf.Timestamp observed_at = 8;
+}

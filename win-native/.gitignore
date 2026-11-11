@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+.idea/
+.data/
+.local/
+TestResults/
+*.user
+*.suo
+*.pfx
+*.p12
+*.key
+artifacts/
+.venv/
+__pycache__/
+*.pyc

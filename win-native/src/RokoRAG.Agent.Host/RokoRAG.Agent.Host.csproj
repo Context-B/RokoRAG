@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenIddict.AspNetCore" />
+    <PackageReference Include="OpenIddict.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Grpc.AspNetCore.HealthChecks" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../RokoRAG.Agent.Credentials/RokoRAG.Agent.Credentials.csproj" />
+    <ProjectReference Include="../RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" />
+    <ProjectReference Include="../RokoRAG.Agent.Management/RokoRAG.Agent.Management.csproj" />
+    <ProjectReference Include="../RokoRAG.Agent.Storage/RokoRAG.Agent.Storage.csproj" />
+    <ProjectReference Include="../RokoRAG.Agent.Transport/RokoRAG.Agent.Transport.csproj" />
+  </ItemGroup>
+</Project>

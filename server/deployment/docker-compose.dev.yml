@@ -1,0 +1,117 @@
+services:
+  traefik:
+    ports:
+      - "127.0.0.1:${CONSOLE_HOST_PORT:?set CONSOLE_HOST_PORT}:8010"
+      - "${SIGNOZ_HOST_PORT:?set SIGNOZ_HOST_PORT}:8040"
+      - "${TRAEFIK_DASHBOARD_PORT:?set TRAEFIK_DASHBOARD_PORT}:8080"
+
+  postgres:
+    ports:
+      - "${POSTGRES_HOST_PORT:?set POSTGRES_HOST_PORT}:5432"
+
+  keycloak:
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:?set KEYCLOAK_HOST_PORT}:8080"
+
+  rokorag:
+    ports:
+      - "${APP_HOST_PORT:?set APP_HOST_PORT}:8000"
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.app.dev
+      args:
+        PYDEVD_PYCHARM_VERSION: ${PYDEVD_PYCHARM_VERSION:-262.8665.186}
+    environment:
+      PYCHARM_DEBUG_HOST: host.docker.internal
+      ROKORAG_SEARCH_TRACE: ${ROKORAG_SEARCH_TRACE:-true}
+      PYCHARM_DEBUG_PORT: ${APP_DEBUG_PORT:-5678}
+      PYCHARM_DEBUG_WAIT_FOR_SERVER: ${APP_DEBUG_WAIT_FOR_SERVER:-false}
+    command:
+      [
+        "python",
+        "-Xfrozen_modules=off",
+        "scripts/pycharm_debug.py",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ]
+    develop:
+      watch:
+        - action: sync
+          path: ../app
+          target: /app/app
+        - action: sync+restart
+          path: ../rokorag.local.toml
+          target: /app/rokorag.local.toml
+        - action: rebuild
+          path: ../deployment/Dockerfile.app.dev
+        - action: rebuild
+          path: ../scripts/pycharm_debug.py
+        - action: sync
+          path: ../shared
+          target: /app/shared
+
+  console:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.console.dev
+      args:
+        PYDEVD_PYCHARM_VERSION: ${PYDEVD_PYCHARM_VERSION:-262.8665.186}
+    environment:
+      PYCHARM_DEBUG_HOST: host.docker.internal
+      PYCHARM_DEBUG_PORT: ${CONSOLE_DEBUG_PORT:-5679}
+      PYCHARM_DEBUG_WAIT_FOR_SERVER: ${CONSOLE_DEBUG_WAIT_FOR_SERVER:-false}
+    command:
+      [
+        "python",
+        "-Xfrozen_modules=off",
+        "scripts/pycharm_debug.py",
+        "uvicorn",
+        "console.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8010"
+      ]
+    develop:
+      watch:
+        - action: sync
+          path: ../console
+          target: /app/console
+        - action: rebuild
+          path: ../deployment/Dockerfile.console.dev
+        - action: rebuild
+          path: ../scripts/pycharm_debug.py
+
+  fastembed:
+    ports:
+      - "${FASTEMBED_HOST_PORT:?set FASTEMBED_HOST_PORT}:8020"
+    develop:
+      watch:
+        - action: sync+restart
+          path: ../fastembed_service
+          target: /app/fastembed_service
+        - action: sync+restart
+          path: ../shared
+          target: /app/shared
+        - action: rebuild
+          path: ../deployment/Dockerfile.fastembed
+
+  docling:
+    ports:
+      - "${DOCLING_HOST_PORT:?set DOCLING_HOST_PORT}:5001"
+
+  indexing-worker:
+    develop:
+      watch:
+        - action: sync+restart
+          path: ../app
+          target: /app/app
+        - action: sync+restart
+          path: ../shared
+          target: /app/shared
+        - action: rebuild
+          path: ../deployment/Dockerfile.pipeline-worker

@@ -1,0 +1,54 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% if error %}
+<div class="m-5 rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">{{ error }}</div>
+{% else %}
+{% set active_count = folders | selectattr("is_active") | list | length %}
+{% set indexed_count = folders | sum(attribute="indexed_files") %}
+<div class="grid grid-cols-3 border-b border-slate-200 bg-slate-50">
+  <div class="px-5 py-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Configured</p><p class="mt-1 text-2xl font-semibold">{{ folders | length }}</p></div>
+  <div class="border-x border-slate-200 px-5 py-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Enabled</p><p class="mt-1 text-2xl font-semibold">{{ active_count }}</p></div>
+  <div class="px-5 py-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Indexed files</p><p class="mt-1 text-2xl font-semibold"><span id="source-indexed-{{ source_id }}" data-folder-live>{{ indexed_count }}</span></p></div>
+</div>
+{% if folders %}
+<div class="overflow-x-auto">
+  <table class="w-full text-left text-sm">
+    <thead class="border-b bg-white text-xs uppercase tracking-wide text-slate-500">
+      <tr><th class="px-5 py-3">Folder</th>{% if show_source %}<th class="px-4 py-3">File location</th>{% endif %}<th class="px-4 py-3">Rules</th><th class="px-4 py-3 text-right">Indexed files</th><th class="px-5 py-3"><span class="sr-only">Actions</span></th></tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for folder in folders %}
+      <tr class="hover:bg-slate-50">
+        <td class="px-5 py-4">
+          <div style="padding-left: {{ folder.depth * 1.5 }}rem" class="relative">
+            {% if folder.depth %}<span class="absolute left-0 top-2 h-px w-4 bg-slate-300"></span>{% endif %}
+            <div class="flex items-center gap-2">
+              <a href="/admin/folders/{{ folder.folder_id }}" class="font-medium text-blue-700 hover:underline">{{ folder.display_name }}</a>
+              {% if folder.is_active %}<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">Enabled</span>{% else %}<span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">Disabled</span>{% endif %}
+              {% if folder.filesystem_device_id and folder.filesystem_directory_id %}<span class="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Enrollment verified</span>{% else %}<span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Verification required</span>{% endif %}
+            </div>
+            <p class="mt-1 break-all text-xs text-slate-500">{{ folder.folder_path }}</p>
+          </div>
+        </td>
+        {% if show_source %}<td class="px-4 py-4"><p class="font-medium text-slate-800">{{ folder.source_name }}</p><p class="mt-1 text-xs text-slate-500">{{ folder.source_type | replace('_', ' ') }}</p></td>{% endif %}
+        <td class="px-4 py-4 text-xs text-slate-600">
+          <p><span class="font-medium text-slate-800">Include:</span> {{ folder.include_patterns | join(", ") }}</p>
+          <p class="mt-1"><span class="font-medium text-slate-800">Exclude:</span> {{ folder.exclude_patterns | join(", ") if folder.exclude_patterns else "None" }}</p>
+        </td>
+        <td class="px-4 py-4 text-right"><a href="/admin/folders/{{ folder.folder_id }}" class="text-lg font-semibold text-slate-900 hover:text-blue-700"><span id="folder-indexed-{{ folder.folder_id }}" data-folder-live>{{ folder.indexed_files }}</span></a></td>
+        <td class="px-5 py-4">
+          <div class="flex justify-end gap-2">
+            <a href="/admin/indexing#folder-job-{{ folder.folder_id }}" class="rounded-md border border-blue-300 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">Index tasks</a>
+            <button type="button" hx-get="/admin/folders/{{ folder.folder_id }}/edit" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-white">Edit</button>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="p-8 text-center"><p class="font-medium text-slate-700">No watched folders configured</p><p class="mt-1 text-sm text-slate-500">Use <strong>Add watched folder</strong> above to browse this file location.</p></div>
+{% endif %}
+{% endif %}

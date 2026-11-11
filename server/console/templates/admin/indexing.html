@@ -1,0 +1,53 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+{% block content %}
+<div id="schedule-dialog-host"></div>
+<dialog id="indexing-blockers-dialog" aria-labelledby="indexing-blockers-title" class="w-[min(34rem,calc(100%-2rem))] rounded-xl border border-amber-200 bg-white p-0 shadow-2xl backdrop:bg-slate-950/40">
+  <div class="p-6">
+    <h3 id="indexing-blockers-title" class="text-lg font-semibold text-slate-950">Resolve indexing issues</h3>
+    <p id="indexing-blockers-folder" class="mt-1 break-all text-sm text-slate-600"></p>
+    <div id="indexing-blockers-content" class="mt-4"></div>
+    <form method="dialog" class="mt-5 flex justify-end"><button type="submit" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Close</button></form>
+  </div>
+</dialog>
+<section class="space-y-6">
+  <div class="flex flex-wrap items-center justify-between gap-4">
+    <div><h2 class="text-2xl font-semibold">Indexing</h2><p class="mt-2 text-sm text-slate-600">Run and monitor indexing for each watched folder.</p></div>
+    <a href="/admin/folders" class="text-sm font-medium text-blue-700 hover:underline">Manage watched folders →</a>
+  </div>
+  <div id="indexing-error" role="alert"></div>
+  <section id="database-indexes" hx-get="/admin/indexing/database-indexes" hx-trigger="load, every 10s"
+    hx-target="this" hx-swap="innerHTML" hx-sync="this:queue last"
+    hx-on::before-swap="if(event.detail.requestConfig.verb === 'get' &amp;&amp; this.querySelector('form[data-dirty]')) event.detail.shouldSwap = false">
+    <p>Loading database search indexes...</p>
+  </section>
+  <section id="chunk-size-stats" hx-get="/admin/indexing/chunk-size-stats" hx-trigger="load, every 5s"
+    hx-target="this" hx-swap="innerHTML" hx-sync="this:queue last">
+    <p class="text-sm text-slate-500">Loading chunk-size statistics…</p>
+  </section>
+  <section id="indexing-overview" hx-get="/admin/indexing/overview" hx-trigger="load, every 5s, sync-schedule-changed from:body"
+    hx-target="this" hx-swap="innerHTML" hx-sync="this:queue last" class="space-y-6">
+    <p class="text-sm text-slate-500">Loading indexing jobs…</p>
+  </section>
+  <details id="live-file-progress" open class="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <summary class="cursor-pointer p-5 font-semibold text-slate-900">Live file progress</summary>
+    <section id="activity-progress" hx-get="/admin/indexing/activity-progress" hx-trigger="load, every 5s"
+      hx-swap="innerHTML" class="px-5 pb-5">
+      <p class="text-sm text-slate-500">Loading live file progress…</p>
+    </section>
+  </details>
+
+  <details id="queue-status" open class="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <summary class="cursor-pointer p-5 font-semibold text-slate-900">Task queues</summary>
+    <section hx-get="/admin/indexing/queue-status" hx-trigger="load, every 5s"
+      hx-swap="innerHTML" class="px-5 pb-5">
+      <p class="text-sm text-slate-500">Loading task queues…</p>
+    </section>
+  </details>
+
+</section>
+<script src="/static/indexing-folder-link.js"></script>
+<script src="/static/indexing-blockers.js"></script>
+{% endblock %}

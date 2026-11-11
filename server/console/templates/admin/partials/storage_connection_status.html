@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div id="storage-connection-status" data-folder-live>
+  {% if native_connected %}<p class="rounded-md bg-emerald-50 p-4 text-sm font-medium text-emerald-800">Native Agent connected. Source configuration is ready.</p>{% else %}<p role="status" class="rounded-md bg-amber-50 p-4 text-sm text-amber-900">{{ connection_error or 'Native Agent unavailable.' }}</p>{% endif %}
+</div>

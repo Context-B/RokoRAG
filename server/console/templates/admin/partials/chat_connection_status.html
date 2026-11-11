@@ -1,0 +1,38 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<p>Tunnel connection: <strong>{{ client.state if client.manager_current else 'Awaiting manager' }}</strong></p>
+{% if client.state == 'pending' %}<p>Waiting for the tunnel manager to apply the saved settings. Connection is not yet confirmed.</p>{% endif %}
+{% set diagnostic_parts = (client.message or '').partition('\n\nTunnel client output:\n') %}
+{% if not client.manager_current %}<p>Waiting for the tunnel manager. Check that MCP, the tunnel manager, and Native are running.</p>{% else %}<p>{{ diagnostic_parts[0] }}</p>{% endif %}
+{% if diagnostic_parts[2] %}
+  <section data-copy-group class="mt-3 rounded border p-3">
+    <h4 class="font-semibold">Recent tunnel client output</h4>
+    <p class="text-sm">Last 20 messages, including previous attempts. Times are UTC. Credential values are redacted.</p>
+    {% if not client.manager_current %}<p>Saved output - the tunnel manager has not reported recently.</p>{% endif %}
+    <textarea data-copy-fallback readonly rows="10" aria-label="Recent tunnel client output" spellcheck="false"
+      class="mt-2 w-full rounded border text-sm"
+      style="display:block;width:100%;max-height:15em;line-height:1.5;overflow:auto;resize:none;font-family:monospace">{{ diagnostic_parts[2] }}</textarea>
+    <button type="button" data-copy-value="{{ diagnostic_parts[2] }}" class="mt-2 rounded border px-3 py-1">Copy tunnel messages</button>
+    <span data-copy-status role="status" aria-live="polite"></span>
+  </section>
+{% endif %}
+<p>Tunnel diagnostics: {% if client.manager_current and client.state == 'failed' %}Current connection failed; see the error above. Any previous diagnostic success does not establish current connectivity.{% elif client.test_requested | default(0) > client.test_completed | default(0) %}Queued or running - waiting for a new result.{% else %}{{ client.test_result or 'Not run for the saved settings' }}{% endif %}</p>
+{% if client.provider == 'openai' %}
+  <p>ChatGPT authorization and search: {{ 'Verified at ' ~ client.chatgpt_verified_at if client.chatgpt_verified_at else 'Not yet verified. Continue in the setup wizard.' }}</p>
+  {% if client.enabled and client.manager_current and client.state == 'connected' %}
+    <p>The Cloudflare tunnel is connected. Verify the public route, authorize ChatGPT, and test search in the setup wizard.</p>
+    <a class="chat-action mt-3" href="/admin/chat-clients/{{ client.id }}/edit">Continue ChatGPT setup</a>
+  {% else %}
+    <p>Wait for the Cloudflare tunnel to connect before continuing ChatGPT setup.</p>
+  {% endif %}
+{% endif %}{% if client.provider == 'claude' %}
+  {% if not client.public_origin %}<p>Tunnel connection saved. Resume setup to configure and verify the public address.</p>
+  {% elif not client.enabled %}<p>Claude endpoint disabled. Enable this connection to apply its saved origin.</p>
+  {% elif client.runtime_ready %}<p><strong>Configuration applied.</strong> Native acknowledged <code>{{ client.public_origin }}</code>. The MCP listener applies this address automatically.</p>
+    <p>Public routing and Claude authorization are checked separately in the setup wizard.</p>
+  {% elif client.runtime_message %}<p role="alert"><strong>Configuration not applied.</strong> {{ client.runtime_message }}</p>
+  {% elif client.runtime_revision and client.runtime_revision == client.revision %}<p role="alert"><strong>Configuration acknowledgement expired.</strong> Check Native and the trust worker. Waiting for a fresh acknowledgement; retrying automatically.</p>
+  {% else %}<p><strong>Saved - waiting for Native.</strong> Applying <code>{{ client.public_origin }}</code>. Configuration retries automatically; check Native and the trust worker if this persists.</p>{% endif %}
+{% endif %}
+<p class="text-sm">Tunnel status does not confirm chat authorization or successful search.</p>

@@ -1,0 +1,1663 @@
+{
+  "services": {
+    "databasus": {
+      "image": "databasus/databasus:v3.67.2@sha256:50dfef15a59f574acc593f0134067f1acbd0f669f31f3ca78e9db8d419781c8f",
+      "volumes": [
+        "databasus_data:/databasus-data"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "databasus",
+          "healthcheck"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "60s"
+      },
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "false"
+        }
+      }
+    },
+    "traefik": {
+      "image": "traefik:v3.7.11@sha256:5203c3f39ca70de6790d964624e042463ffbd57715bc82be155cf224c0dd5144",
+      "command": [
+        "--api.dashboard=true",
+        "--providers.swarm=true",
+        "--providers.swarm.exposedbydefault=false",
+        "--providers.file.filename=/etc/traefik/dynamic.yml",
+        "--providers.file.watch=true",
+        "--entrypoints.web.address=:80",
+        "--entrypoints.websecure.address=:443",
+        "--entrypoints.console-ui.address=:8010",
+        "--entrypoints.signoz-ui.address=:8040",
+        "--entrypoints.traefik-dashboard.address=:8080",
+        "--experimental.plugins.rewritebody.modulename=github.com/packruler/rewrite-body",
+        "--experimental.plugins.rewritebody.version=v1.2.0",
+        "--ping=true",
+        "--ping.entrypoint=web",
+        "--providers.swarm.network=${STACK_NAME}_rokorag"
+      ],
+      "ports": [
+        "127.0.0.1:${CONSOLE_HOST_PORT:?set CONSOLE_HOST_PORT}:8010",
+        "${SIGNOZ_HOST_PORT:?set SIGNOZ_HOST_PORT}:8040",
+        "${TRAEFIK_DASHBOARD_PORT:?set TRAEFIK_DASHBOARD_PORT}:8080"
+      ],
+      "environment": {
+        "CONSOLE_PUBLIC_URL": "${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}",
+        "SIGNOZ_PUBLIC_URL": "${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}",
+        "LITELLM_PUBLIC_URL": "${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}",
+        "KEYCLOAK_PUBLIC_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}",
+        "TRAEFIK_DASHBOARD_PUBLIC_URL": "${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}",
+        "TRAEFIK_DASHBOARD_ENABLED": "${TRAEFIK_DASHBOARD_ENABLED:-false}"
+      },
+      "volumes": [
+        "/var/run/docker.sock:/var/run/docker.sock:ro",
+        "./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "traefik",
+          "healthcheck",
+          "--ping",
+          "--ping.entrypoint=web",
+          "--entrypoints.web.address=:80"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}",
+            "node.role == manager"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "${TRAEFIK_DASHBOARD_ENABLED:-false}",
+          "traefik.http.routers.traefik-dashboard.entrypoints": "traefik-dashboard",
+          "traefik.http.routers.traefik-dashboard.rule": "PathPrefix(`/api`) || PathPrefix(`/dashboard`)",
+          "traefik.http.routers.traefik-dashboard.service": "api@internal",
+          "traefik.http.routers.traefik-dashboard.middlewares": "rokorag-oidc@swarm,rokorag-navigation@file",
+          "traefik.http.services.dashboard.loadbalancer.server.port": "8080"
+        }
+      }
+    },
+    "postgres": {
+      "image": "percona/percona-distribution-postgresql:18.6@sha256:cb5f7ccfe482645b373732944759821a233261f7d6ff77d15814b780fd136dbc",
+      "user": "0",
+      "environment": {
+        "PGDATA": "/var/lib/postgresql/18/docker",
+        "POSTGRES_HOST_AUTH_METHOD": "scram-sha-256",
+        "POSTGRES_INITDB_ARGS": "--encoding=UTF8",
+        "POSTGRES_DB": "${POSTGRES_DB:-rokorag}",
+        "POSTGRES_USER": "${POSTGRES_USER:-rokorag}",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/POSTGRES_PASSWORD"
+      },
+      "volumes": [
+        "postgres_data:/var/lib/postgresql"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-rokorag} -d ${POSTGRES_DB:-rokorag}"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "ports": [
+        "${POSTGRES_HOST_PORT:?set POSTGRES_HOST_PORT}:5432"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "secrets": [
+        {
+          "source": "POSTGRES_PASSWORD",
+          "target": "POSTGRES_PASSWORD"
+        }
+      ]
+    },
+    "keycloak": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.keycloak",
+        "args": {
+          "KEYCLOAK_BASE_IMAGE": "${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.7.2@sha256:831330513f55695572286e521f94fcd3c7e285250ed5b848090265a33192f669}"
+        }
+      },
+      "image": "rokorag-keycloak:${APP_VERSION:-dev}",
+      "command": [
+        "start",
+        "--optimized",
+        "--http-enabled=true"
+      ],
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, KC_DB_PASSWORD <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. KC_DB_PASSWORD and KC_BOOTSTRAP_ADMIN_PASSWORD consume values; Keycloak has no corresponding plain-secret-file options. Its keystore configuration requires a different credential format.",
+      "environment": {
+        "KC_DB": "postgres",
+        "KC_DB_URL": "jdbc:postgresql://postgres:5432/${POSTGRES_DB:-rokorag}",
+        "KC_DB_SCHEMA": "keycloak",
+        "KC_DB_USERNAME": "${POSTGRES_USER:-rokorag}",
+        "KC_DB_PASSWORD": "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}",
+        "KC_CACHE": "local",
+        "KC_HOSTNAME_STRICT": "false",
+        "KC_PROXY_HEADERS": "xforwarded",
+        "KC_BOOTSTRAP_ADMIN_USERNAME": "${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}",
+        "KC_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}",
+        "KC_LOG_CONSOLE_OUTPUT": "json",
+        "KC_LOG_SERVICE_NAME": "rokorag-keycloak",
+        "KC_LOG_SERVICE_ENVIRONMENT": "${APP_ENV:-development}"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "bash",
+          "-c",
+          "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/127.0.0.1/9000"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 30,
+        "start_period": "30s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "ports": [
+        "127.0.0.1:${KEYCLOAK_HOST_PORT:?set KEYCLOAK_HOST_PORT}:8080"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "resources": {
+          "limits": {
+            "memory": "${KEYCLOAK_MEMORY_LIMIT:-1g}"
+          }
+        }
+      }
+    },
+    "oauth2-proxy": {
+      "image": "${OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561}",
+      "environment": {
+        "OAUTH2_PROXY_PROVIDER": "keycloak-oidc",
+        "OAUTH2_PROXY_PROVIDER_DISPLAY_NAME": "RokoRAG",
+        "OAUTH2_PROXY_CLIENT_ID": "rokorag-gateway",
+        "OAUTH2_PROXY_OIDC_ISSUER_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag",
+        "OAUTH2_PROXY_SKIP_OIDC_DISCOVERY": "true",
+        "OAUTH2_PROXY_LOGIN_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/auth",
+        "OAUTH2_PROXY_REDEEM_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/token",
+        "OAUTH2_PROXY_OIDC_JWKS_URL": "http://keycloak:8080/realms/rokorag/protocol/openid-connect/certs",
+        "OAUTH2_PROXY_REDIRECT_URL": "${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}/oauth2/callback",
+        "OAUTH2_PROXY_WHITELIST_DOMAINS": "${OAUTH2_PROXY_WHITELIST_DOMAINS:?set OAUTH2_PROXY_WHITELIST_DOMAINS}",
+        "OAUTH2_PROXY_HTTP_ADDRESS": "0.0.0.0:4180",
+        "OAUTH2_PROXY_PING_PATH": "/oauth2/ping",
+        "OAUTH2_PROXY_READY_PATH": "/oauth2/ready",
+        "OAUTH2_PROXY_UPSTREAMS": "static://202",
+        "OAUTH2_PROXY_EMAIL_DOMAINS": "*",
+        "OAUTH2_PROXY_ALLOWED_ROLES": "rokorag-admin,rokorag-operator,rokorag-viewer",
+        "OAUTH2_PROXY_SCOPE": "openid profile email",
+        "OAUTH2_PROXY_CODE_CHALLENGE_METHOD": "S256",
+        "OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS": "RS256",
+        "OAUTH2_PROXY_INSECURE_OIDC_SKIP_NONCE": "false",
+        "OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL": "true",
+        "OAUTH2_PROXY_SKIP_CLAIMS_FROM_PROFILE_URL": "true",
+        "OAUTH2_PROXY_REVERSE_PROXY": "true",
+        "OAUTH2_PROXY_TRUSTED_PROXY_IPS": "172.16.0.0/12",
+        "OAUTH2_PROXY_SKIP_PROVIDER_BUTTON": "true",
+        "OAUTH2_PROXY_COOKIE_NAME": "rokorag_oauth2_proxy",
+        "OAUTH2_PROXY_COOKIE_SECURE": "${OAUTH2_PROXY_COOKIE_SECURE:?set OAUTH2_PROXY_COOKIE_SECURE}",
+        "OAUTH2_PROXY_COOKIE_HTTPONLY": "true",
+        "OAUTH2_PROXY_COOKIE_SAMESITE": "lax",
+        "OAUTH2_PROXY_COOKIE_EXPIRE": "8h",
+        "OAUTH2_PROXY_COOKIE_REFRESH": "1h",
+        "OAUTH2_PROXY_COOKIE_CSRF_PER_REQUEST": "true",
+        "OAUTH2_PROXY_SET_XAUTHREQUEST": "true",
+        "OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER": "false",
+        "OAUTH2_PROXY_PASS_ACCESS_TOKEN": "false",
+        "OAUTH2_PROXY_SILENCE_PING_LOGGING": "true",
+        "OAUTH2_PROXY_CLIENT_SECRET_FILE": "/run/secrets/OAUTH2_PROXY_CLIENT_SECRET",
+        "OAUTH2_PROXY_COOKIE_SECRET_FILE": "/run/secrets/OAUTH2_PROXY_COOKIE_SECRET"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/bin/oauth2-proxy",
+          "--config-test"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "true",
+          "traefik.http.routers.oauth2-proxy.rule": "PathPrefix(`/oauth2/`)",
+          "traefik.http.routers.oauth2-proxy.entrypoints": "web",
+          "traefik.http.routers.oauth2-proxy.priority": "1000",
+          "traefik.http.services.oauth2-proxy.loadbalancer.server.port": "4180",
+          "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.address": "http://rokorag:8000/gateway-auth/shared",
+          "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.trustForwardHeader": "true",
+          "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.authResponseHeaders": "X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username",
+          "traefik.http.middlewares.rokorag-oidc-errors.errors.status": "401",
+          "traefik.http.middlewares.rokorag-oidc-errors.errors.statusRewrites.401": "302",
+          "traefik.http.middlewares.rokorag-oidc-errors.errors.service": "oauth2-proxy",
+          "traefik.http.middlewares.rokorag-oidc-errors.errors.query": "/oauth2/sign_in?rd={url}",
+          "traefik.http.middlewares.rokorag-oidc.chain.middlewares": "rokorag-oidc-errors,rokorag-oidc-auth"
+        }
+      },
+      "secrets": [
+        {
+          "source": "OAUTH2_PROXY_CLIENT_SECRET",
+          "target": "OAUTH2_PROXY_CLIENT_SECRET"
+        },
+        {
+          "source": "OAUTH2_PROXY_COOKIE_SECRET",
+          "target": "OAUTH2_PROXY_COOKIE_SECRET"
+        }
+      ]
+    },
+    "signoz-authz": {
+      "image": "${OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561}",
+      "environment": {
+        "OAUTH2_PROXY_PROVIDER": "keycloak-oidc",
+        "OAUTH2_PROXY_CLIENT_ID": "rokorag-gateway",
+        "OAUTH2_PROXY_OIDC_ISSUER_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag",
+        "OAUTH2_PROXY_SKIP_OIDC_DISCOVERY": "true",
+        "OAUTH2_PROXY_LOGIN_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/auth",
+        "OAUTH2_PROXY_REDEEM_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}/realms/rokorag/protocol/openid-connect/token",
+        "OAUTH2_PROXY_OIDC_JWKS_URL": "http://keycloak:8080/realms/rokorag/protocol/openid-connect/certs",
+        "OAUTH2_PROXY_REDIRECT_URL": "${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}/oauth2/callback",
+        "OAUTH2_PROXY_HTTP_ADDRESS": "0.0.0.0:4180",
+        "OAUTH2_PROXY_UPSTREAMS": "static://202",
+        "OAUTH2_PROXY_EMAIL_DOMAINS": "*",
+        "OAUTH2_PROXY_ALLOWED_ROLES": "rokorag-admin",
+        "OAUTH2_PROXY_SCOPE": "openid profile email",
+        "OAUTH2_PROXY_CODE_CHALLENGE_METHOD": "S256",
+        "OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS": "RS256",
+        "OAUTH2_PROXY_INSECURE_OIDC_SKIP_NONCE": "false",
+        "OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL": "true",
+        "OAUTH2_PROXY_SKIP_CLAIMS_FROM_PROFILE_URL": "true",
+        "OAUTH2_PROXY_REVERSE_PROXY": "true",
+        "OAUTH2_PROXY_TRUSTED_PROXY_IPS": "172.16.0.0/12",
+        "OAUTH2_PROXY_SKIP_PROVIDER_BUTTON": "true",
+        "OAUTH2_PROXY_COOKIE_NAME": "rokorag_oauth2_proxy",
+        "OAUTH2_PROXY_COOKIE_SECURE": "${OAUTH2_PROXY_COOKIE_SECURE:?set OAUTH2_PROXY_COOKIE_SECURE}",
+        "OAUTH2_PROXY_COOKIE_HTTPONLY": "true",
+        "OAUTH2_PROXY_COOKIE_SAMESITE": "lax",
+        "OAUTH2_PROXY_COOKIE_EXPIRE": "8h",
+        "OAUTH2_PROXY_COOKIE_REFRESH": "1h",
+        "OAUTH2_PROXY_SET_XAUTHREQUEST": "true",
+        "OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER": "false",
+        "OAUTH2_PROXY_PASS_ACCESS_TOKEN": "false",
+        "OAUTH2_PROXY_SILENCE_PING_LOGGING": "true",
+        "OAUTH2_PROXY_CLIENT_SECRET_FILE": "/run/secrets/OAUTH2_PROXY_CLIENT_SECRET",
+        "OAUTH2_PROXY_COOKIE_SECRET_FILE": "/run/secrets/OAUTH2_PROXY_COOKIE_SECRET"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/bin/oauth2-proxy",
+          "--config-test"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "true",
+          "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.address": "http://rokorag:8000/gateway-auth/administrator",
+          "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.trustForwardHeader": "true",
+          "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.authResponseHeaders": "X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username",
+          "traefik.http.middlewares.rokorag-signoz-oidc.chain.middlewares": "rokorag-oidc-errors,rokorag-signoz-auth",
+          "traefik.http.services.signoz-authz.loadbalancer.server.port": "4180"
+        }
+      },
+      "secrets": [
+        {
+          "source": "OAUTH2_PROXY_CLIENT_SECRET",
+          "target": "OAUTH2_PROXY_CLIENT_SECRET"
+        },
+        {
+          "source": "OAUTH2_PROXY_COOKIE_SECRET",
+          "target": "OAUTH2_PROXY_COOKIE_SECRET"
+        }
+      ]
+    },
+    "litellm": {
+      "image": "rokorag-bifrost:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "The secret launcher supplies LITELLM_MASTER_KEY and the URL-escaped ROKORAG_DATABASE_URL. These compatibility names are consumed by the Bifrost adapter; no provider API keys are stored in deployment settings.",
+      "environment": {
+        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
+        "ROKORAG_DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 20,
+        "start_period": "75s"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "false"
+        }
+      },
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.bifrost"
+      }
+    },
+    "console": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.console.dev",
+        "args": {
+          "PYDEVD_PYCHARM_VERSION": "${PYDEVD_PYCHARM_VERSION:-262.8665.186}"
+        }
+      },
+      "image": "rokorag-console:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, DATABASE_URL <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. The current application startup reads DATABASE_URL and credentials as environment values. The adapter constructs the URL from the mounted password with URL escaping.",
+      "environment": {
+        "APP_ENV": "${APP_ENV:-development}",
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
+        "CRAWL_PATH_CASE_SENSITIVE": "${CRAWL_PATH_CASE_SENSITIVE:-}",
+        "CONSOLE_PUBLIC_URL": "${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}",
+        "CONSOLE_OIDC_CLIENT_SECRET": "${CONSOLE_OIDC_CLIENT_SECRET:?set CONSOLE_OIDC_CLIENT_SECRET}",
+        "OAUTH2_PROXY_PUBLIC_URL": "${OAUTH2_PROXY_PUBLIC_URL:?set OAUTH2_PROXY_PUBLIC_URL}",
+        "OAUTH2_PROXY_CLIENT_SECRET": "${OAUTH2_PROXY_CLIENT_SECRET:?set OAUTH2_PROXY_CLIENT_SECRET}",
+        "KEYCLOAK_URL": "http://keycloak:8080",
+        "KEYCLOAK_PUBLIC_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}",
+        "KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME": "${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}",
+        "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}",
+        "LITELLM_URL": "http://litellm:4000",
+        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "LITELLM_OIDC_CLIENT_SECRET": "${LITELLM_OIDC_CLIENT_SECRET:?set LITELLM_OIDC_CLIENT_SECRET}",
+        "ROKORAG_URL": "http://rokorag:8000",
+        "FASTEMBED_URL": "http://fastembed:8020",
+        "SIGNOZ_PUBLIC_URL": "${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}",
+        "LITELLM_PUBLIC_URL": "${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}",
+        "TRAEFIK_DASHBOARD_PUBLIC_URL": "${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}",
+        "PYCHARM_DEBUG_HOST": "host.docker.internal",
+        "PYCHARM_DEBUG_PORT": "${CONSOLE_DEBUG_PORT:-5679}",
+        "PYCHARM_DEBUG_WAIT_FOR_SERVER": "${CONSOLE_DEBUG_WAIT_FOR_SERVER:-false}",
+        "NATIVE_AGENT_CLIENT_MODE": "${NATIVE_AGENT_CLIENT_MODE:-logging}",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8010/health', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "command": [
+        "python",
+        "-Xfrozen_modules=off",
+        "scripts/pycharm_debug.py",
+        "uvicorn",
+        "console.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8010"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "true",
+          "traefik.http.routers.console-ui.rule": "PathPrefix(`/`)",
+          "traefik.http.routers.console-ui.entrypoints": "console-ui",
+          "traefik.http.routers.console-ui.middlewares": "rokorag-navigation@file",
+          "traefik.http.services.console-ui.loadbalancer.server.port": "8010"
+        }
+      }
+    },
+    "rokorag": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.app.dev",
+        "args": {
+          "PYDEVD_PYCHARM_VERSION": "${PYDEVD_PYCHARM_VERSION:-262.8665.186}"
+        }
+      },
+      "image": "rokorag-app:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, DATABASE_URL <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. The current application startup reads DATABASE_URL and credentials as environment values. The adapter constructs the URL from the mounted password with URL escaping.",
+      "environment": {
+        "APP_ENV": "${APP_ENV:-development}",
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
+        "DOCLING_URL": "http://docling:5001",
+        "FASTEMBED_URL": "http://fastembed:8020",
+        "SIGNOZ_URL": "http://signoz:8080",
+        "LITELLM_URL": "http://litellm:4000",
+        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "OAUTH2_PROXY_AUTH_URL": "http://oauth2-proxy:4180/oauth2/auth",
+        "SIGNOZ_AUTH_PROXY_URL": "http://signoz-authz:4180/oauth2/auth",
+        "PYCHARM_DEBUG_HOST": "host.docker.internal",
+        "PYCHARM_DEBUG_PORT": "${APP_DEBUG_PORT:-5678}",
+        "PYCHARM_DEBUG_WAIT_FOR_SERVER": "${APP_DEBUG_WAIT_FOR_SERVER:-false}",
+        "RABBITMQ_URL": "amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@rabbitmq:5672/",
+        "PIPELINE_QUEUE_COUNT": "${PIPELINE_QUEUE_COUNT:-4}",
+        "RABBITMQ_MANAGEMENT_URL": "http://rabbitmq:15672",
+        "NATIVE_AGENT_AUTHZ_ADDRESS": "native-gateway:7445",
+        "ROKORAG_SEARCH_TRACE": "${ROKORAG_SEARCH_TRACE:-true}",
+        "ROKORAG_DOCLING_CONFIG": "/run/configs/docling.toml",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10,
+        "start_period": "10s"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "ports": [
+        "${APP_HOST_PORT:?set APP_HOST_PORT}:8000"
+      ],
+      "command": [
+        "python",
+        "-Xfrozen_modules=off",
+        "scripts/pycharm_debug.py",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./docling.toml",
+          "target": "/run/configs/docling.toml",
+          "read_only": true
+        }
+      ]
+    },
+    "fastembed": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.fastembed"
+      },
+      "image": "rokorag-fastembed:${APP_VERSION:-dev}",
+      "environment": {
+        "FASTEMBED_CACHE_PATH": "/var/lib/rokorag/fastembed"
+      },
+      "volumes": [
+        "fastembed_models:/var/lib/rokorag/fastembed"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8020/health', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "ports": [
+        "${FASTEMBED_HOST_PORT:?set FASTEMBED_HOST_PORT}:8020"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "one-time-db-migrate": {
+      "build": {
+        "context": ".",
+        "dockerfile": "dbmate/Dockerfile"
+      },
+      "image": "rokorag-db-migrate:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, DATABASE_URL <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. The current application startup reads DATABASE_URL and credentials as environment values. The adapter constructs the URL from the mounted password with URL escaping.",
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "docling": {
+      "image": "${DOCLING_IMAGE:-ghcr.io/docling-project/docling-serve@sha256:a8a3f8bb7b4da118fd5921519819080defc4e742e4626c5f39b1628ff31f3348}",
+      "environment": {
+        "UVICORN_HOST": "0.0.0.0",
+        "UVICORN_PORT": 5001,
+        "DOCLING_SERVE_ENABLE_UI": "false",
+        "PYTHONPATH": "/opt/rokorag-python",
+        "DOCLING_SERVE_MAX_SYNC_WAIT": "2147483647",
+        "DOCLING_SERVE_SINGLE_USE_RESULTS": "true",
+        "DOCLING_SERVE_RESULT_REMOVAL_DELAY": "0",
+        "ROKORAG_MODEL_CACHE": "/var/lib/rokorag/models",
+        "DOCLING_SERVE_CUSTOM_OCR_PRESETS": "{\"rapidocr\":{\"kind\":\"rapidocr\",\"backend\":\"torch\"}}",
+        "DOCLING_SERVE_DEFAULT_OCR_PRESET": "rapidocr"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5001/health', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 30,
+        "start_period": "30s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "ports": [
+        "${DOCLING_HOST_PORT:?set DOCLING_HOST_PORT}:5001"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "entrypoint": [],
+      "command": [
+        "/opt/app-root/bin/uvicorn",
+        "bounded_app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5001",
+        "--workers",
+        "1"
+      ],
+      "volumes": [
+        "./docling/bounded_app.py:/opt/rokorag-python/bounded_app.py:ro",
+        "./docling/sitecustomize.py:/opt/rokorag-python/sitecustomize.py:ro",
+        "./docling/model_runtime.py:/opt/rokorag-python/model_runtime.py:ro",
+        "../shared/docling-models.json:/opt/rokorag-python/docling-models.json:ro",
+        "/var/lib/rokorag/models:/var/lib/rokorag/models:ro"
+      ]
+    },
+    "keeper": {
+      "image": "clickhouse/clickhouse-keeper:25.12.5@sha256:525b8b0f93ccb371131c46f22a066ea43d33d74aba314203e8044609945d8524",
+      "entrypoint": [
+        "/usr/bin/clickhouse-keeper",
+        "--config-file=/etc/clickhouse-keeper/keeper.yaml"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "clickhouse-keeper-client",
+          "-h",
+          "localhost",
+          "-p",
+          "9181",
+          "-q",
+          "ls"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "20s"
+      },
+      "volumes": [
+        "signoz_keeper_data:/var/lib/clickhouse-keeper",
+        "./signoz/keeper/keeper.yaml:/etc/clickhouse-keeper/keeper.yaml:ro"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "one-time-clickhouse-user-scripts": {
+      "image": "clickhouse/clickhouse-server:25.12.5@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
+      "command": [
+        "bash",
+        "-c",
+        "version=\"v0.0.1\"\nnode_os=$$(uname -s | tr '[:upper:]' '[:lower:]')\nnode_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)\ncd /tmp\nwget -q -O histogram-quantile.tar.gz \"https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz\"\ntar -xzf histogram-quantile.tar.gz\nmv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile"
+      ],
+      "volumes": [
+        "signoz_clickhouse_user_scripts:/var/lib/clickhouse/user_scripts"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "clickhouse": {
+      "image": "clickhouse/clickhouse-server:25.12.5@sha256:cacf32d6884291dc2ff5e0156a97f46fc53ff7c929a7906d114e268a929dfd3a",
+      "environment": {
+        "CLICKHOUSE_SKIP_USER_SETUP": 1,
+        "CLICKHOUSE_CONFIG": "/etc/clickhouse-server/config.yaml"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "wget --spider -q http://localhost:8123/ping && clickhouse-client --query \"SELECT throwIf(countIf(is_readonly) > 0, 'replicated tables are read-only') FROM system.replicas\""
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "30s"
+      },
+      "volumes": [
+        "signoz_clickhouse_data:/var/lib/clickhouse",
+        "signoz_clickhouse_user_scripts:/var/lib/clickhouse/user_scripts:ro",
+        "./signoz/clickhouse/config.yaml:/etc/clickhouse-server/config.yaml:ro",
+        "./signoz/clickhouse/functions.yaml:/etc/clickhouse-server/functions.yaml:ro"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "one-time-signoz-schema-migrator": {
+      "image": "signoz/signoz-otel-collector:latest@sha256:6d1a59bc553e041014597eff0970608948c5c7447aaa984c4d109f2bc9f4062c",
+      "entrypoint": [
+        "/bin/sh"
+      ],
+      "command": [
+        "-c",
+        "/signoz-otel-collector migrate ready &&\n/signoz-otel-collector migrate bootstrap &&\n/signoz-otel-collector migrate sync up &&\n/signoz-otel-collector migrate async up\n"
+      ],
+      "environment": {
+        "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN": "tcp://clickhouse:9000",
+        "SIGNOZ_OTEL_COLLECTOR_TIMEOUT": "10m"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "signoz": {
+      "image": "signoz/signoz-community:v0.138.0@sha256:67b6855bce5fd627638af1141bc9decb62610ced86804959788b9359f444fc1c",
+      "x-rokorag-secret-script": {
+        "SIGNOZ_TOKENIZER_JWT_SECRET": "SIGNOZ_TOKENIZER_JWT_SECRET",
+        "SIGNOZ_USER_ROOT_PASSWORD": "SIGNOZ_USER_ROOT_PASSWORD"
+      },
+      "entrypoint": ["/bin/sh", "/run/configs/rokorag-signoz-start.sh"],
+      "command": ["server"],
+      "environment": {
+        "SIGNOZ_SQLSTORE_PROVIDER": "sqlite",
+        "SIGNOZ_SQLSTORE_SQLITE_PATH": "/var/lib/signoz/signoz.db",
+        "SIGNOZ_TELEMETRYSTORE_PROVIDER": "clickhouse",
+        "SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN": "tcp://clickhouse:9000",
+        "SIGNOZ_GLOBAL_EXTERNAL__URL": "${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}",
+        "SIGNOZ_TOKENIZER_JWT_SECRET": "${SIGNOZ_TOKENIZER_JWT_SECRET:?set SIGNOZ_TOKENIZER_JWT_SECRET}",
+        "SIGNOZ_USER_ROOT_ENABLED": "true",
+        "SIGNOZ_USER_ROOT_EMAIL": "${SIGNOZ_USER_ROOT_EMAIL:?set SIGNOZ_USER_ROOT_EMAIL}",
+        "SIGNOZ_USER_ROOT_PASSWORD": "${SIGNOZ_USER_ROOT_PASSWORD:?set SIGNOZ_USER_ROOT_PASSWORD}",
+        "SIGNOZ_USER_ROOT_ORG_NAME": "${SIGNOZ_USER_ROOT_ORG_NAME:-rokorag}",
+        "SIGNOZ_IDENTN_IMPERSONATION_ENABLED": "true",
+        "SIGNOZ_IDENTN_TOKENIZER_ENABLED": "false",
+        "SIGNOZ_IDENTN_APIKEY_ENABLED": "false"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "wget",
+          "--spider",
+          "-q",
+          "http://localhost:8080/api/v1/health"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "45s"
+      },
+      "volumes": [
+        "./swarm/signoz-start.sh:/run/configs/rokorag-signoz-start.sh:ro",
+        "signoz_sqlite_data:/var/lib/signoz"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {
+          "traefik.enable": "true",
+          "traefik.swarm.network": "${STACK_NAME}_rokorag",
+          "traefik.http.routers.signoz-ui.rule": "PathPrefix(`/`)",
+          "traefik.http.routers.signoz-ui.entrypoints": "signoz-ui",
+          "traefik.http.routers.signoz-ui.middlewares": "rokorag-signoz-oidc@swarm,rokorag-signoz-light-theme@file,rokorag-navigation@file",
+          "traefik.http.services.signoz-ui.loadbalancer.server.port": "8080"
+        }
+      }
+    },
+    "otel-collector": {
+      "image": "signoz/signoz-otel-collector:latest@sha256:6d1a59bc553e041014597eff0970608948c5c7447aaa984c4d109f2bc9f4062c",
+      "user": "0:0",
+      "entrypoint": [
+        "/bin/sh"
+      ],
+      "command": [
+        "-c",
+        "/signoz-otel-collector migrate sync check &&\n/signoz-otel-collector --config=/etc/otel-collector-config.yaml\n"
+      ],
+      "environment": {
+        "SIGNOZ_OTEL_COLLECTOR_CLICKHOUSE_DSN": "tcp://clickhouse:9000",
+        "SIGNOZ_OTEL_COLLECTOR_TIMEOUT": "10m"
+      },
+      "ports": [
+        "${SIGNOZ_OTLP_GRPC_HOST_PORT:?set SIGNOZ_OTLP_GRPC_HOST_PORT}:4317",
+        "${SIGNOZ_OTLP_HTTP_HOST_PORT:?set SIGNOZ_OTLP_HTTP_HOST_PORT}:4318",
+        "${SIGNOZ_FLUENT_HOST_PORT:?set SIGNOZ_FLUENT_HOST_PORT}:24224",
+        "${SIGNOZ_FLUENT_HOST_PORT:?set SIGNOZ_FLUENT_HOST_PORT}:24224/udp"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "grep -q ':334D ' /proc/net/tcp /proc/net/tcp6"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "30s"
+      },
+      "volumes": [
+        "./signoz/collector/ingester.yaml:/etc/otel-collector-config.yaml:ro"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      }
+    },
+    "indexing-worker": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.pipeline-worker"
+      },
+      "image": "rokorag-pipeline-worker:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, DATABASE_URL <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. The current application startup reads DATABASE_URL and credentials as environment values. The adapter constructs the URL from the mounted password with URL escaping.",
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
+        "DOCLING_URL": "http://docling:5001",
+        "LITELLM_URL": "http://litellm:4000",
+        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "FASTEMBED_URL": "http://fastembed:8020",
+        "NATIVE_AGENT_CLIENT_MODE": "${NATIVE_AGENT_CLIENT_MODE:-logging}",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
+        "RABBITMQ_URL": "amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@rabbitmq:5672/",
+        "PIPELINE_QUEUE_COUNT": "${PIPELINE_QUEUE_COUNT:-4}",
+        "PIPELINE_SLOT": "{{.Task.Slot}}",
+        "PIPELINE_BUFFER_BYTES": "${PIPELINE_BUFFER_BYTES:-4194304}",
+        "DOCLING_ARTIFACT_BYTES": "${DOCLING_ARTIFACT_BYTES:-1073741824}",
+        "RABBITMQ_MANAGEMENT_URL": "http://rabbitmq:15672",
+        "DOCLING_TIMEOUT_SECONDS": "${DOCLING_TIMEOUT_SECONDS:-300}",
+        "ROKORAG_DOCLING_CONFIG": "/run/configs/docling.toml",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "deploy": {
+        "replicas": "${PIPELINE_QUEUE_COUNT:-4}",
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./docling.toml",
+          "target": "/run/configs/docling.toml",
+          "read_only": true
+        }
+      ]
+    },
+    "scan-worker": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.pipeline-worker"
+      },
+      "image": "rokorag-pipeline-worker:${APP_VERSION:-dev}",
+      "x-rokorag-secret-wrapper": "Secret mapping: the environment block immediately below is the source mapping (for example, DATABASE_URL <- /run/secrets/POSTGRES_PASSWORD). deploy.py converts credential expressions there into environment.ROKORAG_SECRET_ENV in the generated stack (.local/swarm/stack.deployed.json after deployment). Its keys are application environment variable names; each @@SECRET:NAME@@ token reads /run/secrets/NAME. secret-entrypoint.go sets those variables and starts the application; passwords inserted into URLs are URL-escaped. The current application startup reads DATABASE_URL and credentials as environment values. The adapter constructs the URL from the mounted password with URL escaping.",
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
+        "DOCLING_URL": "http://docling:5001",
+        "LITELLM_URL": "http://litellm:4000",
+        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "FASTEMBED_URL": "http://fastembed:8020",
+        "NATIVE_AGENT_CLIENT_MODE": "${NATIVE_AGENT_CLIENT_MODE:-logging}",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
+        "RABBITMQ_URL": "amqp://${RABBITMQ_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@rabbitmq:5672/",
+        "PIPELINE_QUEUE_COUNT": "${PIPELINE_QUEUE_COUNT:-4}",
+        "PIPELINE_SLOT": "{{.Task.Slot}}",
+        "PIPELINE_BUFFER_BYTES": "${PIPELINE_BUFFER_BYTES:-4194304}",
+        "DOCLING_ARTIFACT_BYTES": "${DOCLING_ARTIFACT_BYTES:-1073741824}",
+        "PIPELINE_ROLE": "scan",
+        "SCAN_SUBMISSION_CONCURRENCY": "${SCAN_SUBMISSION_CONCURRENCY:-64}",
+        "SCAN_BUFFER_RECORDS": "${SCAN_BUFFER_RECORDS:-1000}",
+        "SCAN_BUFFER_BYTES": "${SCAN_BUFFER_BYTES:-4194304}",
+        "RABBITMQ_MANAGEMENT_URL": "http://rabbitmq:15672",
+        "ROKORAG_DOCLING_CONFIG": "/run/configs/docling.toml",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./docling.toml",
+          "target": "/run/configs/docling.toml",
+          "read_only": true
+        }
+      ]
+    },
+    "rabbitmq": {
+      "image": "rabbitmq:4.2-management@sha256:b05cfa8ce8177ee3a27654ae3c4c855e57ed727bda931a45ea220af2f3f43386",
+      "hostname": "rabbitmq",
+      "environment": {
+        "RABBITMQ_DEFAULT_USER": "${RABBITMQ_USER:-rokorag}",
+        "RABBITMQ_DEFAULT_PASS": "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}"
+      },
+      "x-rokorag-secret-script": {
+        "RABBITMQ_DEFAULT_PASS": "POSTGRES_PASSWORD"
+      },
+      "entrypoint": ["/bin/sh", "/run/configs/rokorag-rabbitmq-start.sh"],
+      "command": ["rabbitmq-server"],
+      "volumes": [
+        "./swarm/rabbitmq-start.sh:/run/configs/rokorag-rabbitmq-start.sh:ro",
+        "rabbitmq-data:/var/lib/rabbitmq"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "rabbitmq-diagnostics",
+          "-q",
+          "ping"
+        ],
+        "interval": "10s",
+        "timeout": "10s",
+        "retries": 12
+      },
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        }
+      }
+    },
+    "mcp": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.mcp"
+      },
+      "image": "rokorag-mcp:${APP_VERSION:-dev}",
+      "environment": {
+        "ROKORAG_SEARCH_TRACE": "${ROKORAG_SEARCH_TRACE:-true}",
+        "ROKORAG_MCP_HOST": "0.0.0.0",
+        "ROKORAG_MCP_PORT": "8025",
+        "ROKORAG_MCP_ALLOWED_HOSTS": "mcp:8025,${STACK_NAME}_mcp:8025",
+        "ROKORAG_SEARCH_URL": "http://rokorag:8000"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "mcp_service.openai_supervisor",
+          "--health"
+        ],
+        "interval": "30s",
+        "timeout": "20s",
+        "retries": 3,
+        "start_period": "15s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "60s"
+        }
+      }
+    },
+    "mcp-tunnel-manager": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.tunnel-manager"
+      },
+      "image": "rokorag-tunnel-manager:${APP_VERSION:-dev}",
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "mcp_service.manager",
+          "--health"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "60s"
+      },
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "60s"
+        }
+      },
+      "x-rokorag-secret-wrapper": "Build the database URL from the Swarm password secret; tunnel keys are retrieved from Native at runtime."
+    },
+    "mcp-claude": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.mcp"
+      },
+      "image": "rokorag-mcp-claude:${APP_VERSION:-dev}",
+      "environment": {
+        "ROKORAG_SEARCH_TRACE": "${ROKORAG_SEARCH_TRACE:-true}",
+        "ROKORAG_MCP_HOST": "0.0.0.0",
+        "ROKORAG_MCP_PORT": "8025",
+        "ROKORAG_MCP_ALLOWED_HOSTS": "mcp-claude:8025,${STACK_NAME}_mcp-claude:8025",
+        "ROKORAG_SEARCH_URL": "http://rokorag:8000",
+        "ROKORAG_CHAT_PROVIDER": "claude"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "mcp_service.claude_supervisor",
+          "--health"
+        ],
+        "interval": "30s",
+        "timeout": "20s",
+        "retries": 3,
+        "start_period": "15s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "60s"
+        }
+      }
+    },
+    "mcp-direct": {
+      "build": {"context": "..", "dockerfile": "deployment/Dockerfile.mcp"},
+      "image": "rokorag-mcp-direct:${APP_VERSION:-dev}",
+      "command": ["python", "-m", "mcp_service"],
+      "environment": {
+        "ROKORAG_MCP_HOST": "0.0.0.0", "ROKORAG_MCP_PORT": "8025",
+        "ROKORAG_SEARCH_URL": "http://rokorag:8000", "ROKORAG_CHAT_PROVIDER": "direct",
+        "ROKORAG_MCP_ALLOWED_HOSTS": "mcp-direct:8025,${STACK_NAME}_mcp-direct:8025"
+      },
+      "healthcheck": {
+        "test": ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8025/healthz', timeout=5)"],
+        "interval": "30s", "timeout": "10s", "retries": 3, "start_period": "15s"
+      },
+      "networks": ["rokorag"],
+      "deploy": {
+        "replicas": 1, "placement": {"constraints": ["node.labels.rokorag.installation == ${STACK_NAME}"]},
+        "restart_policy": {"condition": "any", "delay": "5s"},
+        "update_config": {"parallelism": 1, "order": "stop-first", "failure_action": "pause", "monitor": "10s"}
+      }
+    },
+    "native-configuration-worker": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.pipeline-worker"
+      },
+      "image": "rokorag-native-configuration:${APP_VERSION:-dev}",
+      "command": [
+        "python",
+        "-m",
+        "app.workers.native_configuration_worker"
+      ],
+      "networks": [
+        "rokorag",
+        "native-access"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-m",
+          "app.workers.native_configuration_worker",
+          "--health"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "retries": 3,
+        "start_period": "60s"
+      },
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}",
+        "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
+      },
+      "x-rokorag-secret-wrapper": "DATABASE_URL is populated from the mounted PostgreSQL password by the existing secret environment adapter."
+    },
+    "docling-audio": {
+      "image": "rokorag-docling-audio:${APP_VERSION:-dev}",
+      "environment": {
+        "UVICORN_HOST": "0.0.0.0",
+        "UVICORN_PORT": 5001,
+        "DOCLING_SERVE_ENABLE_UI": "false",
+        "PYTHONPATH": "/opt/rokorag-python",
+        "DOCLING_SERVE_MAX_SYNC_WAIT": "2147483647",
+        "DOCLING_SERVE_SINGLE_USE_RESULTS": "true",
+        "DOCLING_SERVE_RESULT_REMOVAL_DELAY": "0",
+        "ROKORAG_MODEL_CACHE": "/var/lib/rokorag/models",
+        "DOCLING_SERVE_CUSTOM_OCR_PRESETS": "{\"rapidocr\":{\"kind\":\"rapidocr\",\"backend\":\"torch\"}}",
+        "DOCLING_SERVE_DEFAULT_OCR_PRESET": "rapidocr",
+        "ROKORAG_AUDIO_SERVICE": "true"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5001/health', timeout=2)"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 30,
+        "start_period": "30s"
+      },
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "entrypoint": [],
+      "command": [
+        "/opt/app-root/bin/uvicorn",
+        "bounded_app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5001",
+        "--workers",
+        "1"
+      ],
+      "volumes": [
+        "./docling/bounded_app.py:/opt/rokorag-python/bounded_app.py:ro",
+        "./docling/sitecustomize.py:/opt/rokorag-python/sitecustomize.py:ro",
+        "./docling/model_runtime.py:/opt/rokorag-python/model_runtime.py:ro",
+        "../shared/docling-models.json:/opt/rokorag-python/docling-models.json:ro",
+        "/var/lib/rokorag/models:/var/lib/rokorag/models:ro"
+      ],
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.docling-audio",
+        "args": {
+          "DOCLING_BASE_IMAGE": "ghcr.io/docling-project/docling-serve@sha256:a8a3f8bb7b4da118fd5921519819080defc4e742e4626c5f39b1628ff31f3348"
+        }
+      }
+    },
+    "docling-model-worker": {
+      "build": {
+        "context": "..",
+        "dockerfile": "deployment/Dockerfile.pipeline-worker"
+      },
+      "image": "rokorag-native-configuration:${APP_VERSION:-dev}",
+      "command": [
+        "python",
+        "-m",
+        "app.workers.docling_model_worker"
+      ],
+      "networks": [
+        "rokorag"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "stop-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        }
+      },
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}"
+      },
+      "x-rokorag-secret-wrapper": "DATABASE_URL is populated from the mounted PostgreSQL password by the existing secret environment adapter.",
+      "volumes": [
+        "/var/lib/rokorag/models:/var/lib/rokorag/models"
+      ]
+    },
+    "native-gateway": {
+      "entrypoint": [
+        "/usr/local/bin/envoy"
+      ],
+      "image": "envoyproxy/envoy:v1.39.1@sha256:57e14a549d7bd43c8d3f6d03e8cfa653e037d4b38e133acd9b54f38c524401b4",
+      "command": [
+        "-c",
+        "/etc/envoy/workload.yaml",
+        "--log-format",
+        "{\"level\":\"%l\",\"message\":\"%j\"}"
+      ],
+      "labels": {},
+      "networks": [
+        "native-access"
+      ],
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.labels.rokorag.installation == ${STACK_NAME}"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "start-first",
+          "failure_action": "pause",
+          "monitor": "15s"
+        },
+        "labels": {}
+      },
+      "user": "0:0"
+    }
+  },
+  "networks": {
+    "rokorag": {
+      "driver": "overlay",
+      "attachable": true
+    },
+    "native-access": {
+      "driver": "overlay",
+      "attachable": false
+    }
+  },
+  "volumes": {
+    "databasus_data": {},
+    "postgres_data": {
+      "name": "${POSTGRES_VOLUME_NAME:-rokorag_postgres_data}",
+      "external": "${POSTGRES_VOLUME_EXTERNAL:-false}"
+    },
+    "fastembed_models": {
+      "name": "${FASTEMBED_VOLUME_NAME:-rokorag_fastembed_models}",
+      "external": "${FASTEMBED_VOLUME_EXTERNAL:-false}"
+    },
+    "signoz_keeper_data": {
+      "name": "${SIGNOZ_KEEPER_VOLUME_NAME:-rokorag-signoz-keeper-data}",
+      "external": true
+    },
+    "signoz_clickhouse_data": {
+      "name": "${SIGNOZ_CLICKHOUSE_VOLUME_NAME:-rokorag-signoz-clickhouse-data}",
+      "external": true
+    },
+    "signoz_clickhouse_user_scripts": {
+      "name": "rokorag-signoz-clickhouse-user-scripts"
+    },
+    "signoz_sqlite_data": {
+      "name": "rokorag-signoz-sqlite-data"
+    },
+    "rabbitmq-data": {}
+  },
+  "version": "3.8"
+}

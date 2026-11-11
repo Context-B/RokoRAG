@@ -1,0 +1,101 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+
+{% block content %}
+<section class="space-y-8">
+  <div>
+    <h2 class="text-3xl font-semibold tracking-tight">Dashboard</h2>
+    <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+      Configure indexing here, then open the platform tools for queue status,
+      operational telemetry, database backups, model providers, identity, and edge routing.
+    </p>
+    {% if setup_steps or setup_error %}
+    <button type="button" onclick="document.getElementById('setup-checklist-dialog').showModal()"
+      class="mt-4 rounded-md border border-pink-500 bg-pink-200 px-4 py-2 text-sm font-medium text-pink-950 hover:bg-pink-300">
+      {{ 'Setup status unavailable' if setup_error else 'Setup checklist (' ~ (setup_steps | length) ~ ' remaining)' }}
+    </button>
+    {% endif %}
+  </div>
+
+  {% if setup_steps or setup_error %}
+  <dialog id="setup-checklist-dialog" aria-labelledby="setup-checklist-title" class="w-[min(34rem,calc(100%-2rem))] rounded-xl border border-slate-200 bg-white p-0 shadow-2xl backdrop:bg-slate-950/40">
+    <div class="p-6">
+      <h3 id="setup-checklist-title" class="text-lg font-semibold text-slate-950">Setup checklist</h3>
+      {% if setup_error %}
+      <p role="alert" class="mt-4 text-sm text-amber-900">{{ setup_error }}</p>
+      {% else %}
+      <p class="mt-1 text-sm text-slate-600">Complete these steps to start searching your files and connect a chat client.</p>
+      <ul class="mt-4 space-y-3">
+        {% for step in setup_steps %}
+        <li class="rounded-md border border-slate-200 p-3 text-sm">
+          <a href="{{ step.href }}" class="font-medium text-blue-700 underline">{{ step.label }} →</a>
+          {% if step.optional %}<span class="ml-2 text-xs text-slate-500">Optional</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <form method="dialog" class="mt-5 flex justify-end"><button type="submit" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Close</button></form>
+    </div>
+  </dialog>
+  {% endif %}
+
+  <section aria-labelledby="administration-heading">
+    <div class="mb-4">
+      <h3 id="administration-heading" class="text-lg font-semibold">RokoRAG administration</h3>
+      <p class="mt-1 text-sm text-slate-600">Configuration and index visibility provided by the Console.</p>
+    </div>
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <a href="/admin/folders" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Watched folders</p>
+        <p class="mt-2 text-sm text-slate-600">Manage file locations, watched folders, and indexing rules.</p>
+      </a>
+      <a href="/admin/indexing" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Indexing</p>
+        <p class="mt-2 text-sm text-slate-600">Start, monitor, and cancel indexing jobs for each watched folder.</p>
+      </a>
+      <a href="/admin/ai" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Pipeline Config</p>
+        <p class="mt-2 text-sm text-slate-600">Configure model deployments and embedding routes.</p>
+      </a>
+      <a href="/admin/chat-clients" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-sm font-semibold text-blue-700">Chat clients</p>
+        <p class="mt-2 text-sm text-slate-600">Manage ChatGPT tunnels, credentials, and connection status.</p>
+      </a>
+      <a href="/admin/index-checker" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Index checker</p>
+        <p class="mt-2 text-sm text-slate-600">Find indexed documents by filename or full source path.</p>
+      </a>
+      <a href="/admin/native-agent" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Native Agent diagnostics</p>
+        <p class="mt-2 text-sm text-slate-600">Test the authenticated Agent boundary and inspect published storage-source health.</p>
+      </a>
+    </div>
+  </section>
+
+  <section aria-labelledby="services-heading">
+    <p class="mb-4"><a href="/admin/https" class="underline">HTTPS and certificates</a> - manage the web address, certificates, and automatic renewal.</p>
+    <div class="mb-4">
+      <h3 id="services-heading" class="text-lg font-semibold">Platform services</h3>
+      <p class="mt-1 text-sm text-slate-600">These tools open in a new tab because they provide their own application interface.</p>
+    </div>
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {% for service in service_links %}
+      <a href="{{ service.url }}" target="_blank" rel="noopener noreferrer" class="group rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="text-sm font-semibold text-slate-900 group-hover:text-blue-700">{{ service.name }}</p>
+            <p class="mt-2 text-sm text-slate-600">{{ service.description }}</p>
+          </div>
+          <span aria-hidden="true" class="text-slate-400 group-hover:text-blue-700">↗</span>
+        </div>
+        <p class="mt-4 text-xs font-medium {{ 'text-emerald-700' if service.authentication_ready else 'text-amber-700' }}">
+          {{ service.authentication }}
+        </p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+</section>
+{% endblock %}

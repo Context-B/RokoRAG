@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<h4 class="font-semibold">Optical character recognition (OCR)</h4>
+<p class="mt-2 text-sm text-slate-600">OCR can read text from scanned pages and images, but uses more processing resources. With OCR off, scanned documents may produce no searchable text.</p>
+{% if message %}<p role="status" class="mt-3 text-sm text-emerald-800">{{ message }}</p>{% endif %}
+{% if error %}<p role="alert" class="mt-3 text-sm text-red-800">{{ error }}</p>{% endif %}
+{% if enabled is not none %}
+<form class="mt-4 flex flex-wrap items-end gap-3" hx-post="/admin/ai/parsing/ocr" hx-target="#docling-ocr" hx-swap="innerHTML">
+  <label for="docling-ocr-choice" class="text-sm font-medium text-slate-700">OCR for new documents</label>
+  <select id="docling-ocr-choice" name="enabled" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+    <option value="true" {% if enabled %}selected{% endif %}>On</option>
+    <option value="false" {% if not enabled %}selected{% endif %}>Off</option>
+  </select>
+  <button type="submit" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">Save OCR setting</button>
+</form>
+{% endif %}

@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+syntax = "proto3";
+package rokorag.native.v1;
+option csharp_namespace = "RokoRAG.Native.V1";
+
+service EncryptionKey {
+  rpc StoreOnce(StoreEncryptionKeyRequest) returns (EncryptionKeyStatus);
+  rpc Status(EncryptionKeyRequest) returns (EncryptionKeyStatus);
+  rpc Resolve(EncryptionKeyRequest) returns (EncryptionKeySecret);
+}
+enum EncryptionKeyPurpose {
+  ENCRYPTION_KEY_UNSPECIFIED = 0;
+  DATABASE_TDE_KEYRING = 1;
+  BACKUP_REPOSITORY_PASSPHRASE = 2;
+}
+message EncryptionKeyRequest {
+  string installation_id = 1;
+  EncryptionKeyPurpose purpose = 2;
+}
+message StoreEncryptionKeyRequest {
+  string installation_id = 1;
+  EncryptionKeyPurpose purpose = 2;
+  bytes secret = 3;
+}
+message EncryptionKeyStatus { bool available = 1; }
+message EncryptionKeySecret { bytes secret = 1; }

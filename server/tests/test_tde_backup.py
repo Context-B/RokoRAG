@@ -1,0 +1,168 @@
+"""Opt-in physical backup compatibility check; never touches deployed databases."""
+import os
+import subprocess
+import tarfile
+import time
+from uuid import uuid4
+
+import pytest
+
+from scripts.deployment import backup_package, docker_operations
+from tests.test_swarm_deploy import configuration
+
+
+@pytest.mark.skipif(os.environ.get('RUN_TDE_BACKUP_TEST') != '1',
+                    reason='Set RUN_TDE_BACKUP_TEST=1 for isolated Docker backup acceptance')
+def test_encrypted_physical_backup_and_recovery(tmp_path):
+    image = docker_operations.render(configuration())[0]['services']['postgres']['image']
+    prefix = 'rokorag-tde-test-' + uuid4().hex
+    source, restored = prefix + '-source', prefix + '-restored'
+    pgdata = '/var/lib/postgresql/18/docker'
+    keyring = '/recovery/tde.keyring'
+    transaction = None
+
+    def docker(*args, check=True):
+        result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=180)
+        if check and result.returncode:
+            pytest.fail(f'docker {args}:\n{result.stdout}\n{result.stderr}')
+        return result
+
+    def sql(container, query, check=True):
+        return docker('exec', '--user', 'postgres', container, 'psql', '-XAt',
+                      '-v', 'ON_ERROR_STOP=1', '-U', 'rokorag', '-d', 'rokorag',
+                      '-c', query, check=check)
+
+    def ready(container):
+        for _ in range(60):
+            if sql(container, 'SELECT 1', check=False).returncode == 0:
+                return
+            if docker('inspect', '-f', '{{.State.Running}}', container).stdout.strip() == 'false':
+                break
+            time.sleep(1)
+        pytest.fail(docker('logs', container).stdout + docker('logs', container).stderr)
+
+    def create(container):
+        docker('volume', 'create', container)
+        docker('create', '--name', container, '--network', 'none', '--user', '0',
+               '--mount', f'type=volume,source={container},target={pgdata}',
+               '-e', 'PGDATA=' + pgdata, '-e', 'POSTGRES_USER=rokorag',
+               '-e', 'POSTGRES_DB=rokorag', '-e', 'POSTGRES_PASSWORD=fixture-password',
+               '--entrypoint', '/bin/bash', image, '-c',
+               'mkdir -p /recovery; chown -R postgres:postgres /recovery; '
+               'exec /entrypoint.sh postgres -c shared_preload_libraries=pg_tde')
+
+    def assert_data(container):
+        assert sql(container, 'SHOW pg_tde.wal_encrypt').stdout.strip() == 'on'
+        assert sql(container, 'SHOW archive_mode').stdout.strip() == 'off'
+        assert sql(container, 'SHOW restore_command').stdout.strip() == ''
+        assert sql(container, 'SELECT pg_is_in_recovery()').stdout.strip() == 'f'
+        assert sql(container, 'SELECT id, path FROM documents ORDER BY id').stdout.strip() == '1|fixture.pdf'
+        assert sql(container, 'SELECT id, document_id, body, embedding FROM chunks ORDER BY id').stdout.splitlines() == [
+            '1|1|first chunk|[1,0,0]', '2|1|second chunk|[0,1,0]']
+        assert sql(container, "SELECT bool_and(a.amname = 'tde_heap') FROM pg_class c "
+                   "JOIN pg_am a ON c.relam=a.oid WHERE c.relname IN ('documents','chunks')").stdout.strip() == 't'
+        query = "SELECT id FROM chunks ORDER BY embedding <-> '[1,0,0]' LIMIT 1"
+        assert 'chunks_embedding_idx' in sql(container, 'SET enable_seqscan=off; EXPLAIN ' + query).stdout
+        assert sql(container, 'SET enable_seqscan=off; ' + query).stdout.splitlines()[-1] == '1'
+
+    try:
+        create(source)
+        docker('start', source)
+        ready(source)
+        sql(source, "CREATE EXTENSION pg_tde; CREATE EXTENSION vector; "
+            f"SELECT pg_tde_add_global_key_provider_file('fixture','{keyring}'); "
+            "SELECT pg_tde_create_key_using_global_key_provider('fixture-key','fixture'); "
+            "SELECT pg_tde_set_default_key_using_global_key_provider('fixture-key','fixture');")
+        sql(source, 'ALTER SYSTEM SET pg_tde.wal_encrypt = on')
+        docker('restart', source)
+        ready(source)
+        sql(source, 'CREATE TABLE documents (id integer PRIMARY KEY, path text) USING tde_heap; '
+            'CREATE TABLE chunks (id integer PRIMARY KEY, document_id integer REFERENCES documents, '
+            'body text, embedding vector(3)) USING tde_heap; '
+            "INSERT INTO documents VALUES (1, 'fixture.pdf'); "
+            "INSERT INTO chunks VALUES (1,1,'first chunk','[1,0,0]'), (2,1,'second chunk','[0,1,0]'); "
+            'CREATE INDEX chunks_embedding_idx ON chunks USING hnsw (embedding vector_l2_ops)')
+        assert_data(source)
+        print(sql(source, 'SELECT version(); SELECT extname, extversion FROM pg_extension ORDER BY extname').stdout)
+
+        # Keep an ordinary transaction open across the backup checkpoint and copy.
+        transaction = subprocess.Popen(['docker', 'exec', '--user', 'postgres', source,
+            'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'rokorag', '-d', 'rokorag', '-c',
+            "BEGIN; INSERT INTO documents VALUES (2,'unfinished.pdf'); "
+            "INSERT INTO chunks VALUES (3,2,'unfinished chunk','[0,0,1]'); SELECT pg_sleep(180)"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(30):
+            if sql(source, "SELECT count(*) FROM pg_stat_activity WHERE wait_event='PgSleep'").stdout.strip() == '1':
+                break
+            time.sleep(1)
+        else:
+            pytest.fail('Fixture transaction did not start')
+
+        docker('exec', '--user', 'postgres', source, 'bash', '-ec',
+               f'mkdir /tmp/basebackup; cp -a {pgdata}/pg_tde /tmp/basebackup/')
+        docker('exec', '--user', 'postgres', source, 'pg_tde_basebackup',
+               '-U', 'rokorag', '-D', '/tmp/basebackup', '--format=plain',
+               '--wal-method=stream', '--encrypt-wal', '--checkpoint=fast')
+        assert transaction.poll() is None
+        # These documented workarounds reduce verification; restore is the real check.
+        docker('exec', '--user', 'postgres', source, 'pg_verifybackup', '-s', '-n', '/tmp/basebackup')
+        assert sql(source, 'SELECT count(*) FROM pg_replication_slots').stdout.strip() == '0'
+        docker('exec', source, 'tar', '-cf', '/tmp/database.tar', '-C', '/tmp/basebackup', '.')
+        plain = tmp_path / 'database.tar'
+        docker('cp', source + ':/tmp/database.tar', str(plain))
+        kit = tmp_path / 'recovery-kit'
+        kit.mkdir()
+        docker('cp', source + ':' + keyring, str(kit / 'tde.keyring'))
+        recipient, identity = backup_package.generate_key()
+        (kit / 'age-identity.txt').write_text(identity)
+        with tarfile.open(plain) as archive:
+            names = {member.name.removeprefix('./') for member in archive}
+        assert 'pg_tde/wal_keys' in names
+        assert 'pg_tde/1664_providers' in names
+        assert not {'standby.signal', 'recovery.signal'} & names
+        assert not any(name.endswith(('tde.keyring', 'age-identity.txt')) for name in names)
+        package = tmp_path / 'backup.age'
+        backup_package.create(package, {'database.tar': plain},
+                              {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient)
+        plain.unlink()
+        docker('rm', '-f', '-v', source)
+        transaction.wait(timeout=30)
+        docker('volume', 'rm', source)
+
+        _, wrong_identity = backup_package.generate_key()
+        with pytest.raises(ValueError, match='could not be decrypted'):
+            with backup_package.verified(package, wrong_identity, directory=tmp_path):
+                pytest.fail('Wrong age identity was accepted')
+
+        create(restored)
+        with backup_package.verified(package, (kit / 'age-identity.txt').read_text(), directory=tmp_path) as (files, manifest):
+            assert manifest['metadata']['backup_type'] == 'full'
+            # docker cp extracts this fixture tar, preserving Linux permissions.
+            with (files / 'database.tar').open('rb') as stream:
+                result = subprocess.run(['docker', 'cp', '-', restored + ':' + pgdata],
+                                        stdin=stream, capture_output=True, timeout=180)
+            assert result.returncode == 0, result.stderr
+
+        # The restored container has neither source storage nor a keyring yet.
+        docker('start', restored)
+        for _ in range(30):
+            if docker('inspect', '-f', '{{.State.Running}}', restored).stdout.strip() == 'false':
+                break
+            time.sleep(1)
+        else:
+            pytest.fail('Encrypted cluster started without its external keyring')
+        logs = docker('logs', restored)
+        assert '"fixture-key" not found in key provider "fixture"' in logs.stdout + logs.stderr
+        docker('cp', str(kit / 'tde.keyring'), restored + ':' + keyring)
+        docker('start', restored)
+        ready(restored)
+        assert_data(restored)
+        docker('restart', restored)
+        ready(restored)
+        assert_data(restored)
+    finally:
+        for container in (source, restored):
+            docker('rm', '-f', '-v', container, check=False)
+            docker('volume', 'rm', container, check=False)
+        if transaction is not None:
+            transaction.wait(timeout=30)

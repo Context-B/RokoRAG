@@ -1,0 +1,138 @@
+"""Versioned recovery packages using age authenticated public-key encryption.
+
+Only the recipient is retained on the server. The private key is returned once
+to the browser, and supplied transiently for initial recovery verification.
+"""
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import tarfile
+import tempfile
+
+MAX_MANIFEST = 1024 * 1024
+
+
+def generate_key():
+    from pyrage import x25519
+    identity = x25519.Identity.generate()
+    return str(identity.to_public()), str(identity)
+
+
+def checksum(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def safe_name(name):
+    path = PurePosixPath(name)
+    return (isinstance(name, str) and bool(name) and not path.is_absolute() and '\\' not in name
+            and ':' not in name and all(part not in {'', '.', '..'} for part in name.split('/')))
+
+
+def create(destination, files, metadata, recipient):
+    import pyrage
+    public = pyrage.x25519.Recipient.from_str(recipient)
+    destination = Path(destination)
+    if any(not safe_name(name) or name == 'manifest.json' for name in files):
+        raise ValueError('Invalid recovery package member.')
+    manifest = dict(version=1, metadata=metadata, files={
+        name: dict(size=Path(path).stat().st_size, sha256=checksum(path)) for name, path in files.items()})
+    encoded = json.dumps(manifest, sort_keys=True).encode()
+    if len(encoded) > MAX_MANIFEST:
+        raise ValueError('Recovery manifest is too large.')
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix='package-') as directory:
+        plain = Path(directory) / 'recovery.tar'
+        with tarfile.open(plain, 'w') as archive:
+            info = tarfile.TarInfo('manifest.json')
+            info.size, info.mode = len(encoded), 0o600
+            archive.addfile(info, io.BytesIO(encoded))
+            for name, path in files.items():
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = manifest['files'][name]['size'], 0o600
+                with Path(path).open('rb') as stream:
+                    class HashingReader:
+                        def __init__(self):
+                            self.digest = hashlib.sha256()
+
+                        def read(self, size=-1):
+                            data = stream.read(size)
+                            self.digest.update(data)
+                            return data
+                    reader = HashingReader()
+                    archive.addfile(info, reader)
+                    if reader.digest.hexdigest() != manifest['files'][name]['sha256']:
+                        raise ValueError('Recovery source changed while the package was being created.')
+        # Exclusive creation prevents following a supplied symlink/overwriting
+        # an earlier package. age streams rather than loading a DB into memory.
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with plain.open('rb') as source, os.fdopen(fd, 'wb') as output:
+                pyrage.encrypt_io(source, output, [public])
+                output.flush()
+                os.fsync(output.fileno())
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
+    return manifest
+
+
+@contextmanager
+def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
+    """Decrypt, check the entire manifest, and expose only verified regular files.
+
+    Caller provides an owned work directory and disk budget, never a browser
+    path. No archive extraction is performed until age authentication succeeds.
+    """
+    import pyrage
+    private = pyrage.x25519.Identity.from_str(identity.strip())
+    with tempfile.TemporaryDirectory(dir=directory, prefix='recovery-') as temporary:
+        root = Path(temporary)
+        plain = root / 'archive.tar'
+        class BoundedWriter:
+            def __init__(self, output):
+                self.output, self.total = output, 0
+
+            def write(self, data):
+                self.total += len(data)
+                if self.total > max_bytes:
+                    raise ValueError('Recovery package exceeds the available restore budget.')
+                return self.output.write(data)
+
+            def flush(self):
+                return self.output.flush()
+
+        with Path(package).open('rb') as source, plain.open('xb') as output:
+            try:
+                pyrage.decrypt_io(source, BoundedWriter(output), [private])
+            except (pyrage.DecryptError, OSError, ValueError):
+                raise ValueError('Recovery package could not be decrypted within the restore budget.') from None
+        with tarfile.open(plain, 'r:') as archive:
+            members = archive.getmembers()
+            if (not members or members[0].name != 'manifest.json' or members[0].size > MAX_MANIFEST
+                    or len(members) > 10000 or sum(item.size for item in members) > max_bytes
+                    or any(not item.isfile() or not safe_name(item.name) for item in members)
+                    or len({item.name for item in members}) != len(members)):
+                raise ValueError('Invalid recovery archive contents.')
+            manifest = json.load(archive.extractfile(members[0]))
+            if (manifest.get('version') != 1 or not isinstance(manifest.get('files'), dict)
+                    or set(manifest['files']) != {item.name for item in members[1:]}):
+                raise ValueError('Unsupported or incomplete recovery manifest.')
+            destination = root / 'verified'
+            destination.mkdir(mode=0o700)
+            for member in members[1:]:
+                entry = manifest['files'][member.name]
+                if member.size != entry['size']:
+                    raise ValueError('Recovery member size differs from its manifest.')
+                path = destination.joinpath(*PurePosixPath(member.name).parts)
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                digest = hashlib.sha256()
+                with archive.extractfile(member) as source, path.open('xb') as output:
+                    while data := source.read(1024 * 1024):
+                        output.write(data)
+                        digest.update(data)
+                if digest.hexdigest() != entry['sha256']:
+                    raise ValueError('Recovery member failed its integrity check.')
+        yield destination, manifest

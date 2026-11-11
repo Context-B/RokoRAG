@@ -1,0 +1,55 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
+  <dialog open aria-labelledby="add-storage-source-title" class="relative m-0 max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-0 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
+      <div>
+        <h3 id="add-storage-source-title" class="text-lg font-semibold text-slate-950">{{ "Edit location" if source_id else "Add location" }}</h3>
+        <p class="mt-1 text-sm text-slate-600">Configure a read-only location, then enable it to check connectivity. No files are indexed until you select watched folders.</p>
+      </div>
+      <button type="button" aria-label="Close" hx-get="/admin/storage-sources/dialog/close" hx-target="#storage-source-dialog-host" hx-swap="innerHTML" class="rounded-md px-2 py-1 text-xl leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-900">×</button>
+    </div>
+
+    {% if error %}<div class="mx-6 mt-5 rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">{{ error }}</div>{% endif %}
+
+    <form hx-post="/admin/storage-sources{% if source_id %}/{{ source_id }}/edit{% endif %}" hx-target="#storage-source-dialog-host" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]" class="space-y-5 px-6 py-5">
+      {% if source_id %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
+      <label class="block text-sm font-medium text-slate-700">Location type
+        <select name="source_type" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+          {% for key, label in [('local_ntfs', 'Local NTFS folder'), ('smb', 'SMB / Windows share'), ('mapped_drive', 'Mapped network drive')] %}
+          <option value="{{ key }}" {% if values.source_type == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+
+      <label class="block text-sm font-medium text-slate-700">Display name
+        <input name="display_name" value="{{ values.display_name }}" required placeholder="Finance documents" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+      </label>
+
+      <label class="block text-sm font-medium text-slate-700">Location path
+        <input name="source_location" value="{{ values.source_location }}" required placeholder="C:\Documents or \\server\share" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm">
+        <span class="mt-1 block text-xs text-slate-500">For an entire drive, enter <code>D:</code> or <code>D:\</code>. For a share, use <code>\\server\share</code>.</span>
+      </label>
+
+      <input type="hidden" name="auth_mode" value="service_context">
+      <div class="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+        Access uses the Native Agent's Windows account. Mapped drives must exist in that account's session; use a UNC share path for services. NFS and stored-credential access are not implemented by this provider.
+      </div>
+      <p class="text-sm text-slate-600">New locations start Disabled. Once enabled, the status shows whether the Native Agent can access the location. Testing access never writes to it.</p>
+
+
+      {% if not storage_available %}
+      <p id="storage-source-unavailable-reason" role="status" class="rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">
+        <strong>{{ "Save location" if source_id else "Add location" }} is disabled.</strong>
+        The Native Agent connection could not be verified. Resolve the connection error above, then close and reopen this dialog to check again.
+      </p>
+      {% endif %}
+      <div class="flex justify-end gap-3 border-t border-slate-200 pt-4">
+        <button type="button" hx-get="/admin/storage-sources/dialog/close" hx-target="#storage-source-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button>
+        <button type="submit" {% if not storage_available %}disabled aria-describedby="storage-source-unavailable-reason" style="cursor: not-allowed; background-color: #e2e8f0; color: #64748b;"{% endif %} class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600">{{ "Save location" if source_id else "Add location" }}</button>
+      </div>
+    </form>
+  </dialog>
+</div>

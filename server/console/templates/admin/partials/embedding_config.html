@@ -1,0 +1,358 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="border-b border-slate-200 px-5 py-4">
+  <h3 class="font-semibold">Embedding configuration</h3>
+  <p class="mt-1 text-sm text-slate-500">Choose one embedding source and model as a single configuration. Default chunk target: 400 cl100k_base reference tokens; model limits are checked separately where known.</p>
+</div>
+
+{% if pending_change %}
+<div class="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto px-4 py-8 sm:items-center" role="presentation">
+  <div class="fixed inset-0 bg-slate-950/55" aria-hidden="true"></div>
+  <section role="alertdialog" aria-modal="true" aria-labelledby="embedding-change-title" aria-describedby="embedding-change-description" class="relative z-10 w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
+    <h3 id="embedding-change-title" class="text-lg font-semibold text-slate-900">Change the embedding configuration?</h3>
+    <p id="embedding-change-description" class="mt-3 text-sm leading-6 text-slate-600">
+      There are <strong class="text-slate-900">{{ "{:,}".format(pending_change.document_count) }} documents</strong> in the index. Changing the model or chunk size requires re-embedding their stored chunks. Parsing will not run again. Documents stay searchable while replacements are prepared. A model change builds a separate index before switching searches.
+    </p>
+    <p class="mt-2 text-sm text-slate-600">Target chunk size: {{ pending_change.chunk_target_tokens | default(400) }} reference tokens. Smaller targets can split stored chunks further. Larger targets do not merge previously split chunks or reconstruct the original document.</p>
+    {% set estimate = lifecycle.estimate if lifecycle else none %}
+    {% include 'admin/partials/index_storage_estimate.html' %}
+    {% if pending_change.replace_pending %}<p class="mt-2 text-amber-800">This replaces the pending operation and discards its staged vectors. Searches keep using the existing index.</p>{% endif %}
+    <p class="mt-2 text-sm font-medium text-slate-700">Proceed? The default is No.</p>
+    <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <button type="button" autofocus hx-get="/admin/ai/embedding" hx-target="#embedding-config" hx-swap="innerHTML" class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-slate-700">No, keep current configuration</button>
+      <form hx-post="/admin/ai/embedding/apply" hx-target="#embedding-config" hx-swap="innerHTML">
+        <input type="hidden" name="confirm_change" value="yes">
+        {% if pending_change.replace_pending %}<input type="hidden" name="replace_pending" value="yes">{% endif %}
+        <input type="hidden" name="route_type" value="{{ pending_change.route_type }}">
+        {% if pending_change.route_type == 'cloud_litellm' %}
+        <input type="hidden" name="cloud_model_id" value="{{ pending_change.cloud_model_id }}">
+        <input type="hidden" name="cloud_vector_dimensions" value="{{ pending_change.cloud_vector_dimensions }}">
+        <input type="hidden" name="chunk_chars" value="{{ pending_change.chunk_chars or '' }}">
+        {% else %}
+        <input type="hidden" name="local_model_name" value="{{ pending_change.local_model_name }}">
+        {% endif %}
+        <input type="hidden" name="embedding_batch_size" value="{{ pending_change.embedding_batch_size }}">
+        <input type="hidden" name="chunk_target_tokens" value="{{ pending_change.chunk_target_tokens | default(400) }}">
+        <button type="submit" class="w-full rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 sm:w-auto">Yes, apply configuration</button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endif %}
+
+<div class="space-y-4 p-5">
+  {% if rebuild_job and rebuild_job.target_profile and rebuild_job.status != 'cancelled' %}
+  <div id="embedding-rebuild-status" role="status" class="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"
+       {% if rebuild_job.status in ['queued', 'running', 'paused'] or rebuild_job.waiting_count %}
+       hx-get="/admin/ai/embedding" hx-trigger="every 5s [document.getElementById('embedding-configuration-form')?.dataset.dirty !== 'true' &amp;&amp; !document.getElementById('embedding-rebuild-errors')?.open]" hx-target="#embedding-config" hx-swap="innerHTML"
+       {% endif %}>
+    <p><strong>Chosen model:</strong> {{ rebuild_target_label or rebuild_job.target_profile.model_reference }}.</p>
+    {% if rebuild_job.operation == 'full' %}
+    <p><strong>Phase:</strong> {{ {'scanning':'Scanning folders','reconciling':'Reconciling files','deleting':'Removing deleted references','publishing':'Preparing replacement inventory','rebuilding':'Rebuilding','complete':'Complete'}.get(rebuild_job.phase, 'Scanning folders') }}.
+      {{ rebuild_job.discovered_count | default(0) }} files discovered; {{ rebuild_job.new_files | default(0) }} new.</p>
+    {% endif %}
+    {% if rebuild_job.status == 'completed' and rebuild_job.in_place %}
+      <p>The active index was updated document by document. Failed documents retain their previous searchable generation until retried.</p>
+    {% elif rebuild_job.activated or rebuild_job.status == 'completed' %}
+      <p>Searches now use the chosen model. Documents without replacement embeddings are excluded until repaired.</p>
+    {% elif rebuild_job.in_place %}
+      <p>Documents are replaced in the active index as they finish. Searches remain available; completed documents may return updated results while work continues.</p>
+    {% else %}
+      <p>Updating documents for the chosen model. Searches continue using the prior model until the switch, provided its provider remains available.</p>
+    {% endif %}
+    <p><strong>{{ 'Full rebuild' if rebuild_job.operation == 'full' else 'Re-index' }} {{ rebuild_job.status }}:</strong>
+      {{ rebuild_job.completed_count }} ready / {{ rebuild_job.total_count }} documents;
+      <strong>Deleted files removed:</strong> {{ rebuild_job.deleted_count | default(0) }};
+      {{ rebuild_job.failed_count | default(0) }} failed;
+      {{ rebuild_job.waiting_count | default(0) }} waiting for source;
+      {{ rebuild_job.pending_count | default(0) }} pending.</p>
+    {% if rebuild_job.error %}<p class="mt-2 text-red-700">{{ rebuild_job.error }}</p>{% endif %}
+    {% if rebuild_job.status in ['paused','failed'] %}<p>Processing is paused. Correct the service or configuration problem, then retry. Completed work is retained.</p>{% endif %}
+    {% if rebuild_job.waiting_count %}<p>Source files could not be verified. Restore source access and retry outstanding documents. {{ 'These documents keep their existing searchable generation.' if rebuild_job.in_place else 'Switching models is blocked until these checks finish.' }}</p>
+    {% elif rebuild_job.status == 'review' %}<p>Processing has settled below 99% coverage. Retry outstanding documents or explicitly accept reduced coverage.</p>{% endif %}
+    <div class="mt-2 flex flex-wrap gap-2">
+      {% if rebuild_job.status in ['paused','review','failed'] or rebuild_job.failed_count or rebuild_job.waiting_count %}
+      <form hx-post="/admin/ai/embedding/rebuild/{{ rebuild_job.id }}/resume" hx-target="#embedding-config" hx-swap="innerHTML"><button type="submit" class="rounded bg-blue-700 px-3 py-2 text-white">Retry outstanding documents now</button></form>
+      {% endif %}
+      {% if rebuild_job.status == 'review' and rebuild_job.completed_count and not rebuild_job.waiting_count %}
+      <form hx-post="/admin/ai/embedding/rebuild/{{ rebuild_job.id }}/activate" hx-target="#embedding-config" hx-swap="innerHTML"
+            hx-confirm="Use the chosen model with {{ rebuild_job.completed_count }} of {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) }} remaining documents? {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) - rebuild_job.completed_count }} documents will be excluded from searches until repaired.">
+        <input type="hidden" name="confirm" value="yes"><button type="submit" class="rounded border px-3 py-2">Use chosen model with reduced coverage</button>
+      </form>
+      {% endif %}
+      {% if has_pending_rebuild %}
+      <form hx-post="/admin/ai/embedding/rebuild/{{ rebuild_job.id }}/cancel" hx-target="#embedding-config" hx-swap="innerHTML" hx-confirm="{{ 'Cancel this operation? Documents already replaced in the active index will stay replaced.' if rebuild_job.in_place else 'Cancel this operation and discard its staged vectors? The existing searchable index remains.' }}"><button type="submit" class="rounded border border-red-400 px-3 py-2">Cancel operation</button></form>
+      {% endif %}
+    </div>
+    {% if rebuild_job.errors %}<details id="embedding-rebuild-errors" class="mt-3"><summary>Outstanding document errors (first 100)</summary><ul>
+      {% for item in rebuild_job.errors %}<li class="mt-1 break-all">{{ item.path }} - {{ item.kind }}: {{ item.message }}</li>{% endfor %}
+    </ul></details>{% endif %}
+  </div>
+  {% endif %}
+  {% include 'admin/partials/index_lifecycle.html' %}
+  <div role="note" class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+    <strong>Test before indexing a large collection.</strong>
+    When choosing a new embedding model, index a small, representative set of documents first.
+    Try several realistic searches and check that the expected passages appear.
+    Models with similar benchmark scores can perform differently on your content.
+    Changing models re-embeds stored chunks without parsing the files again.
+  </div>
+  {% if message %}
+  <div class="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>
+  {% endif %}
+  {% if error %}
+  <div class="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ error }}</div>
+  {% endif %}
+  {% if cloud_selection_warning %}
+  <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{{ cloud_selection_warning }}</div>
+  {% endif %}
+  {% if saved_selection %}
+  <form hx-post="/admin/ai/embedding/cloud/clear" hx-target="#embedding-config" hx-swap="innerHTML"
+    hx-confirm="Clear the saved cloud embedding selection? Models and indexed data will remain. If cloud embeddings are active, they will be unconfigured until you apply another selection.">
+    <input type="hidden" name="model_id" value="{{ saved_selection.model_id }}">
+    <button type="submit" class="rounded-md border border-red-300 px-3 py-2 text-sm text-red-700">Clear saved cloud selection</button>
+  </form>
+  {% endif %}
+
+  <section class="overflow-hidden rounded-lg border border-slate-200">
+    {% set form_selection = chosen_selection if chosen_selection is defined else saved_selection %}
+    {% set form_local_selection = chosen_local_selection if chosen_local_selection is defined else saved_local_selection %}
+    <form
+      id="embedding-configuration-form"
+      data-default-local-batch-size="{{ local_batch_default }}"
+      data-default-cloud-batch-size="{{ cloud_batch_default }}"
+      data-saved-route="{{ chosen_route if chosen_route is defined else active_route or '' }}"
+      data-pending-rebuild="{{ 'true' if has_pending_rebuild else 'false' }}"
+      data-rebuild-state="{{ rebuild_state_description }}"
+      data-rebuild-operation="{{ 'Full rebuild' if rebuild_job and rebuild_job.operation == 'full' else 'Re-index' }}"
+      data-saved-cloud-model="{{ form_selection.model_id if form_selection else '' }}"
+      data-saved-cloud-dimensions="{{ form_selection.vector_dimensions if form_selection else '' }}"
+      data-saved-chunk-chars="{{ form_selection.chunk_chars or '' if form_selection else '' }}"
+      data-saved-cloud-batch-size="{{ form_selection.embedding_batch_size if form_selection else '' }}"
+      data-saved-cloud-chunk-target="{{ form_selection.chunk_target_tokens if form_selection else 400 }}"
+      data-saved-local-model="{{ form_local_selection.model_name if form_local_selection else '' }}"
+      data-saved-local-batch-size="{{ form_local_selection.embedding_batch_size if form_local_selection else '' }}"
+      data-saved-local-chunk-target="{{ form_local_selection.chunk_target_tokens if form_local_selection else 400 }}"
+      hx-post="/admin/ai/embedding/apply"
+      hx-target="#embedding-config"
+      hx-swap="innerHTML"
+      hx-disabled-elt="#apply-embedding-configuration"
+      hx-indicator="#embedding-apply-progress">
+      <div class="flex flex-col gap-4 p-4 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h4 class="font-medium">Embedding source</h4>
+          <p class="mt-1 text-sm text-slate-500">Select a source, choose its model, and apply both together.</p>
+        </div>
+        <div>
+          <label for="embedding_route" class="block text-sm font-medium">Source</label>
+          <select
+            id="embedding_route"
+            name="route_type"
+            onchange="const cloud = document.getElementById('cloud-embedding-settings'); const local = document.getElementById('local-embedding-settings'); const useCloud = this.value === 'cloud_litellm'; cloud.classList.toggle('hidden', !useCloud); local.classList.toggle('hidden', useCloud); cloud.querySelectorAll('select,input').forEach(control => control.disabled = !useCloud); local.querySelectorAll('select,input').forEach(control => control.disabled = useCloud); const form = this.form; document.getElementById('embedding_batch_size').value = useCloud ? (form.dataset.savedCloudBatchSize || form.dataset.defaultCloudBatchSize) : (form.dataset.savedLocalBatchSize || form.dataset.defaultLocalBatchSize); updateEmbeddingApplyState()"
+            class="mt-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+            <option value="cloud_litellm" {% if displayed_route == 'cloud_litellm' %}selected{% endif %}>Cloud · Bifrost</option>
+            <option value="local_fastembed" {% if displayed_route == 'local_fastembed' %}selected{% endif %}>Local · FastEmbed</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="border-t border-slate-200 p-4">
+        <div class="mb-4 max-w-xl">
+          <label for="chunk_target_tokens" class="block text-sm font-medium">Target chunk size (reference tokens)</label>
+          <input id="chunk_target_tokens" name="chunk_target_tokens" type="text" maxlength="10" size="10" autocomplete="off" spellcheck="false" required value="{{ chunk_target_tokens | default(400) }}" oninput="updateEmbeddingApplyState()" aria-describedby="chunk-target-help chunk-target-shortcut" class="mt-1 w-32 rounded-md border border-slate-300 px-3 py-2 text-sm">
+          <span id="chunk-target-shortcut" class="ml-2 text-xs text-slate-500">You can use k for thousands, e.g. 0.2k = 200.</span>
+          <p id="chunk-target-help" class="mt-1 text-xs leading-5 text-slate-500">Default: 400. Counted using cl100k_base, including heading context or prefixes when present. Native model limits and optional character limits may produce smaller chunks. Changing this setting requires confirmation to rebuild indexed documents.</p>
+        </div>
+        <div>
+          <label for="embedding_batch_size" class="block text-sm font-medium">Chunks per embedding request</label>
+          <input id="embedding_batch_size" name="embedding_batch_size" type="text" inputmode="numeric" maxlength="10" size="10" autocomplete="off" spellcheck="false" required value="{{ embedding_batch_size }}" oninput="updateEmbeddingApplyState()" class="mt-1 w-32 rounded-md border border-slate-300 px-3 py-2 text-sm">
+          <p class="mt-1 text-xs leading-5 text-slate-500">Defaults: {{ local_batch_default }} chunks for local FastEmbed; {{ cloud_batch_default }} for cloud. Smaller local batches reduce GPU memory demand.</p>
+        </div>
+      </div>
+
+      <div id="cloud-embedding-settings" data-available="{{ 'true' if models else 'false' }}" class="border-t border-slate-200 p-4 {% if displayed_route != 'cloud_litellm' %}hidden{% endif %}">
+        <h4 class="font-medium">Cloud embedding model</h4>
+        <p class="mt-1 text-sm text-slate-500">Active embedding deployments from the Bifrost catalog.</p>
+        {% if models %}
+        <div class="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_12rem]">
+          <div>
+            <label for="embedding_model_id" class="block text-sm font-medium">Model</label>
+            <select id="embedding_model_id" name="cloud_model_id" required {% if displayed_route != 'cloud_litellm' %}disabled{% endif %} onchange="document.getElementById('vector_dimensions').value = this.selectedOptions[0]?.dataset.dimensions || ''; updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+              {% for model in models %}
+              {% set dimensions = model_dimensions.get(model.model_id) if model_dimensions is defined else model.output_vector_size %}
+              <option value="{{ model.model_id }}" data-token-limit="{{ model_token_limits.get(model.model_id, '') if model_token_limits is defined else '' }}" data-automatic-chunking="{{ 'true' if automatic_chunking.get(model.model_id, false) else 'false' }}" data-dimensions="{{ dimensions or '' }}" {% if selection and selection.model_id == model.model_id %}selected{% endif %}>{{ model.model_name }} - {{ dimensions or 'unknown' }} dimensions</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="vector_dimensions" class="block text-sm font-medium">Vector dimensions</label>
+            <input id="vector_dimensions" name="cloud_vector_dimensions" type="number" min="1" required {% if displayed_route != 'cloud_litellm' %}disabled{% endif %} value="{{ vector_dimensions }}" oninput="updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+          </div>
+          <div id="manual-chunk-settings" class="sm:col-span-2">
+            <label for="chunk_chars" class="block text-sm font-medium">Maximum characters per chunk (optional)</label>
+            <p id="chunk-size-help" class="mt-1 text-sm text-slate-600">Leave blank to use the reference-token target above. You may supply a smaller character limit from the model’s guidance. Characters are not tokens; test a small collection.</p>
+            <input id="chunk_chars" name="chunk_chars" type="number" min="32" max="32768" step="1" aria-describedby="chunk-size-help" value="{{ selection.chunk_chars or '' if selection else '' }}" oninput="updateEmbeddingApplyState()" class="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+          </div>
+          <p id="automatic-chunk-settings" class="sm:col-span-2 text-sm text-slate-600" hidden>Chunking settings are resolved automatically for this model.</p>
+          <p id="embedding-chunk-warning" role="note" class="sm:col-span-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" hidden></p>
+        </div>
+        {% else %}
+        <div class="mt-4 rounded-md border border-amber-200 bg-amber-50 p-4">
+          <p class="text-sm font-medium text-amber-900">No active Bifrost embedding models are available.</p>
+          <p class="mt-1 text-sm leading-6 text-amber-800">Add an embedding-capable deployment before using this source.</p>
+          <button type="button" hx-get="/admin/ai/models/new" hx-target="#model-editor" hx-swap="innerHTML" class="mt-3 rounded-md border border-amber-300 bg-white px-3.5 py-2 text-sm font-medium text-amber-900 shadow-sm hover:bg-amber-100">Add embedding model</button>
+        </div>
+        {% endif %}
+      </div>
+
+      <div id="local-embedding-settings" data-available="{{ 'true' if downloaded_local_models else 'false' }}" class="border-t border-slate-200 p-4 {% if displayed_route != 'local_fastembed' %}hidden{% endif %}">
+        <h4 class="font-medium">Local embedding model</h4>
+        <p id="local-chunk-warning" role="note" class="mt-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" hidden></p>
+        <p class="mt-1 text-sm text-slate-500">Downloaded models from the <a href="/admin/ai?tab=models#fastembed-model-list" class="text-blue-700 underline">Local FastEmbed catalog</a> on the Models tab.</p>
+        {% if local_device == 'cpu' %}<p role="note" class="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">FastEmbed is running on CPU. Local embedding may be slow, especially for large collections.</p>{% endif %}
+        {% if downloaded_local_models %}
+        <div class="mt-4 max-w-2xl">
+          <label for="local_embedding_model" class="block text-sm font-medium">Model</label>
+          <select id="local_embedding_model" name="local_model_name" required {% if displayed_route != 'local_fastembed' %}disabled{% endif %} onchange="updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+            {% for model in downloaded_local_models %}
+            <option value="{{ model.model_name }}" {% if local_selection and local_selection.model_name == model.model_name %}selected{% endif %}>{{ model.model_name }} - {{ model.dimensions }} dimensions</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% else %}
+        <p class="mt-4 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Download a model from the <a href="/admin/ai?tab=models#fastembed-model-list" class="font-medium underline">Local FastEmbed catalog</a> on the Models tab before selecting this source.</p>
+        {% endif %}
+      </div>
+
+      {% if has_pending_rebuild %}<label class="block px-4 py-3 text-sm text-amber-800"><input type="checkbox" name="replace_pending" value="yes"> A {{ 'full rebuild' if rebuild_job.operation == 'full' else 're-index' }} is {{ rebuild_state_description }}. Stop it and restart with this model and chunk settings when I click Apply.</label>{% endif %}
+      <div class="flex items-center justify-between gap-4 border-t border-slate-200 bg-slate-50 px-4 py-3">
+        <div>
+          <p id="saved-embedding-configuration" class="text-sm text-slate-600">Saved configuration: <span class="font-medium text-slate-900">{% if active_route == 'local_fastembed' %}Local · FastEmbed{% elif active_route == 'cloud_litellm' %}Cloud · Bifrost{% else %}Not configured{% endif %}</span></p>
+          <p id="embedding-apply-progress" class="htmx-indicator mt-1 text-xs text-blue-700">Downloading if needed, validating, and applying…</p>
+        </div>
+        <button id="apply-embedding-configuration" type="submit" disabled class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none">Apply configuration</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<script>
+  window.showEmbeddingCapacityWarning = function (element, limit, target, hasModel = true) {
+    if (!element) return;
+    const capacity = Number(limit);
+    let message = '';
+    if (hasModel) {
+      if (!Number.isInteger(capacity) || capacity <= 0) {
+        message = 'This model’s input limit could not be verified.';
+      } else if (target !== null && capacity * 5 < target * 6) {
+        message = `Model input limit: ${capacity} model tokens. Chunk target: ${target} reference tokens. Some chunks may exceed this model’s input capacity because token counts vary between models. Oversized chunks will be split when detected.`;
+      }
+    }
+    element.textContent = message;
+    element.hidden = !message;
+  };
+  window.updateLocalCapacityWarning = function (model, target) {
+    const warning = document.getElementById('local-chunk-warning');
+    const option = model?.selectedOptions[0];
+    showEmbeddingCapacityWarning(warning, option?.dataset.tokenLimit, target, !!model?.value);
+    if (!option || option.dataset.limitRequested) return;
+    option.dataset.limitRequested = 'true';
+    const name = model.value;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    fetch('/admin/ai/embedding/local-limit?model_name=' + encodeURIComponent(name), {signal: controller.signal})
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { option.dataset.tokenLimit = data?.max_tokens ?? ''; })
+      .catch(() => { option.dataset.tokenLimit = ''; })
+      .finally(() => {
+        clearTimeout(timeout);
+        if (document.getElementById('local_embedding_model') === model && model.value === name
+            && document.getElementById('embedding_route').value === 'local_fastembed') {
+          showEmbeddingCapacityWarning(warning, option.dataset.tokenLimit,
+            parseEmbeddingCount(document.getElementById('chunk_target_tokens').value));
+        }
+      });
+  };
+
+  window.parseEmbeddingCount = function (raw, allowK = true) {
+    const text = raw.trim();
+    if (!allowK && !/^[0-9]+$/.test(text)) return null;
+    if (raw.length > 10 || !/^(?:[0-9]+(?:\.[0-9]+)?[kK]|[0-9]+)$/.test(text)) return null;
+    const kilo = /k$/i.test(text);
+    const parts = (kilo ? text.slice(0, -1) : text).split('.');
+    const value = Number(parts.join('')) * (kilo ? 1000 : 1) / (10 ** (parts[1]?.length || 0));
+    return Number.isSafeInteger(value) ? value : null;
+  };
+  window.validateEmbeddingCount = function (input, min, max, allowK = true) {
+    const value = parseEmbeddingCount(input.value, allowK);
+    input.setCustomValidity(value === null || value < min || value > max
+      ? `Enter a whole number from ${min} to ${max}. ${allowK ? 'You can use k for thousands (0.2k = 200); maximum 10 characters.' : 'Use digits only; maximum 10 characters.'}` : '');
+    return value;
+  };
+  window.updateEmbeddingApplyState = function () {
+    const form = document.getElementById('embedding-configuration-form');
+    if (!form) return;
+    const route = document.getElementById('embedding_route').value;
+    const target = document.getElementById('chunk_target_tokens');
+    if (target.dataset.route && target.dataset.route !== route) {
+      target.value = route === 'cloud_litellm' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
+    }
+    target.dataset.route = route;
+    const targetCount = validateEmbeddingCount(target, 32, 8192);
+    const batch = document.getElementById('embedding_batch_size');
+    const batchSize = validateEmbeddingCount(batch, 1, 256, false);
+    const cloud = document.getElementById('cloud-embedding-settings');
+    const local = document.getElementById('local-embedding-settings');
+    const available = route === 'cloud_litellm'
+      ? cloud.dataset.available === 'true'
+      : local.dataset.available === 'true';
+    let changed = route !== form.dataset.savedRoute;
+    const savedTarget = route === 'cloud_litellm' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
+    changed = changed || targetCount !== Number(savedTarget);
+    if (route === 'cloud_litellm') {
+      const model = document.getElementById('embedding_model_id');
+      const dimensions = document.getElementById('vector_dimensions');
+      const size = document.getElementById('chunk_chars');
+      const manual = model?.selectedOptions[0]?.dataset.automaticChunking !== 'true';
+      showEmbeddingCapacityWarning(document.getElementById('embedding-chunk-warning'),
+        model?.selectedOptions[0]?.dataset.tokenLimit, targetCount, !!model?.value);
+      if (size) {
+        if (size.dataset.model && size.dataset.model !== model.value) {
+          size.value = model.value === form.dataset.savedCloudModel ? form.dataset.savedChunkChars : '';
+        }
+        size.dataset.model = model.value;
+        size.disabled = !manual;
+        size.required = false;
+        document.getElementById('manual-chunk-settings').hidden = !manual;
+        document.getElementById('automatic-chunk-settings').hidden = manual;
+        changed = changed || (manual ? size.value : '') !== form.dataset.savedChunkChars;
+      }
+      changed = changed || !model
+        || model.value !== form.dataset.savedCloudModel
+        || dimensions.value !== form.dataset.savedCloudDimensions
+        || batchSize !== Number(form.dataset.savedCloudBatchSize);
+    } else {
+      const size = document.getElementById('chunk_chars');
+      if (size) { size.disabled = true; size.required = false; }
+      const model = document.getElementById('local_embedding_model');
+      updateLocalCapacityWarning(model, targetCount);
+      changed = changed || !model || model.value !== form.dataset.savedLocalModel
+        || batchSize !== Number(form.dataset.savedLocalBatchSize);
+    }
+    document.getElementById('apply-embedding-configuration').disabled = !available || !changed || !target.validity.valid || !batch.validity.valid;
+    form.dataset.dirty = changed ? 'true' : 'false';
+    const status = document.getElementById('saved-embedding-configuration');
+    if (changed) {
+      status.textContent = 'Selection not yet applied';
+      status.className = 'text-sm font-medium text-amber-700';
+    } else {
+      const label = route === 'cloud_litellm' ? 'Cloud · Bifrost' : 'Local · FastEmbed';
+      status.textContent = form.dataset.pendingRebuild === 'true'
+        ? `Chosen configuration: ${label} - ${form.dataset.rebuildOperation} ${form.dataset.rebuildState}`
+        : `Saved configuration: ${label}`;
+      status.className = 'text-sm text-slate-600';
+    }
+  };
+  updateEmbeddingApplyState();
+</script>

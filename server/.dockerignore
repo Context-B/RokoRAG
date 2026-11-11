@@ -1,0 +1,9 @@
+.git
+.venv
+.local
+**/__pycache__
+**/*.pyc
+deployment/.env*
+deployment/.secrets
+
+**/node_modules/

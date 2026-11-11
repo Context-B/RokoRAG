@@ -1,0 +1,22 @@
+tls:
+  certificates:
+    - certFile: /certs/server-chain.pem
+      keyFile: /certs/server-key.pem
+http:
+  routers:
+    identity:
+      entryPoints: [lab]
+      rule: Path(`/identity`)
+      service: identity
+      tls: {}
+  services:
+    identity:
+      loadBalancer:
+        serversTransport: windows
+        servers:
+          - url: https://WINDOWS-RECEIVER:17443
+  serversTransports:
+    windows:
+      serverName: WINDOWS-RECEIVER
+      rootCAs: [/certs/ca.pem]
+      disableHTTP2: true

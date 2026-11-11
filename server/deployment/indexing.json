@@ -1,0 +1,7 @@
+{
+  "exclude_patterns": [
+    "~$*"
+  ],
+  "scan_max_attempts": 3,
+  "scan_response_timeout_seconds": 30
+}

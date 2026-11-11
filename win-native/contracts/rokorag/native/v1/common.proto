@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Context B LLC
+
+syntax = "proto3";
+
+package rokorag.native.v1;
+
+option csharp_namespace = "RokoRAG.Native.V1";
+
+import "google/protobuf/timestamp.proto";
+
+enum SourceKind {
+  SOURCE_KIND_UNSPECIFIED = 0;
+  SOURCE_KIND_SMB = 1;
+  SOURCE_KIND_NFS = 2;
+  SOURCE_KIND_LOCAL = 3;
+}
+
+enum SourceState {
+  SOURCE_STATE_UNSPECIFIED = 0;
+  SOURCE_STATE_UNAVAILABLE = 1;
+  SOURCE_STATE_HEALTHY = 2;
+  SOURCE_STATE_ERROR = 3;
+  SOURCE_STATE_REMOVED = 4;
+}
+
+message Empty {}
+
+message RelativePath {
+  string source_id = 1;
+  string value = 2;
+}
+
+message AgentInfo {
+  string agent_instance_id = 1;
+  string host_platform = 2;
+  string contract_version = 3;
+  repeated string capabilities = 4;
+  google.protobuf.Timestamp server_time = 5;
+}
+
+message SourceDescriptor {
+  string source_id = 1;
+  string display_name = 2;
+  SourceKind kind = 3;
+  SourceState state = 4;
+  string health_reason = 5;
+  uint64 configuration_revision = 6;
+  string mount_generation = 7;
+  bool case_sensitive = 8;
+  google.protobuf.Timestamp observed_at = 9;
+}
+

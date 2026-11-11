@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% include 'admin/partials/storage_connection_status.html' %}
+{% for source in sources %}
+{% include 'admin/partials/storage_source_status.html' %}
+{% include 'admin/partials/storage_source_actions.html' %}
+<p id="source-health-{{ source.source_id }}" data-folder-live class="mt-2 text-xs text-amber-800">{{ source.health_message or ('The Native Agent could not verify access. Check the path and Agent connection, then retry.' if source.lifecycle == 'Disconnected' else '') }}</p>
+<div id="source-guidance-{{ source.source_id }}" data-folder-live>{% if not source.can_browse %}<p class="px-5 py-4 text-sm text-slate-600">{{ 'Check the status above and retry connectivity to resume syncing selected watched folders.' if source.lifecycle == 'Disconnected' else 'Enable this location to check access and select watched folders. Enabling it alone does not index the location.' }}</p>{% endif %}</div>
+<span id="source-indexed-{{ source.source_id }}" data-folder-live>{{ folders | selectattr('source_id', 'equalto', source.source_id) | sum(attribute='indexed_files') }}</span>
+{% endfor %}
+{% for folder in folders %}
+<span id="folder-indexed-{{ folder.folder_id }}" data-folder-live>{{ folder.indexed_files }}</span>
+{% endfor %}

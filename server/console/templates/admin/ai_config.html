@@ -1,0 +1,96 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+{% extends "base.html" %}
+{% set active_tab = active_tab | default('providers') %}
+{% block content %}
+<section class="space-y-6">
+  <header>
+    <h2 class="text-2xl font-semibold tracking-tight">Pipeline Config</h2>
+    <p class="mt-2 max-w-3xl text-sm text-slate-600">Set up AI providers and models, then configure document parsing and embeddings. Choose where each step runs independently: local processing, cloud services, or a mix of both.</p>
+  </header>
+
+  <nav aria-label="Pipeline Config settings" class="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+    {% for key,label in [('providers','AI Providers'),('models','Models'),('parsing','Document parsing'),('embeddings','Embeddings')] %}
+    <a href="/admin/ai?tab={{ key }}" {% if active_tab == key %}aria-current="page"{% endif %}
+       class="rounded-md px-4 py-2 text-sm font-medium {% if active_tab == key %}bg-blue-700 text-white{% else %}bg-white text-slate-700 hover:bg-slate-50{% endif %}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if active_tab == 'parsing' %}
+  <section aria-labelledby="parsing-heading" class="space-y-4">
+    <div>
+      <h3 id="parsing-heading" class="text-lg font-semibold">Read documents</h3>
+      <p class="mt-1 text-sm text-slate-600">Docling extracts text, tables, and document structure before embeddings are created. Choosing cloud embeddings does not move this parsing work to the cloud.</p>
+    </div>
+    <div class="grid gap-4 md:grid-cols-2">
+      <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+        <h4 class="font-semibold">Local Docling</h4>
+        <p class="mt-2 text-sm text-slate-600">Run document processing on your own infrastructure. Parsing uses your available CPU or GPU resources.</p>
+        <p class="mt-4 text-sm text-slate-700">The Docling service connection is currently configured during deployment.</p>
+      </section>
+      <section class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+        <h4 class="font-semibold">Managed Docling (cloud)</h4>
+        <p class="mt-2 text-sm text-slate-600">Send documents to a managed parsing service, which runs the document processing for you.</p>
+        <p class="mt-4 text-sm font-medium text-amber-800">Not yet available in RokoRAG</p>
+        <p class="mt-1 text-sm text-slate-600">Managed service connection and API key setup will be added here. No cloud parsing connection can be saved on this page yet.</p>
+      </section>
+    </div>
+    <section aria-labelledby="parsing-resources-heading" class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <h4 id="parsing-resources-heading" class="font-semibold">Parsing resources</h4>
+      {% if parsing_resources_error %}
+      <p role="alert" class="mt-2 text-sm text-red-800">{{ parsing_resources_error }}</p>
+      {% else %}
+      <p class="mt-2 text-sm text-slate-700">Processing device: <strong>{{ 'GPU' if parsing_resources.gpu_uuid else 'CPU' }}</strong></p>
+      {% if parsing_resources.gpu_uuid %}<p class="mt-1 break-all text-sm text-slate-600">Assigned GPU: {{ parsing_resources.gpu_uuid }}</p>{% endif %}
+      <p class="mt-2 text-sm text-slate-700">{{ parsing_resources.replicas }} replicas × {{ parsing_resources.workers }} workers = {{ parsing_resources.capacity }} concurrent conversions.</p>
+      <p class="mt-2 text-sm text-slate-600">These resources were configured at deployment. Update the deployment settings and redeploy to change them.</p>
+      {% endif %}
+    </section>
+    <section id="docling-options" hx-get="/admin/ai/parsing/options" hx-trigger="load"
+      hx-swap="innerHTML" class="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <p class="text-sm text-slate-500">Loading document parsing options…</p>
+    </section>
+    <p class="text-sm text-slate-600">Parser changes affect newly processed documents. Existing documents must be reprocessed to use different parsing settings.</p>
+  </section>
+  {% elif active_tab == 'embeddings' %}
+  <div>
+    <h3 class="text-lg font-semibold">Make documents searchable</h3>
+    <p class="mt-1 text-sm text-slate-600">An embedding model turns extracted text into numbers that help search find related meaning. Choose a local model or a cloud model below.</p>
+    <p class="mt-2 text-sm text-slate-600">Need another model? Add it in <a class="text-blue-700 underline" href="/admin/ai?tab=models">Models</a>. Set up its provider and API key in <a class="text-blue-700 underline" href="/admin/ai?tab=providers">AI Providers</a>.</p>
+  </div>
+  <section id="embedding-config" hx-get="/admin/ai/embedding"
+    hx-trigger="load, modelsChanged from:body, embeddingModelsChanged from:body"
+    hx-on::before-swap="if (event.detail.requestConfig?.elt?.id === 'embedding-rebuild-status' &amp;&amp; (document.getElementById('embedding-rebuild-errors')?.open || document.getElementById('embedding-configuration-form')?.dataset.dirty === 'true')) event.detail.shouldSwap = false"
+    hx-swap="innerHTML" class="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <p class="p-6 text-sm text-slate-500">Loading embedding configuration…</p>
+  </section>
+  {% elif active_tab == 'models' %}
+  <div>
+    <h3 class="text-lg font-semibold">Available models</h3>
+    <p class="mt-1 text-sm text-slate-600">Add models from a provider connection or download a local embedding model. Adding a model makes it available; choose the one to use in <a class="text-blue-700 underline" href="/admin/ai?tab=embeddings">Embeddings</a>.</p>
+    <p class="mt-2 text-sm text-slate-600">For a new provider, start in <a class="text-blue-700 underline" href="/admin/ai?tab=providers">AI Providers</a>.</p>
+  </div>
+  <section id="model-list" hx-get="/admin/ai/models" hx-trigger="load, modelsChanged from:body"
+    hx-swap="innerHTML" class="min-h-64 rounded-lg border border-slate-200 bg-white shadow-sm">
+    <p class="p-6 text-sm text-slate-500">Loading provider models…</p>
+  </section>
+  <section id="fastembed-model-list" hx-get="/admin/ai/fastembed" hx-trigger="load, fastembedModelsChanged from:body"
+    hx-swap="innerHTML" class="min-h-48 rounded-lg border border-slate-200 bg-white shadow-sm">
+    <p class="p-6 text-sm text-slate-500">Loading local embedding models…</p>
+  </section>
+  {% elif active_tab == 'providers' %}
+  <div>
+    <h3 class="text-lg font-semibold">AI Providers</h3>
+    <p class="mt-1 text-sm text-slate-600">A connection tells RokoRAG where a model service runs and which API key to use. Several models can share one connection. Enter keys here; the Native App stores them securely.</p>
+    <p class="mt-2 text-sm text-slate-600">Docling parsing is a separate service. See <a class="text-blue-700 underline" href="/admin/ai?tab=parsing">Document parsing</a> for its options.</p>
+  </div>
+  <section id="model-sources" hx-get="/admin/ai/sources" hx-trigger="load" class="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <p class="p-6 text-sm text-slate-500">Loading provider connections…</p>
+  </section>
+  {% endif %}
+
+  <div id="model-editor" aria-live="polite">{% include "admin/partials/model_editor_empty.html" %}</div>
+  <div id="fastembed-model-editor" aria-live="polite">{% include "admin/partials/fastembed_model_editor_empty.html" %}</div>
+</section>
+{% endblock %}

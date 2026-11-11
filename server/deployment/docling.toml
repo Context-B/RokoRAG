@@ -1,0 +1,28 @@
+# Optional Docling overrides.
+# Edit or uncomment a setting, then run: uv run python scripts/deploy.py update
+# Swarm distributes this file as a versioned Docker config; no image rebuild needed.
+# Explicit values here override rokorag.local.toml and DOCLING_* environment settings.
+
+# OCR engine: auto, rapidocr, easyocr, or tesseract.
+# Engine packages and baseline weights come from the pinned upstream image.
+# Setup prepares the small Latin OCR supplement in the persistent model cache.
+# Auto selects an available engine, not the best engine for each document.
+# ocr_engine = "auto"
+# The mounted runtime configuration supplies RapidOCR's Torch preset, using Docling's CPU/CUDA device.
+ocr_engine = "rapidocr"
+
+# Language codes must be supported by the selected engine and installed models.
+# ocr_lang = "en"
+# do_ocr = true
+# A saved choice in Pipeline Config -> Document parsing overrides this value for new requests.
+# force_ocr = false
+
+# Retry an empty PDF once with full-page OCR (only when OCR is enabled).
+# empty_pdf_ocr_fallback = true
+
+# Table recognition: fast or accurate.
+# table_mode = "fast"
+
+# Socket timeout per parser request, in seconds (default 300). A saved timeout in
+# Pipeline Config -> Document parsing overrides this value for new requests.
+timeout_seconds = 300

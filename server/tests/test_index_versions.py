@@ -1,0 +1,453 @@
+"""Database lifecycle tests; run only against the dedicated disposable database."""
+import pytest
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+
+from app.services.embedding_rebuild_service import (
+    EmbeddingRebuildService, MissingStoredText, WaitingForSource, failure_policy)
+from app.services.index_version_service import IndexVersionService, write_chunk, finish_document, publish_file_generation
+
+
+def profile(name='A'):
+    return dict(route_type='cloud_litellm', model_reference=name, vector_dimensions=2,
+        embedding_batch_size=64, chunk_target_tokens=400, generation_preparation_id=name,
+        preparation={'max_tokens':8192,'preparation_id':name,'model':name}, document_format='plain')
+
+
+class FailurePolicyTests(unittest.TestCase):
+    def test_native_presence_requires_explicit_missing_confirmation(self):
+        from app.services.native_file_service import source_path
+        from app.services.native_storage_service import NativeStorageError
+        path=source_path(str(uuid4()),'screenshots/file.jpg')
+        with patch('app.services.native_file_service.NativeFileService.stat') as metadata:
+            for value in ({}, {'exists':False}, {'exists':False,'confirmedMissing':'true'},
+                          {'exists':True}, {'exists':'false'}):
+                with self.subTest(value=value):
+                    metadata.return_value=value
+                    with self.assertRaises(WaitingForSource): EmbeddingRebuildService._file_exists(path)
+            metadata.return_value={'exists':False,'confirmedMissing':True}
+            self.assertFalse(EmbeddingRebuildService._file_exists(path))
+            metadata.return_value={'exists':True,'directory':False}
+            self.assertTrue(EmbeddingRebuildService._file_exists(path))
+            for error in (NativeStorageError('denied',403), NativeStorageError('not found',404),
+                          NativeStorageError('offline',503), TimeoutError('timeout')):
+                metadata.side_effect=error
+                with self.subTest(error=error), self.assertRaises(WaitingForSource):
+                    EmbeddingRebuildService._file_exists(path)
+
+    def test_missing_text_is_terminal_and_not_a_source_retry(self):
+        self.assertEqual(failure_policy(MissingStoredText('missing'),1),('failed',False,None,'missing_text'))
+
+    def test_source_backoff_is_bounded(self):
+        self.assertEqual(failure_policy(WaitingForSource('offline'),1)[2],60)
+        self.assertEqual(failure_policy(WaitingForSource('offline'),100)[2],3600)
+
+    def test_individual_retries_and_service_pause(self):
+        self.assertEqual(failure_policy(RuntimeError('document'),1)[:3],('pending',False,60))
+        self.assertEqual(failure_policy(RuntimeError('document'),2)[:3],('pending',False,300))
+        self.assertEqual(failure_policy(RuntimeError('document'),3)[0],'failed')
+        self.assertTrue(failure_policy(TimeoutError(),1)[1])
+
+
+@pytest.mark.postgres
+@unittest.skipUnless(os.environ.get('INDEX_VERSION_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
+class IndexVersionDatabaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.url=os.environ['INDEX_VERSION_TEST_DATABASE_URL']
+        cls.create_schema()
+
+    @classmethod
+    def create_schema(cls, before_versions=False):
+        with psycopg.connect(cls.url) as c:
+            if c.execute('SELECT current_database()').fetchone()[0]!='rokorag_index_test':
+                raise RuntimeError('Refusing to reset a non-test database')
+            c.execute('DROP SCHEMA IF EXISTS indexing CASCADE; DROP SCHEMA IF EXISTS ai CASCADE; DROP SCHEMA IF EXISTS crawl CASCADE')
+            c.execute('CREATE EXTENSION IF NOT EXISTS vector')
+            c.execute(Path('deployment/sql/migrations/crawl/001_app_schema.sql').read_text().split('-- migrate:down')[0])
+            for folder in ('ai','indexing'):
+                for path in sorted(Path('deployment/sql/migrations',folder).glob('*.sql')):
+                    if before_versions and path.name>='031_index_versions.sql':
+                        continue
+                    c.execute(path.read_text().split('-- migrate:down')[0])
+
+    def setUp(self):
+        self.service=EmbeddingRebuildService(self.url)
+        self.versions=IndexVersionService(self.url)
+        with psycopg.connect(self.url) as c:
+            c.execute('TRUNCATE indexing.embedding_rebuild_jobs,indexing.index_versions,indexing.documents,crawl.folders CASCADE')
+            c.execute('DELETE FROM ai.embedding_profiles')
+            c.execute('UPDATE indexing.index_retention SET days=7,last_switch_at=NULL')
+            self.folder=c.execute("INSERT INTO crawl.folders(folder_path) VALUES ('/fixture') RETURNING id").fetchone()[0]
+            self.active=c.execute("INSERT INTO indexing.index_versions(role,profile,activated_at) VALUES ('active',%s::jsonb,now()) RETURNING id",(json.dumps(profile()),)).fetchone()[0]
+        for name in ('app.services.embedding_rebuild_service.resolve_preparation',
+                     'app.services.embedding_rebuild_service.validate_profile','app.services.index_version_service.validate_profile'):
+            mock=patch(name,side_effect=lambda p:p);mock.start();self.addCleanup(mock.stop)
+        deferred=patch.object(self.service,'publish_deferred',return_value=False);deferred.start();self.addCleanup(deferred.stop)
+        query=patch('app.services.search_service.query_vector',return_value=[1.,0.]);query.start();self.addCleanup(query.stop)
+        # Lifecycle fixtures have synthetic paths. Source reconciliation tests override this.
+        exists=patch.object(self.service,'_file_exists',return_value=True);self.file_exists=exists.start();self.addCleanup(exists.stop)
+
+    def seed(self,n=1):
+        ids=[]
+        with psycopg.connect(self.url) as c:
+            for i in range(n):
+                doc,gen=uuid4(),uuid4();ids.append(doc)
+                c.execute("INSERT INTO indexing.documents(id,folder_id,file_path,file_name,status,embedding_generation_id) VALUES (%s,%s,%s,%s,'indexed',%s)",
+                          (doc,self.folder,f'/fixture/{doc}',str(doc),gen))
+                write_chunk(c,self.active,doc,gen,0,'original',[1.,0.]);finish_document(c,self.active,doc,gen)
+        return ids
+
+    def complete(self,job,fail=0):
+        if job['operation']=='full': self.freeze_full_inventory(job)
+        with psycopg.connect(self.url) as c:
+            items=c.execute('SELECT document_id,result_generation_id FROM indexing.embedding_rebuild_items WHERE job_id=%s ORDER BY document_id',(job['id'],)).fetchall()
+            for i,(doc,gen) in enumerate(items):
+                if i<fail:
+                    c.execute("UPDATE indexing.embedding_rebuild_items SET status='failed',error_kind='document' WHERE job_id=%s AND document_id=%s",(job['id'],doc))
+                else:
+                    write_chunk(c,job['index_id'],doc,gen,0,'replacement',[0.,1.]);finish_document(c,job['index_id'],doc,gen)
+                    c.execute("UPDATE indexing.embedding_rebuild_items SET status='completed' WHERE job_id=%s AND document_id=%s",(job['id'],doc))
+
+    def freeze_full_inventory(self,job):
+        # These lifecycle tests begin after discovery. Corpus tests exercise the
+        # real scanner, reconciliation, and full-rebuild handoff independently.
+        with psycopg.connect(self.url) as c:
+            scan=uuid4()
+            c.execute("INSERT INTO indexing.bulk_index_jobs(id,mode,status,roots,glob_patterns) VALUES (%s,'force','completed','[]','[]')",(scan,))
+            c.execute('UPDATE indexing.embedding_rebuild_jobs SET scan_job_id=%s WHERE id=%s',(scan,job['id']))
+            c.execute('INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id) '
+                'SELECT %s,id,embedding_generation_id FROM indexing.documents ON CONFLICT DO NOTHING',(job['id'],))
+
+    def test_99_percent_switch_and_oldest_retention(self):
+        self.seed(100)
+        job=self.service.schedule(profile('B'));self.complete(job,fail=1);self.service.work_once()
+        state=self.versions.overview();prior=next(v for v in state['versions'] if v['role']=='prior')
+        self.assertEqual(prior['id'],self.active);self.assertEqual(prior['documents'],100)
+        self.assertTrue(self.service.latest()['activated'])
+        first_expiry=prior['expires_at']
+        job=self.service.schedule(profile('C'));self.complete(job);self.service.work_once()
+        state=self.versions.overview();self.assertEqual(len(state['versions']),2)
+        prior=next(v for v in state['versions'] if v['role']=='prior')
+        self.assertEqual(prior['id'],self.active);self.assertGreater(prior['expires_at'],first_expiry)
+
+    def test_same_model_operations_replace_in_active_index_without_prior(self):
+        docs=self.seed(2)
+        for operation in ('reindex','full'):
+            job=self.service.schedule(profile(),operation=operation)
+            self.assertTrue(job['in_place'])
+            self.assertEqual(job['index_id'],self.active)
+            self.complete(job,fail=1)
+            self.service.work_once()
+            state=self.service.latest()
+            self.assertEqual((state['status'],state['failed_count']),('completed',1))
+            self.assertEqual([(v['id'],v['role']) for v in self.versions.overview()['versions']],[(self.active,'active')])
+            with psycopg.connect(self.url) as c:
+                generations=c.execute('SELECT document_id,generation_id FROM indexing.index_documents ORDER BY document_id').fetchall()
+                failed=c.execute("SELECT document_id FROM indexing.embedding_rebuild_items WHERE job_id=%s AND status='failed'",(job['id'],)).fetchone()[0]
+                self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_vectors WHERE index_id=%s',(self.active,)).fetchone()[0],2)
+                self.assertIn(failed,docs)
+                self.assertNotEqual(dict(generations)[failed],c.execute('SELECT result_generation_id FROM indexing.embedding_rebuild_items WHERE job_id=%s AND document_id=%s',(job['id'],failed)).fetchone()[0])
+            self.service.resume(job['id'])
+            with patch.object(self.service,'_source',side_effect=lambda *args:(t for t in ['replacement'])), \
+                 patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda source,*args:source), \
+                 patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)):
+                self.service.work_once()
+            self.assertEqual(self.service.latest()['failed_count'],0)
+
+    def test_same_model_cancel_keeps_completed_document(self):
+        self.seed()
+        job=self.service.schedule(profile())
+        self.complete(job)
+        self.service.cancel(job['id'])
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM indexing.index_versions WHERE role='prior'").fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT t.chunk_text FROM indexing.index_vectors v JOIN indexing.index_text_chunks t ON (t.document_id,t.generation_id,t.chunk_index)=(v.document_id,v.generation_id,v.chunk_index) WHERE v.index_id=%s",(self.active,)).fetchone()[0],'replacement')
+
+    def test_same_model_worker_publishes_one_document_at_a_time(self):
+        self.seed(2)
+        self.service.schedule(profile())
+        with patch.object(self.service,'_source',side_effect=lambda *args:(t for t in ['replacement'])), \
+             patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda source,*args:source), \
+             patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)):
+            self.service.work_once()
+            with psycopg.connect(self.url) as c:
+                texts=[row[0] for row in c.execute("SELECT t.chunk_text FROM indexing.index_vectors v JOIN indexing.index_text_chunks t ON (t.document_id,t.generation_id,t.chunk_index)=(v.document_id,v.generation_id,v.chunk_index) WHERE v.index_id=%s ORDER BY v.document_id",(self.active,)).fetchall()]
+            self.assertEqual(sorted(texts),['original','replacement'])
+            self.service.work_once()
+        self.service.work_once()
+        self.assertEqual(self.service.latest()['status'],'completed')
+        self.assertEqual(len(self.versions.overview()['versions']),1)
+
+    def test_same_model_unavailable_source_keeps_searchable_document(self):
+        self.seed()
+        self.service.schedule(profile())
+        self.file_exists.side_effect=WaitingForSource('source unavailable')
+        self.service.work_once()
+        self.service.work_once()
+        state=self.service.latest()
+        self.assertEqual((state['status'],state['waiting_count']),('running',1))
+        self.assertEqual([(v['role'],v['documents']) for v in self.versions.overview()['versions']],[('active',1)])
+
+    def test_below_threshold_requires_explicit_switch(self):
+        self.seed(100);job=self.service.schedule(profile('B'));self.complete(job,fail=2);self.service.work_once()
+        self.assertEqual(self.service.latest()['status'],'review')
+        self.service.activate_partial(job['id'])
+        self.assertTrue(self.service.latest()['activated'])
+
+    def test_activation_rate_limit_retries_after_delay(self):
+        from urllib.error import HTTPError
+        self.seed();job=self.service.schedule(profile('B'));self.complete(job)
+        with patch('app.services.search_service.query_vector',side_effect=HTTPError('test',429,'rate limit',{'Retry-After':'120'},None)):
+            self.service.work_once()
+        self.assertEqual(self.service.latest()['status'],'paused')
+        with psycopg.connect(self.url) as c:
+            delay=c.execute('SELECT extract(epoch FROM retry_after-now()) FROM indexing.embedding_rebuild_jobs WHERE id=%s',(job['id'],)).fetchone()[0]
+            self.assertGreater(delay,110)
+            c.execute("UPDATE indexing.embedding_rebuild_jobs SET retry_after=now()-interval '1 second' WHERE id=%s",(job['id'],))
+        self.service.work_once()
+        self.assertTrue(self.service.latest()['activated'])
+
+    def test_retained_prior_recovery_cannot_be_resumed(self):
+        self.seed();first=self.service.schedule(profile('B'));self.complete(first);self.service.work_once()
+        # Remove A so the next switch retains B and its completed operation.
+        self.versions.delete_prior(self.active)
+        second=self.service.schedule(profile('C'));self.complete(second);self.service.work_once()
+        with self.assertRaisesRegex(RuntimeError,'retained prior'):
+            self.service.resume(first['id'])
+
+    def test_missing_text_does_not_read_source_or_stop_other_documents(self):
+        docs=self.seed(2);job=self.service.schedule(profile('B'))
+        with psycopg.connect(self.url) as c:
+            # Simulate corruption without destroying the retained prior vector test fixture.
+            c.execute('UPDATE indexing.embedding_rebuild_items SET source_generation_id=%s WHERE job_id=%s AND document_id=%s',(uuid4(),job['id'],docs[0]))
+        with patch('app.services.pipeline_steps._normalize_file_change',side_effect=AssertionError('source access')):
+            # Isolate embeddings while exercising the real source lookup and persistence.
+            with patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda chunks,*args:chunks), \
+                 patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)):
+                self.service.work_once();self.service.work_once();self.service.work_once()
+        result=self.service.latest()
+        self.assertEqual((result['completed_count'],result['failed_count'],result['status']),(1,1,'review'))
+        self.assertEqual(result['errors'][0]['kind'],'missing_text')
+
+    def test_waiting_source_blocks_99_percent_and_manual_switch_until_recovery(self):
+        self.seed(100);job=self.service.schedule(profile('B'),operation='full');self.complete(job,fail=1)
+        with psycopg.connect(self.url) as c:
+            c.execute("UPDATE indexing.embedding_rebuild_items SET status='waiting',retry_after=now()+interval '1 hour' WHERE job_id=%s AND status='failed'",(job['id'],))
+        self.service.work_once();self.assertFalse(self.service.latest()['activated'])
+        with self.assertRaisesRegex(RuntimeError,'unfinished retries'):
+            self.service.activate_partial(job['id'])
+        self.service.resume(job['id'])
+        with patch.object(self.service,'_source',return_value=iter(['returned text'])), \
+             patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda chunks,*args:chunks), \
+             patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)):
+            # Real _source returns a generator with close().
+            with patch.object(self.service,'_source',side_effect=lambda *args:(t for t in ['returned text'])):
+                self.service.work_once()
+        self.assertEqual(self.service.latest()['completed_count'],100)
+        self.service.work_once();self.assertTrue(self.service.latest()['activated'])
+
+    def test_confirmed_missing_is_deleted_from_all_versions_without_embedding(self):
+        missing, surviving = self.seed(2)
+        job=self.service.schedule(profile('B')); self.complete(job); self.service.work_once()
+        replacement=self.service.schedule(profile('C'))
+        self.file_exists.side_effect=lambda path: str(missing) not in path
+        with psycopg.connect(self.url) as c:
+            c.execute("INSERT INTO indexing.embedding_rebuild_deferred(file_path,event) VALUES (%s,'{}')",
+                      (f'/fixture/{missing}',))
+        with patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda chunks,*args:chunks), \
+             patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)) as embed:
+            self.service.work_once();self.service.work_once();self.service.work_once()
+            self.assertEqual(embed.call_count,1)
+        latest=self.service.latest()
+        self.assertEqual((latest['deleted_count'],latest['total_count'],latest['completed_count']),(1,2,1))
+        self.assertTrue(latest['activated'])
+        with psycopg.connect(self.url) as c:
+            for table in ('documents','index_text_chunks','index_vectors','index_documents','embedding_rebuild_items'):
+                column='id' if table=='documents' else 'document_id'
+                self.assertEqual(c.execute(f'SELECT count(*) FROM indexing.{table} WHERE {column}=%s',(missing,)).fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.embedding_rebuild_deferred').fetchone()[0],0)
+        self.versions.restore(self.active)
+        self.assertEqual(self.versions.overview()['versions'][0]['documents'],1)
+
+    def test_all_missing_finishes_empty_and_does_not_double_count(self):
+        self.seed(2);job=self.service.schedule(profile('B'),operation='full');self.freeze_full_inventory(job)
+        self.file_exists.return_value=False
+        with patch.object(self.service,'_source',side_effect=AssertionError('must not read or embed missing files')):
+            for _ in range(4): self.service.work_once()
+        state=self.service.latest()
+        self.assertEqual((state['deleted_count'],state['total_count'],state['completed_count']),(2,2,0))
+        self.assertTrue(state['activated'])
+        self.assertTrue(all(v['documents']==0 for v in self.versions.overview()['versions']))
+
+    def test_existing_copies_keep_separate_ids(self):
+        docs=self.seed(2)
+        with psycopg.connect(self.url) as c:
+            c.execute("UPDATE indexing.documents SET file_name='same.jpg',file_hash='same-content' WHERE id=ANY(%s)",(docs,))
+        self.service.schedule(profile('B'))
+        with patch('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda chunks,*args:chunks), \
+             patch('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[0.,1.]) for t in texts)):
+            for _ in range(3): self.service.work_once()
+        with psycopg.connect(self.url) as c:
+            active_docs=c.execute("SELECT m.document_id FROM indexing.index_documents m JOIN indexing.index_versions v ON v.id=m.index_id WHERE v.role='active'").fetchall()
+        self.assertEqual({row[0] for row in active_docs},set(docs))
+        self.assertEqual(self.service.latest()['deleted_count'],0)
+
+    def test_deletion_rolls_back_with_counter_if_processing_is_interrupted(self):
+        doc=self.seed()[0];job=self.service.schedule(profile('B'))
+        self.file_exists.return_value=False
+        process=self.service._process
+        def interrupted(*args):
+            process(*args)
+            raise TimeoutError('interrupted after deletion')
+        with patch.object(self.service,'_process',side_effect=interrupted): self.service.work_once()
+        self.assertEqual(self.service.latest()['deleted_count'],0)
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.documents WHERE id=%s',(doc,)).fetchone()[0],1)
+        self.service.resume(job['id']);self.service.work_once()
+        self.assertEqual(self.service.latest()['deleted_count'],1)
+
+    def test_source_check_failure_preserves_inventory_and_retries(self):
+        self.seed();job=self.service.schedule(profile('B'))
+        self.file_exists.side_effect=WaitingForSource('source unavailable')
+        self.service.work_once();self.service.work_once()
+        state=self.service.latest()
+        self.assertEqual((state['waiting_count'],state['deleted_count']),(1,0))
+        self.assertFalse(state['activated'])
+        self.assertIn('source unavailable',state['errors'][0]['message'])
+        self.assertEqual(next(v for v in self.versions.overview()['versions'] if v['role']=='active')['documents'],1)
+        self.file_exists.side_effect=None;self.file_exists.return_value=False
+        self.service.resume(job['id']);self.service.work_once();self.service.work_once()
+        self.assertTrue(self.service.latest()['activated'])
+
+    def test_replace_and_cancel_retain_source_text(self):
+        self.seed();first=self.service.schedule(profile('B'));self.complete(first)
+        second=self.service.schedule(profile('C'),replace=True)
+        self.assertNotEqual(first['index_id'],second['index_id'])
+        self.service.cancel(second['id'])
+        self.assertEqual(len(self.versions.overview()['versions']),1)
+        with psycopg.connect(self.url) as c:
+            self.assertGreater(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],1)
+
+    def test_manual_delete_expiry_and_restore(self):
+        self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
+        with patch('app.services.search_service.query_vector',return_value=[1.,0.]):
+            self.versions.restore(self.active)
+        self.assertEqual(len(self.versions.overview()['versions']),1)
+        self.assertEqual(self.versions.overview()['versions'][0]['id'],self.active)
+        job=self.service.schedule(profile('C'));self.complete(job);self.service.work_once()
+        self.versions.retention(1)
+        self.versions.delete_prior(self.active)
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_versions').fetchone()[0],1)
+            self.assertGreater(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],1)
+
+    def test_confirmed_deletion_cascades_all_indexes(self):
+        docs=self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
+        with psycopg.connect(self.url) as c:
+            c.execute('DELETE FROM indexing.documents WHERE id=%s',(docs[0],))
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_vectors').fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],0)
+
+    def test_capacity_unknown_and_verified_mount(self):
+        self.seed()
+        with patch.dict(os.environ,{},clear=True):
+            self.assertIsNone(self.versions.estimate(profile())['free_bytes'])
+        with patch.dict(os.environ,{'POSTGRES_STORAGE_PROBE_PATH':'/verified-db'}), \
+             patch('os.path.ismount',return_value=True),patch('shutil.disk_usage') as usage:
+            usage.return_value.free=1
+            self.assertTrue(self.versions.estimate(profile())['insufficient'])
+
+    def test_failed_normal_file_update_retains_searchable_generation(self):
+        from app.services.persistence_service import PersistenceService
+        from shared.embedding_space import embedding_space
+        doc=self.seed()[0]
+        with psycopg.connect(self.url) as c:
+            path=c.execute('SELECT file_path FROM indexing.documents WHERE id=%s',(doc,)).fetchone()[0]
+            original=c.execute('SELECT generation_id FROM indexing.index_documents WHERE document_id=%s',(doc,)).fetchone()[0]
+        service=PersistenceService(self.url);gen=uuid4()
+        service.begin_embedding_generation(path,gen,1,self.folder)
+        service.persist_generation_chunk(path,gen,0,'broken partial',[0.,1.],embedding_space(profile()))
+        service.finish_generation({'event':{'file_path':path},'generation_id':str(gen),'chunk_count':2,'profile':profile()},interrupted=True)
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute('SELECT generation_id FROM indexing.index_documents WHERE document_id=%s',(doc,)).fetchone()[0],original)
+        service.begin_embedding_generation(path,gen,1,self.folder)
+        service.finish_generation({'event':{'file_path':path},'generation_id':str(gen),'chunk_count':1,'profile':profile()})
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute('SELECT generation_id FROM indexing.index_documents WHERE document_id=%s',(doc,)).fetchone()[0],gen)
+
+    def test_search_snapshot_survives_switch_and_cleanup(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from app.services.search_service import SearchService
+        from app.schemas.search import SearchRequest
+        from app.services.document_retrieval_service import DocumentRetrievalRepository
+        self.seed();job=self.service.schedule(profile('B'));self.complete(job)
+        auth=Mock(allow_all_documents=True);auth.authorize.return_value=[True]
+        def switch_during_query(query,p):
+            if query=='test':
+                self.service.work_once()
+                self.versions.delete_prior(self.active)
+            return [1.,0.]
+        with patch('app.services.search_service.settings',SimpleNamespace(database_url=self.url)), \
+             patch('app.services.search_service.query_vector',side_effect=switch_during_query):
+            result=SearchService().search_authorized(SearchRequest(query='test'),'token',auth)
+        self.assertEqual(result['results'][0]['text'],'original')
+        repo=DocumentRetrievalRepository(self.url)
+        doc=repo.document(result['results'][0]['document_id'])
+        self.assertEqual(repo.chunks(doc,(0,0),100)[0][3],'replacement')
+
+    def test_expiry_removes_vectors_but_not_retry_text(self):
+        self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
+        with psycopg.connect(self.url) as c:
+            c.execute("UPDATE indexing.index_versions SET expires_at=now()-interval '1 second' WHERE role='prior'")
+        self.assertEqual(self.versions.cleanup(),1)
+        with psycopg.connect(self.url) as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_vectors').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],2)
+
+    def test_full_rebuild_waits_for_source_without_losing_prior(self):
+        self.seed();job=self.service.schedule(profile('B'),operation='full');self.freeze_full_inventory(job)
+        with patch('app.services.pipeline_steps._normalize_file_change',side_effect=FileNotFoundError('offline')):
+            self.service.work_once()
+        self.assertEqual(self.service.latest()['waiting_count'],1)
+        self.assertEqual(next(v for v in self.versions.overview()['versions'] if v['role']=='active')['documents'],1)
+
+    def test_service_pause_never_exhausts_document_or_switches(self):
+        self.seed();self.service.schedule(profile('B'))
+        with patch.object(self.service,'_process',side_effect=TimeoutError('provider outage')):
+            self.service.work_once()
+        job=self.service.latest();self.assertEqual(job['status'],'paused');self.assertEqual(job['failed_count'],0)
+        self.assertFalse(job['activated'])
+        self.service.work_once();self.assertEqual(self.service.latest()['status'],'paused')
+
+    def test_z_migration_adopts_pending_work_and_prior_vectors(self):
+        from shared.embedding_space import embedding_space
+        self.create_schema(before_versions=True)
+        doc,gen,job=uuid4(),uuid4(),uuid4()
+        with psycopg.connect(self.url) as c:
+            folder=c.execute("INSERT INTO crawl.folders(folder_path) VALUES ('/migration') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO ai.embedding_profiles(profile_name,route_type,litellm_model_id,vector_dimensions,embedding_batch_size,is_default) VALUES ('default-cloud-litellm','cloud_litellm','A',2,64,true)")
+            c.execute("INSERT INTO indexing.documents(id,folder_id,file_path,file_name,status,embedding_generation_id) VALUES (%s,%s,'/migration/a','a','indexed',%s)",(doc,folder,gen))
+            c.execute("INSERT INTO indexing.document_chunks(document_id,chunk_index,chunk_text,embedding,embedding_generation_id,embedding_space) VALUES (%s,0,'original','[1,0]',%s,%s)",(doc,gen,embedding_space(profile())))
+            c.execute("INSERT INTO indexing.embedding_rebuild_jobs(id,target_profile,target_space,status) VALUES (%s,%s::jsonb,%s,'running')",(job,json.dumps(profile('B')),embedding_space(profile('B'))))
+            c.execute("INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id,status) VALUES (%s,%s,%s,'completed')",(job,doc,gen))
+            c.execute("INSERT INTO indexing.embedding_rebuild_chunks VALUES (%s,%s,0,'replacement','[0,1]')",(job,doc))
+            c.execute(Path('deployment/sql/migrations/indexing/031_index_versions.sql').read_text().split('-- migrate:down')[0])
+            for name in ('032_rebuild_deleted_count.sql','033_corpus_reconciliation.sql','034_in_place_rebuild.sql'):
+                c.execute(Path('deployment/sql/migrations/indexing',name).read_text().split('-- migrate:down')[0])
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_vectors').fetchone()[0],2)
+            self.assertEqual(c.execute('SELECT count(*) FROM indexing.document_chunks WHERE embedding IS NOT NULL').fetchone()[0],0)
+        self.assertEqual(self.service.latest()['completed_count'],1)
+        self.service.work_once()
+        self.assertTrue(self.service.latest()['activated'])
+
+
+if __name__=='__main__':
+    unittest.main()

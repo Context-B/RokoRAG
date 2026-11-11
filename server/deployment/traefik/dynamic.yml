@@ -1,0 +1,39 @@
+http:
+  middlewares:
+    litellm-docs-redirect:
+      redirectRegex:
+        regex: "^https?://[^/]+/.*$"
+        replacement: '{{ env "CONSOLE_PUBLIC_URL" }}/services/litellm'
+        permanent: false
+
+    rokorag-signoz-light-theme:
+      plugin:
+        rewritebody:
+          lastModified: true
+          logLevel: 0
+          monitoring:
+            methods:
+              - GET
+            types:
+              - text/html
+          rewrites:
+            # SigNoz v0.138 stores its native theme preference in localStorage.
+            # Seed only an absent preference so users retain control of the toggle.
+            - regex: "var theme = localStorage\\.getItem\\(prefix \\+ 'THEME'\\);"
+              replacement: >-
+                var theme = localStorage.getItem(prefix + 'THEME'); if (theme === null) { theme = 'light'; localStorage.setItem(prefix + 'THEME', theme); }
+
+    rokorag-navigation:
+      plugin:
+        rewritebody:
+          lastModified: true
+          logLevel: 0
+          monitoring:
+            methods:
+              - GET
+            types:
+              - text/html
+          rewrites:
+            - regex: "(?i)<body([^>]*)>"
+              replacement: >-
+                <body$1><nav aria-label="RokoRAG Console navigation" style="box-sizing:border-box;position:sticky;top:0;z-index:2147483647;display:flex;flex-wrap:wrap;align-items:center;gap:18px;min-height:46px;padding:9px 16px;border-bottom:1px solid #334155;background:#0f172a;color:#e2e8f0;font:600 14px/1.4 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--rokorag-gateway-display-true:inline"><a href="{{ env "CONSOLE_PUBLIC_URL" }}/" style="color:#93c5fd;text-decoration:none;font-size:15px;font-weight:700">RokoRAG Console</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/" style="color:#e2e8f0;text-decoration:none">Dashboard</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/admin/folders" style="color:#e2e8f0;text-decoration:none">Watched Folders</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/admin/indexing" style="color:#e2e8f0;text-decoration:none">Indexing</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/admin/index-checker" style="color:#e2e8f0;text-decoration:none">Index Checker</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/admin/ai" style="color:#e2e8f0;text-decoration:none">Pipeline Config</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/services/backups" style="color:#e2e8f0;text-decoration:none">Backups</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/services/signoz" style="color:#e2e8f0;text-decoration:none">Logs</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/services/litellm" style="color:#e2e8f0;text-decoration:none">Bifrost models</a><a href="{{ env "TRAEFIK_DASHBOARD_PUBLIC_URL" }}" style="display:var(--rokorag-gateway-display-{{ env "TRAEFIK_DASHBOARD_ENABLED" }},none);color:#e2e8f0;text-decoration:none">Gateway</a><a href="{{ env "KEYCLOAK_PUBLIC_URL" }}/admin/master/console/" style="color:#e2e8f0;text-decoration:none">Identity</a><a href="{{ env "CONSOLE_PUBLIC_URL" }}/auth/logout" style="margin-left:auto;color:#fca5a5;text-decoration:none">Sign out</a></nav>

@@ -1,0 +1,77 @@
+[project]
+name = "rokorag"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.20",
+    "psycopg[binary]>=3.2",
+    "uvicorn[standard]>=0.30",
+    "pyjwt[crypto]>=2.13,<3",
+    "grpcio>=1.83,<2",
+    "grpcio-health-checking>=1.83,<2",
+    "protobuf>=7.35,<8",
+    "cryptography>=42",
+    "aio-pika>=9.5,<10",
+    "ijson>=3.3,<4",
+    "croniter>=6,<7",
+    "tzdata>=2026.3",
+    "tiktoken>=0.9,<1",
+    "tokenizers>=0.23,<0.24",
+]
+
+[project.optional-dependencies]
+model-gateway = [
+    "httpx>=0.28,<1",
+]
+mcp-service = [
+    "mcp>=1.20,<2",
+    "httpx>=0.28,<1",
+]
+fastembed-service = [
+    "fastembed>=0.8,<0.9",
+]
+fastembed-gpu-service = [
+    "fastembed-gpu>=0.8,<0.9",
+    "onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27",
+    "onnx>=1.17,<2",
+]
+test = [
+    "pytest>=9,<10",
+    "coverage[toml]>=7.10,<8",
+    "pyrage>=1.2,<2",
+]
+e2e = [
+    "python-docx>=1.2,<2",
+    "python-pptx>=1.0,<2",
+    "reportlab>=4.4,<5",
+]
+
+[dependency-groups]
+backup-host = [
+    "boto3>=1.40,<2",
+    "pyrage>=1.2,<2",
+    "zstandard>=0.25,<1",
+]
+
+[tool.coverage.run]
+branch = true
+source = [
+    "app",
+    "console",
+    "mcp_service",
+    "fastembed_service",
+    "shared",
+]
+
+[tool.coverage.report]
+fail_under = 25
+show_missing = true
+skip_empty = true
+
+[tool.uv]
+conflicts = [[{ extra = "fastembed-service" }, { extra = "fastembed-gpu-service" }]]
+
+[tool.pytest.ini_options]
+markers = ["postgres: requires an isolated disposable PostgreSQL database"]

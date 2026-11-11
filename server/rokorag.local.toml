@@ -1,0 +1,67 @@
+# Local development configuration for RokoRAG.
+[app]
+environment = "development"
+name = "RokoRAG"
+
+[services]
+database_url = "postgresql://rokorag:rokorag@localhost:15432/rokorag"
+docling_url = "http://localhost:5001"
+signoz_url = "http://localhost:18040"
+traefik_url = "http://localhost:80"
+litellm_url = "http://localhost:11400"
+
+[docling]
+convert_endpoint = "/v1/chunk/hierarchical/file"
+pipeline = "standard"
+chunker = "hierarchical"
+do_ocr = true
+force_ocr = false
+ocr_lang = "en"
+table_mode = "fast"
+timeout_seconds = 300
+
+[file_types.extension_map]
+[file_types.extension_routes]
+".txt" = ["text"]
+".pdf" = ["docling"]
+".docx" = ["docling"]
+".xlsx" = ["docling"]
+".pptx" = ["docling"]
+".odt" = ["docling"]
+".ods" = ["docling"]
+".odp" = ["docling"]
+".epub" = ["docling"]
+".md" = ["docling"]
+".markdown" = ["docling"]
+".qmd" = ["docling"]
+".rmd" = ["docling"]
+".adoc" = ["docling"]
+".asciidoc" = ["docling"]
+".tex" = ["docling"]
+".html" = ["docling"]
+".htm" = ["docling"]
+".xhtml" = ["docling"]
+".csv" = ["docling"]
+".png" = ["docling"]
+".jpg" = ["docling"]
+".jpeg" = ["docling"]
+".tif" = ["docling"]
+".tiff" = ["docling"]
+".bmp" = ["docling"]
+".webp" = ["docling"]
+".wav" = ["docling"]
+".mp3" = ["docling"]
+".m4a" = ["docling"]
+".aac" = ["docling"]
+".ogg" = ["docling"]
+".flac" = ["docling"]
+".vtt" = ["docling"]
+".boxnote" = ["structured_text"]
+".dclg" = ["structured_text"]
+".dclg.xml" = ["structured_text"]
+".xml" = ["structured_text"]
+".dclx" = ["structured_text"]
+".json" = ["structured_text"]
+".toml" = ["structured_text"]
+".yaml" = ["structured_text"]
+".yml" = ["structured_text"]

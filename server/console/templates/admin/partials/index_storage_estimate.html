@@ -1,0 +1,9 @@
+<div role="note" class="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+  {% if estimate %}
+    <p>Conservative working-space estimate: {{ '%.1f' | format(estimate.estimated_bytes / 1048576) }} MiB, including a 50% margin. Same-model work does not retain a second full index, but database files may grow while old rows are reclaimed for reuse. Full rebuilds may need substantially different space after parsing.</p>
+    {% if estimate.free_bytes is not none %}
+      <p>Reported free database storage: {{ '%.1f' | format(estimate.free_bytes / 1048576) }} MiB.</p>
+      {% if estimate.insufficient %}<p class="font-semibold">There may not be enough storage to complete this operation. Continuing accepts this risk.</p>{% endif %}
+    {% else %}<p>Available database storage could not be verified.</p>{% endif %}
+  {% else %}<p>Storage requirements and available database storage could not be verified.</p>{% endif %}
+</div>

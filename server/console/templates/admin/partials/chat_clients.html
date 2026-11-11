@@ -1,0 +1,38 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div id="chat-clients" {% if not editing and not picker %}hx-get="/admin/chat-clients/status" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %} class="space-y-4">
+{% if error %}<p role="alert" class="text-red-700">{{ error }}</p>{% endif %}
+{% for local, label, base in [(local_setup, 'Claude Local', '/admin/chat-clients/local'), (chatgpt_local_setup, 'ChatGPT Local', '/admin/chat-clients/local-chatgpt')] %}
+{% if local %}<article class="rounded-lg border bg-white p-4 space-y-2">
+  <h3 class="text-lg font-semibold">{{ label }}</h3>
+  <p>{{ local.name }}</p>
+  <p>{{ 'Disabled or awaiting setup' if not local.enabled else 'Setup complete' if local.complete and local.current else 'Setup needs verification. Resume to see the next step.' }}</p>
+  <div class="flex flex-wrap gap-3">
+    <a href="{{ base }}" class="chat-action">{{ 'Review setup' if local.complete else 'Resume setup' }}</a>
+    <a href="{{ base }}/manage" class="chat-action">Manage connection</a>
+    <form method="post" action="{{ base }}/manage" hx-post="{{ base }}/manage" hx-target="body">
+      <input type="hidden" name="installation_id" value="{{ local.installation_id }}">
+      <input type="hidden" name="revision" value="{{ local.direct_revision }}">
+      <button name="action" value="remove" class="chat-action chat-action-danger" onclick="return confirm('Remove {{ label }} and revoke its access? Other chat clients are kept. You will also need to uninstall its desktop package.')">Remove</button>
+    </form>
+  </div>
+</article>{% endif %}
+{% endfor %}
+{% for client in clients %}
+  <article class="rounded-lg border bg-white p-4 space-y-2">
+    <h3 class="text-lg font-semibold">{{ 'Claude' if client.provider == 'claude' else 'ChatGPT' }} Remote</h3>
+    <p>{{ client.name }}</p>
+    {% include 'admin/partials/chat_connection_status.html' %}
+    {% if client.provider == 'claude' %}<p>{{ 'Setup completed: search and document delivery verified and confirmed.' if client.setup_status == 'complete' else 'Setup needs verification. Resume to see the next step.' }}</p>
+    {% else %}<p>Search test: {{ 'Manually confirmed at ' ~ client.chatgpt_verified_at if client.chatgpt_verified_at else 'No manual confirmation recorded' }}</p>{% endif %}
+    <div class="flex flex-wrap gap-3">
+      {% if client.provider == 'claude' %}<a href="/admin/chat-clients/{{ client.id }}/edit" class="chat-action">{{ 'Review setup' if client.setup_status == 'complete' else 'Resume setup' }}</a>
+      {% elif not client.chatgpt_verified_at %}<a href="/admin/chat-clients/{{ client.id }}/edit?step=test" class="chat-action">Confirm search test</a>{% endif %}
+      <button role="switch" aria-checked="{{ 'true' if client.enabled else 'false' }}" hx-post="/admin/chat-clients/{{ client.id }}/{{ 'disable' if client.enabled else 'enable' }}" hx-target="body" class="chat-action">{{ 'Disable connection' if client.enabled else 'Enable connection' }}</button>
+      <a href="/admin/chat-clients/{{ client.id }}/edit?step=manage" class="chat-action">Manage connection</a>
+      <button hx-post="/admin/chat-clients/{{ client.id }}/delete" hx-target="body" hx-confirm="Remove this connection and stop its tunnel? Shared credentials are retained. OAuth access can be revoked in Manage." class="chat-action chat-action-danger">Remove</button>
+    </div>
+  </article>
+{% else %}{% if not local_setup and not chatgpt_local_setup %}<p>No chat clients configured. Use + Add chat client to connect ChatGPT or Claude.</p>{% endif %}{% endfor %}
+</div>

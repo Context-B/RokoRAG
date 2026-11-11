@@ -1,0 +1,57 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
+  <dialog open aria-labelledby="add-watched-folder-title" class="relative m-0 max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-0 shadow-2xl">
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
+      <div>
+        <h3 id="add-watched-folder-title" class="text-lg font-semibold text-slate-950">Add watched folder</h3>
+        <p class="mt-1 text-sm text-slate-600">Choose the root or a folder beneath <strong>{{ selected_source.display_name if selected_source else 'the selected file location' }}</strong>.</p>
+      </div>
+      <button type="button" aria-label="Close" hx-get="/admin/folders/dialog/close" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md px-2 py-1 text-xl leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-900">×</button>
+    </div>
+
+    {% if errors.form %}<div class="mx-6 mt-5 rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">{{ errors.form }}</div>{% endif %}
+
+    <form hx-post="/admin/folders" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="space-y-5 px-6 py-5">
+      <input type="hidden" name="presentation" value="dialog">
+      <input type="hidden" name="source_id" value="{{ selected_source.source_id if selected_source else values.source_id }}">
+
+      <fieldset>
+        <legend class="text-sm font-medium text-slate-800">Folder</legend>
+        <p class="mt-1 text-xs text-slate-500">Select the source root to watch the whole location, or expand the tree and select a subfolder.</p>
+        <div role="tree" aria-label="Folders available beneath {{ selected_source.display_name if selected_source else 'file location' }}" class="mt-3 max-h-72 overflow-y-auto rounded-lg border border-slate-300 bg-white p-3">
+          <label class="flex items-center gap-2 px-2 py-2 text-sm font-medium">
+            <input type="radio" name="folder_path" value="." {% if values.folder_path == '.' %}checked{% endif %} required>
+            Watch source root ({{ selected_source.display_name if selected_source else 'entire location' }})
+          </label>
+          {% with folders=available_folders, source_id=(selected_source.source_id if selected_source else values.source_id), selected_path=values.folder_path %}
+            {% include "admin/partials/watched_folder_tree.html" %}
+          {% endwith %}
+        </div>
+        {% if errors.folder_path %}<p class="mt-1 text-xs text-red-700">{{ errors.folder_path }}</p>{% endif %}
+      </fieldset>
+
+      <label class="block text-sm font-medium text-slate-700">Include patterns
+        <textarea name="include_patterns" rows="3" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm" required>{{ values.include_patterns }}</textarea>
+        <span class="mt-1 block text-xs text-slate-500">One glob per line. A file must match at least one.</span>
+        {% if errors.include_patterns %}<span class="mt-1 block text-xs text-red-700">{{ errors.include_patterns }}</span>{% endif %}
+      </label>
+      {% include "admin/partials/supported_file_patterns.html" %}
+
+      <label class="block text-sm font-medium text-slate-700">Exclude patterns
+        <textarea name="exclude_patterns" rows="3" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm">{{ values.exclude_patterns }}</textarea>
+        <span class="mt-1 block text-xs text-slate-500">One glob per line. Exclusions always win.</span>
+        {% if errors.exclude_patterns %}<span class="mt-1 block text-xs text-red-700">{{ errors.exclude_patterns }}</span>{% endif %}
+      </label>
+
+      {% include 'admin/partials/sync_retry_policy.html' %}
+      <label class="flex items-start gap-3 rounded-md border border-slate-200 p-3"><input name="is_active" type="checkbox" class="mt-1" {% if values.is_active %}checked{% endif %}><span><span class="block text-sm font-medium text-slate-800">Enabled</span><span class="block text-xs text-slate-500">A disabled nested folder keeps its subtree outside its parent scope.</span></span></label>
+
+      <div class="flex justify-end gap-3 border-t border-slate-200 pt-4">
+        <button type="button" hx-get="/admin/folders/dialog/close" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button>
+        <button type="submit" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600">Add and verify</button>
+      </div>
+    </form>
+  </dialog>
+</div>

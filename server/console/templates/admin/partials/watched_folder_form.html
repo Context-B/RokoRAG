@@ -1,0 +1,52 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
+<dialog open aria-labelledby="watched-folder-editor-title" class="relative m-0 max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-0 shadow-2xl">
+  <div class="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5">
+    <div>
+      <h3 id="watched-folder-editor-title" class="text-lg font-semibold text-slate-950">{{ "Edit watched folder" if folder_id else "Add watched folder" }}</h3>
+      <p class="mt-1 text-sm text-slate-600">Choose an available file location and its root or a folder beneath it. Rules do not inherit.</p>
+    </div>
+    <button type="button" aria-label="Close" hx-get="/admin/folders/dialog/close" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md px-2 py-1 text-xl leading-none text-slate-500 hover:bg-slate-100 hover:text-slate-900">×</button>
+  </div>
+  {% if message %}<div class="mx-6 mt-5 rounded-md bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{{ message }}</div>{% endif %}
+  {% if errors.form %}<div class="mx-6 mt-5 rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">{{ errors.form }}</div>{% endif %}
+  <form class="space-y-5 px-6 py-5" hx-post="{{ '/admin/folders/' ~ folder_id if folder_id else '/admin/folders' }}" hx-target="#folder-dialog-host" hx-swap="innerHTML">
+  <label class="block text-sm font-medium text-slate-700">File location
+    <select name="source_id" hx-get="/admin/folders/source-guidance" hx-trigger="change" hx-target="#source-folder-guidance" hx-include="this" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required>
+      <option value="">Choose a file location</option>
+      {% for source in sources %}<option value="{{ source.source_id }}" {% if values and values.source_id == source.source_id %}selected{% endif %}>{{ source.display_name }} ({{ source.source_type | replace('_', ' ') }})</option>{% endfor %}
+    </select>
+    <span class="mt-1 block text-xs text-slate-500">Making a location available does not index it. Only the folder entered below will be watched.</span>
+    {% if errors.source_id %}<span class="mt-1 block text-xs text-red-700">{{ errors.source_id }}</span>{% endif %}
+  </label>
+  <label class="block text-sm font-medium text-slate-700">Folder path
+    <input name="folder_path" value="{{ values.folder_path if values else '' }}" list="available-source-folders" autocomplete="off" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm" placeholder="Finance, Legal/Contracts, or a complete host path" required>
+    <span class="mt-1 block text-xs text-slate-500">Enter . to watch the source root, or a path relative to the selected source. Saving verifies that RokoRAG can read it without writing to it.</span>
+    <div id="source-folder-guidance">{% include "admin/partials/source_folder_guidance.html" %}</div>
+    {% if errors.folder_path %}<span class="mt-1 block text-xs text-red-700">{{ errors.folder_path }}</span>{% endif %}
+  </label>
+  <label class="block text-sm font-medium text-slate-700">Include patterns
+    <textarea name="include_patterns" rows="4" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm" required>{{ values.include_patterns if values and values.include_patterns is string else values.include_patterns | join('\n') if values else '*' }}</textarea>
+    <span class="mt-1 block text-xs text-slate-500">One glob per line. A file must match at least one.</span>
+    {% if errors.include_patterns %}<span class="mt-1 block text-xs text-red-700">{{ errors.include_patterns }}</span>{% endif %}
+  </label>
+      {% include "admin/partials/supported_file_patterns.html" %}
+  <label class="block text-sm font-medium text-slate-700">Exclude patterns
+    <textarea name="exclude_patterns" rows="4" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm">{{ values.exclude_patterns if values and values.exclude_patterns is string else values.exclude_patterns | join('\n') if values else '' }}</textarea>
+    <span class="mt-1 block text-xs text-slate-500">One glob per line. Exclusions always win.</span>
+    {% if errors.exclude_patterns %}<span class="mt-1 block text-xs text-red-700">{{ errors.exclude_patterns }}</span>{% endif %}
+  </label>
+  {% include 'admin/partials/sync_retry_policy.html' %}
+  <label class="flex items-start gap-3 rounded-md border border-slate-200 p-3"><input name="is_active" type="checkbox" class="mt-1" {% if not values or values.is_active %}checked{% endif %}><span><span class="block text-sm font-medium text-slate-800">Enabled</span><span class="block text-xs text-slate-500">A disabled nested folder keeps its subtree outside its parent scope.</span></span></label>
+  <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+    {% if folder_id %}<button type="button" hx-post="/admin/folders/{{ folder_id }}/delete" hx-target="#folder-dialog-host" hx-swap="innerHTML" hx-confirm="Remove this watched folder? Its subtree will return to the nearest configured parent after scope reconciliation." class="rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>{% else %}<span></span>{% endif %}
+    <div class="flex gap-3">
+      <button type="button" hx-get="/admin/folders/dialog/close" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button type="submit" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600">{{ "Save and verify" if folder_id else "Add and verify" }}</button>
+    </div>
+  </div>
+  </form>
+</dialog>
+</div>

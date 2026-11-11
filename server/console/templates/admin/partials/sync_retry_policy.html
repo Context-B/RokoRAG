@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<fieldset class="space-y-2 rounded-md border border-slate-200 p-3">
+  <legend class="px-1 text-sm font-medium text-slate-800">Retry failed/partial files on Sync</legend>
+  <select name="sync_retry_policy" aria-label="Retry failed/partial files on Sync" class="w-full rounded-md border border-slate-300 p-2 text-sm">
+    {% for value,label in [('every','Every Sync'),('cooldown','After a cooldown'),('manual','Only on explicit retry')] %}
+    <option value="{{ value }}" {% if (values.sync_retry_policy if values else 'every') == value %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label class="block text-sm text-slate-700">Cooldown in hours (used only for “After a cooldown”)
+    <input name="sync_retry_hours" type="number" min="1" max="8760" value="{{ values.sync_retry_hours if values else 24 }}" class="mt-1 w-full rounded-md border border-slate-300 p-2">
+  </label>
+  {% if errors.sync_retry_policy %}<p class="text-sm text-red-700">{{ errors.sync_retry_policy }}</p>{% endif %}
+  {% if errors.sync_retry_hours %}<p class="text-sm text-red-700">{{ errors.sync_retry_hours }}</p>{% endif %}
+  <p class="text-xs text-slate-500">Applies to manual and scheduled Sync. New files and files modified since the failed attempt are processed. “Retry failed/partial files now” overrides this policy; Full re-index always processes everything.</p>
+</fieldset>

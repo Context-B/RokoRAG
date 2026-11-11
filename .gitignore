@@ -1,0 +1,21 @@
+# Machine-local configuration
+/.idea/
+/.ai/mcp/mcp.json
+/.artifacts/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+
+# Private review records belong in the security companion project.
+**/SECURITY_IMPLEMENTATION_PLAN.md
+**/SECURITY_STRATEGY_REVIEW.md
+**/REVIEW_REMEDIATION.md
+**/claude_review.md
+**/q3_review.md
+**/q3.8_flash_review.md
+
+# Local secrets and environment files; sanitized examples may be tracked.
+**/.env
+**/.env.dev
+**/.env.prod
+**/.secrets/

@@ -1,0 +1,93 @@
+"""Private, durable host-side job state independent of application PostgreSQL."""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if self.root.is_symlink():
+            raise ValueError('Backup state directory must not be a symbolic link.')
+        os.chmod(self.root, 0o700)
+        self.path = self.root / 'manager.sqlite3'
+        if self.path.is_symlink():
+            raise ValueError('Backup state must not be a symbolic link.')
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+        os.chmod(self.path, 0o600)
+        with self.connect() as db:
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS documents (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, action TEXT NOT NULL, payload TEXT NOT NULL,
+                    state TEXT NOT NULL, stage TEXT NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, message TEXT NOT NULL);
+                CREATE UNIQUE INDEX IF NOT EXISTS one_active_job ON jobs ((1))
+                    WHERE state IN ('queued', 'running');
+            ''')
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute('PRAGMA secure_delete=ON')
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def get(self, name, default=None):
+        with self.connect() as db:
+            row = db.execute('SELECT value FROM documents WHERE name=?', (name,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def put(self, name, value):
+        with self.connect() as db:
+            db.execute('INSERT INTO documents VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                       (name, json.dumps(value)))
+
+    def enqueue(self, action, payload):
+        identity, now = uuid.uuid4().hex, timestamp()
+        try:
+            with self.connect() as db:
+                db.execute('INSERT INTO jobs VALUES (?,?,?,\'queued\',\'pending\',?,?,?)',
+                           (identity, action, json.dumps(payload), now, now, 'Waiting to start.'))
+        except sqlite3.IntegrityError:
+            raise ValueError('Another backup operation is in progress.') from None
+        return identity
+
+    def active(self):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM jobs WHERE state IN ('queued','running')").fetchone()
+        if not row:
+            return None
+        job = dict(row)
+        job['payload'] = json.loads(job['payload'])
+        return job
+
+    def progress(self, identity, stage, message, state='running'):
+        if state not in {'running', 'completed', 'failed'}:
+            raise ValueError('Invalid backup job state.')
+        with self.connect() as db:
+            db.execute('UPDATE jobs SET state=?,stage=?,message=?,updated_at=? WHERE id=?',
+                       (state, stage, message, timestamp(), identity))
+            if state in {'completed', 'failed'}:
+                # Job history must not retain configuration passwords.
+                db.execute("UPDATE jobs SET payload='{}' WHERE id=?", (identity,))
+
+    def latest(self):
+        with self.connect() as db:
+            row = db.execute('SELECT id,action,state,stage,created_at,updated_at,message FROM jobs '
+                             'ORDER BY created_at DESC LIMIT 1').fetchone()
+        return dict(row) if row else {}

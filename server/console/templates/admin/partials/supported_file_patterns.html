@@ -1,0 +1,7 @@
+{# SPDX-License-Identifier: GPL-3.0-only #}
+{# Copyright (c) 2026 Context B LLC #}
+
+<button type="button" class="mt-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+  data-patterns="{{ supported_include_patterns() | join('\n') }}"
+  onclick="const field = this.form.elements.include_patterns; const existing = field.value.split('\n').map(p => p.trim()).filter(p => p &amp;&amp; p !== '*' &amp;&amp; p !== '**/*'); field.value = [...new Set([...existing, ...this.dataset.patterns.split('\n')])].join('\n'); field.dispatchEvent(new Event('input', {bubbles: true})); field.dispatchEvent(new Event('change', {bubbles: true}));">Add supported file types</button>
+<p class="mt-1 text-xs text-slate-500">Adds supported extensions, replacing include-all patterns (* or **/*). Keeps other include rules.</p>

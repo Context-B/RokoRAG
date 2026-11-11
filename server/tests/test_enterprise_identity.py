@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+
+import os
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from app.api.routes.chat_oauth import router
+from app.services.console_storage_authorization import require_chat_administrator
+
+
+class EnterpriseIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.app = FastAPI()
+        self.app.include_router(router)
+        self.app.dependency_overrides[require_chat_administrator] = lambda: None
+
+    def test_configuration_forwards_secrets_but_never_reflects_them(self):
+        settings = {'mode': 'entra', 'tenantId': '11111111-1111-1111-1111-111111111111',
+                    'clientId': '22222222-2222-2222-2222-222222222222', 'sidCacheMinutes': 30}
+        with TestClient(self.app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            exchange.return_value = dict(settings, secret='must-not-reflect')
+            response = client.post('/api/v1/chat/claude/identity/configure', json={'settings': settings, 'secret': 'synthetic-secret'})
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('secret', response.text)
+            self.assertEqual(exchange.call_args.args[1], '/chat/claude/identity/configure')
+            self.assertEqual(exchange.call_args.args[2]['secret'], 'synthetic-secret')
+            self.assertEqual(response.json()['sidCacheMinutes'], 30)
+
+    def test_enterprise_rejects_document_authorization_bypass(self):
+        with TestClient(self.app) as client, patch.dict(os.environ, {'MCP_DOCUMENT_AUTHZ_STUB': 'true'}), \
+                patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            response = client.post('/api/v1/chat/claude/identity/configure', json={'settings': {'mode': 'entra'}})
+            self.assertEqual(response.status_code, 400)
+            exchange.assert_not_called()
+
+    def test_resource_discovery_preserves_native_provider_metadata(self):
+        expected = {'resource': 'https://rokorag.example/mcp',
+                    'authorization_servers': ['https://login.microsoftonline.com/tenant/v2.0']}
+        with TestClient(self.app) as client, patch.dict(os.environ, {'ROKORAG_CLAUDE_RUNTIME_FILE': ''}), \
+                patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            exchange.return_value = {'status': 200, 'body': expected}
+            response = client.post('/api/v1/chat/claude/oauth/resource')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), expected)
+
+    def test_chatgpt_resource_and_shared_identity_use_native(self):
+        expected = {'resource': 'https://rokorag.example/mcp',
+                    'authorization_servers': ['https://login.microsoftonline.com/tenant/v2.0'],
+                    'scopes_supported': ['api://application/rokorag.search']}
+        with TestClient(self.app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            exchange.return_value = {'status': 200, 'body': expected}
+            response = client.post('/api/v1/chat/oauth/resource')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), expected)
+            self.assertEqual(exchange.call_args.args[1], '/chat/oauth')
+            exchange.return_value = {'mode': 'entra', 'tenantId': 'tenant', 'clientId': 'application'}
+            response = client.post('/api/v1/chat/identity/status')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(exchange.call_args.args[1], '/chat/identity/status')
+
+    def test_bad_ttl_is_rejected_before_native(self):
+        with TestClient(self.app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            response = client.post('/api/v1/chat/claude/identity/configure', json={'settings': {'sidCacheMinutes': 0}})
+            self.assertEqual(response.status_code, 422)
+            exchange.assert_not_called()
+
+    def test_live_api_cannot_switch_to_single_user(self):
+        with TestClient(self.app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
+            response = client.post('/api/v1/chat/identity/configure',
+                                   json={'settings': {'mode': 'native_single_user'}})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()['error'], 'identity_mode_is_deployment_owned')
+            exchange.assert_not_called()

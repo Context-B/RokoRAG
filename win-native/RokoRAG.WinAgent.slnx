@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RokoRAG.Agent.Contracts/RokoRAG.Agent.Contracts.csproj" />
+    <Project Path="src/RokoRAG.Agent.Credentials/RokoRAG.Agent.Credentials.csproj" />
+    <Project Path="src/RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" />
+    <Project Path="src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj" />
+    <Project Path="src/RokoRAG.Agent.Management/RokoRAG.Agent.Management.csproj" />
+    <Project Path="src/RokoRAG.Agent.Storage/RokoRAG.Agent.Storage.csproj" />
+    <Project Path="src/RokoRAG.Agent.Transport/RokoRAG.Agent.Transport.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RokoRAG.Agent.Architecture.Tests/RokoRAG.Agent.Architecture.Tests.csproj" />
+  </Folder>
+</Solution>
