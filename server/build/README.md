@@ -33,6 +33,16 @@ file/archive checksums. Embedded images go only in the Docker artifact.
 
 ## Build locally
 
+List all options with one short description per line without starting a build:
+
+```powershell
+.\build\build.ps1 -help
+```
+
+`-h` is an alias for `-help`. Use `-helpverbose` for detailed descriptions,
+defaults, incompatible combinations, and examples. PowerShell's `-?` and
+`Get-Help .\build\build.ps1 -Full` also show help. Build tools are not required to view it.
+
 ```powershell
 .\build\build.ps1
 ```
