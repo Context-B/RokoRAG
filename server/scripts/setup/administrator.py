@@ -48,9 +48,10 @@ def ensure_administrator(docker, config, *, unattended=False, read=None, passwor
             print('Enter a valid email address.')
             continue
         break
+    print("Choose a temporary administrator password of at least 14 characters. You'll be asked to change it on your first login.", flush=True)
     while True:
-        secret = password('Administrator password: ')
-        confirmation = password('Confirm administrator password: ')
+        secret = password('Temporary administrator password: ')
+        confirmation = password('Confirm temporary administrator password: ')
         if secret != confirmation:
             print('Passwords do not match. Please enter them again.')
         elif len(secret) < 14:
