@@ -82,3 +82,12 @@ Do not delete the database volume, original deployment state, or TDE keys.
 This restores PostgreSQL, not source documents, deployment configuration or
 external services. It requires retained Native pairing; complete host-loss
 recovery is not included. Validate login and application retrieval after restore.
+
+After a successful restore or recheck, restart the Windows Native Agent service
+so it loads the restored configuration. Closing and reopening the Native window
+alone is not sufficient.
+
+After restarting the Windows Native Agent service, run Sync to reconcile the
+restored database with your current source files, or wait for the next scheduled
+Sync if configured. Files changed since the backup may not be reflected in
+search results until Sync finishes.

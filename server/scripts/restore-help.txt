@@ -39,6 +39,10 @@ are lost. Services stop during replacement and restart after verification.
 After a successful restore or recheck, restart the Windows Native Agent service
 so it loads the restored configuration. Closing and reopening the Native window
 alone is not sufficient.
+After restarting the Windows Native Agent service, run Sync to reconcile the
+restored database with your current source files, or wait for the next scheduled
+Sync if configured. Files changed since the backup may not be reflected in
+search results until Sync finishes.
 There is no automatic rollback. Failed recovery can leave the application
 stopped. An unresolved restore record requires review; this is not a rescue/reset
 tool. Schema migration and setup.sh rescue support are not included.

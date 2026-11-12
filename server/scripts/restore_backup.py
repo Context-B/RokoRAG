@@ -20,6 +20,11 @@ NATIVE_RESTART_GUIDANCE = (
     'Next step: Restart the Windows Native Agent service so it loads the restored configuration. '
     'Closing and reopening the Native window alone is not sufficient.'
 )
+SYNC_GUIDANCE = (
+    'After restarting the Windows Native Agent service, run Sync to reconcile the restored database '
+    'with your current source files, or wait for the next scheduled Sync if configured. '
+    'Files changed since the backup may not be reflected in search results until Sync finishes.'
+)
 
 
 def persistent_replicas(config, replicas):
@@ -112,6 +117,7 @@ def recheck(settings, *, yes=False):
         ops.write_json(path, record)
         print('Recheck succeeded. Restore recorded as completed; no database files were replaced.')
         print(NATIVE_RESTART_GUIDANCE)
+        print(SYNC_GUIDANCE)
     except BaseException as error:
         record.update(state='failed', error=safe_error(error))
         ops.write_json(path, record)
@@ -299,6 +305,7 @@ def restore(settings, package, staging, progress=print, *, identity_file=None, y
             ops.write_json(state, record)
             progress('Database restore completed in the existing volume. Previously running services restarted.', flush=True)
             progress(NATIVE_RESTART_GUIDANCE, flush=True)
+            progress(SYNC_GUIDANCE, flush=True)
         except BaseException as error:
             record['state'] = 'failed'
             record['error'] = safe_error(error)

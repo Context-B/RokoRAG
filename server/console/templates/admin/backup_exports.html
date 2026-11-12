@@ -113,6 +113,7 @@
     <p>On the Docker host, run <code>sudo ./restore.sh</code> from the RokoRAG installation directory. The guided process asks you to select a backup and provide its private decryption key.</p>
     <p>Alternatively, run <code>sudo /opt/rokorag/restore.sh</code> from any directory on the Docker host.</p>
     <p>Restoring replaces the current database and temporarily stops application services. Afterward, restart the Windows Native Agent service.</p>
+    <p>After restarting the Windows Native Agent service, run Sync to reconcile the restored database with your current source files, or wait for the next scheduled Sync if configured. Files changed since the backup may not be reflected in search results until Sync finishes.</p>
     <a class="underline" href="https://github.com/Context-B/RokoRAG/blob/main/server/docs/RESTORE_BACKUP.md" target="_blank" rel="noopener">Restore instructions</a>
   </div>
   <script>
