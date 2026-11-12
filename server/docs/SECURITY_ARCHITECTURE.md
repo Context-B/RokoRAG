@@ -141,9 +141,11 @@ and [key delivery and recovery details](BACKUPS.md).
 ## Recovery status and external data flows
 
 The selected replacement backup design is encrypted, self-contained full physical
-backups with the required WAL and a separate recovery kit containing external keys.
-Production scheduling, export/status, retention, recovery-kit delivery, and restore
-remain outstanding according to [BACKUPS.md](BACKUPS.md). Databasus is retired.
+backups with the required WAL and matching TDE keyring encrypted inside each new
+package. Scheduling, export/status, retention, and in-place database restore are
+implemented; replacement-installation recovery remains deferred. The customer
+retains the age private identity separately. See [BACKUPS.md](BACKUPS.md).
+Databasus is retired.
 Compatibility tests are evidence of a tested backup mechanism, not complete host-loss
 recovery. Source files remain authoritative, but application and identity state also
 need protection; rebuilding embeddings does not recover all configuration.

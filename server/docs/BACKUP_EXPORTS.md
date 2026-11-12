@@ -6,10 +6,12 @@ scheduling, rollover, email notifications, and manual jobs. There is no required
 CLI enrollment step.
 
 An initial [offline database restore command](RESTORE_BACKUP.md) requires the
-original settings and Native pairing. Recovery-kit delivery, continuous WAL
-archiving, PITR, and Native delivery remain deferred. A completed export is not proof of
-verified disaster recovery. Keep the age private identity and external TDE
-keyring separately; neither is included in backup packages.
+original settings and Native pairing. New packages include their matching TDE
+keyring, encrypted inside the backup with the same age public key. Retain the
+age private identity separately; it decrypts both layers. Older packages still
+require their separately retained TDE keyring. Replacement-installation recovery,
+continuous WAL archiving, PITR, and Native delivery remain deferred. A completed
+export is not proof of verified disaster recovery for your installation.
 
 ## Choose host paths during setup
 
@@ -68,9 +70,12 @@ must be performed for your environment; mocked filesystem tests are insufficient
 Open **Backup exports** on the dashboard. The page shows both paths, readiness,
 local and destination capacity, job history, pending delivery and failure details.
 Provide an age X25519 public recipient (`age1...`) generated on a trusted system.
-Keep its private identity separately. Automated TDE keyring export is not yet
-available; Native retains the key, but this is not a substitute for a tested
-recovery kit. Recipient rotation is deferred to recovery lifecycle tooling.
+Keep its private identity separately. Each new backup captures the keyring from
+the protected runtime mount, checks it against Native and PostgreSQL's mount,
+and checks it again after the physical copy. A mismatch or change fails the job
+without publishing completed output. The Console identifies whether the latest
+completed backup includes recovery material. Recipient rotation is deferred to
+recovery lifecycle tooling.
 
 Default schedule is 02:00 UTC, retaining seven completed destination packages.
 One missed scheduled run is caught up after downtime. Jobs are serialized with
@@ -83,6 +88,15 @@ storage is unavailable; enabling or starting a job requires ready storage.
 PostgreSQL creates a full plain-directory backup with encrypted streamed WAL in
 local staging. RokoRAG packages and encrypts it locally before contacting the
 export destination. Plaintext working files never reach remote storage.
+
+The keyring member, `recovery/tde.keyring.age`, is encrypted directly from memory
+before entering disk staging. It stays encrypted even in temporary plaintext
+package archives. Its checksum and recovery format are included in the outer
+authenticated manifest, alongside the installation identity and PostgreSQL
+image/version. Copy and retain the single `.tar.age` file as a unit. The age
+private identity is never included. The exporter does not need that private key;
+isolated recovery testing establishes compatibility, rather than decrypting
+every production export automatically.
 
 Physical verification uses `pg_verifybackup -s -n` for encrypted WAL, with a
 narrow `--ignore=pg_tde/wal_keys` exception: streamed backup WAL-key metadata can

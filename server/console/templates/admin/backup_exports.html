@@ -16,7 +16,7 @@
   </style>
   <a href="/" class="underline">Back to dashboard</a>
   <h1 class="text-2xl font-semibold">Backup exports</h1>
-  <p>Optional encrypted full database exports. You manage copying completed packages to independent storage. Recovery-kit tooling is pending.</p>
+  <p>Optional encrypted full database exports. New backups include their matching encrypted TDE keyring. You manage copying completed packages to independent storage. Complete host-loss recovery is not yet supported.</p>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   {% set job = state.job or {} %}
@@ -37,6 +37,7 @@
     {% if state.staging_free_bytes is number %}<p>Local staging space: {{ '%.1f'|format(state.staging_free_bytes / 1073741824) }} GiB</p>{% endif %}
     {% if state.pending_delivery %}<p role="alert">Encrypted package created {{ state.pending_delivery.completed_at }}; awaiting delivery. New backups are paused.</p>{% endif %}
     <p>Latest completed export: {{ state.latest.completed_at if state.latest else 'None' }}</p>
+    {% if state.latest %}<p>{% if state.latest.tde_recovery_included %}This backup includes encrypted TDE recovery material.{% else %}This older backup requires its separately retained TDE keyring.{% endif %}</p>{% endif %}
     {% if state.free_bytes is number %}<p>Available space: {{ '%.1f'|format(state.free_bytes / 1073741824) }} GiB</p>{% endif %}
     {% for reason in state.reasons or [] %}<p role="alert">{{ reason }}</p>{% endfor %}
     {% if state.notification_error %}<p role="alert">{{ state.notification_error }}</p>{% endif %}
@@ -54,7 +55,7 @@
       <p>Copy the public key printed by the command into the field below. Keep the generated file in secure storage separate from this server: it contains the private key needed to decrypt backups. Never paste the private key here.</p>
     </details>
     <label class="block">Backup encryption public key<input class="block border w-full" name="recipient" value="{{ policy.recipient or '' }}" required placeholder="age1..."></label>
-    <p>Keep the corresponding private identity and the TDE recovery key separately. An export alone is insufficient for recovery.</p>
+    <p>Keep the corresponding age private key separately from your backups. It decrypts both the backup and its included TDE recovery material. Retain the original installation settings and Native pairing for the current restore workflow.</p>
     <h2 class="font-semibold">3. Schedule and retention</h2>
     <label class="block"><input type="checkbox" name="enabled" {% if policy.enabled %}checked{% endif %}> Run a backup automatically every day</label>
     <p>Leave unchecked for manual backups only. Changes take effect when you save.</p>

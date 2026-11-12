@@ -215,8 +215,10 @@ def restore(settings, package, staging, progress=print, *, identity_file=None, y
     with verified_input(package, identity_file, staging, budget, paths(config)['export_path'],
                         interactive=sys.stdin.isatty(), progress=progress) as (package, files, manifest):
         metadata = manifest['metadata']
-        if metadata.get('backup_type') != 'full' or set(manifest['files']) != {'database.tar'}:
-            raise ValueError('Expected a full database export.')
+        from scripts.deployment import tde_recovery
+        included = tde_recovery.validate_manifest(manifest)
+        if not included:
+            progress('Legacy backup: the original TDE keyring must remain available through Native.', flush=True)
         original = str(UUID(metadata['installation_id']))
         if original != config.get('tde', {}).get('installation_id'):
             raise ValueError('Use the original installation settings and Native pairing for this backup.')
@@ -235,6 +237,11 @@ def restore(settings, package, staging, progress=print, *, identity_file=None, y
             raise ValueError('Insufficient Docker storage above the 10 GiB reserve.')
         progress('Retrieving the original TDE key from Native…', flush=True)
         key = EncryptionKeys(config, original).resolve(DATABASE_TDE_KEYRING)
+        if included:
+            import hashlib
+            import hmac
+            if not hmac.compare_digest(hashlib.sha256(key).hexdigest(), metadata['tde_recovery']['sha256']):
+                raise ValueError('Native TDE key differs from this backup; database replacement refused.')
         tde.install_mount(config, settings)
         tde.publish(config, key)
         del key

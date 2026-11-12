@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from scripts.deployment import backup_package, docker_operations
+from scripts.deployment import backup_package, docker_operations, tde_recovery
 from scripts.deployment.export_engine import publish_package, VERIFY_OPTIONS
 from tests.test_swarm_deploy import configuration
 
@@ -45,12 +45,20 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
     def create(container):
         docker('volume', 'create', container)
         docker('create', '--name', container, '--network', 'none', '--user', '0',
+               *(['--tmpfs', '/recovery:mode=0700,size=1m'] if container == restored else []),
                '--mount', f'type=volume,source={container},target={pgdata}',
                '-e', 'PGDATA=' + pgdata, '-e', 'POSTGRES_USER=rokorag',
                '-e', 'POSTGRES_DB=rokorag', '-e', 'POSTGRES_PASSWORD=fixture-password',
                '--entrypoint', '/bin/bash', image, '-c',
-               'mkdir -p /recovery; chown -R postgres:postgres /recovery; '
+               'mkdir -p /recovery; chown -R postgres:postgres /recovery; ' +
+               ('while [ ! -s /recovery/tde.keyring ]; do sleep 1; done; ' if container == restored else '') +
                'exec /entrypoint.sh postgres -c shared_preload_libraries=pg_tde')
+
+    def inject_key(container, key):
+        result = subprocess.run(['docker', 'exec', '-i', container, 'bash', '-ec',
+            'umask 077; cat > /recovery/incoming; chown postgres:postgres /recovery/incoming; '
+            'mv /recovery/incoming /recovery/tde.keyring'], input=key, capture_output=True)
+        assert result.returncode == 0, 'Could not supply isolated fixture keyring'
 
     def assert_data(container):
         assert sql(container, 'SHOW pg_tde.wal_encrypt').stdout.strip() == 'on'
@@ -123,11 +131,7 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
         docker('exec', source, 'tar', '-cf', '/tmp/database.tar', '-C', '/tmp/basebackup', '.')
         plain = tmp_path / 'database.tar'
         docker('cp', source + ':/tmp/database.tar', str(plain))
-        kit = tmp_path / 'recovery-kit'
-        kit.mkdir()
-        docker('cp', source + ':' + keyring, str(kit / 'tde.keyring'))
         recipient, identity = backup_package.generate_key()
-        (kit / 'age-identity.txt').write_text(identity)
         with tarfile.open(plain) as archive:
             names = {member.name.removeprefix('./') for member in archive}
         assert 'pg_tde/wal_keys' in names
@@ -135,8 +139,12 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
         assert not {'standby.signal', 'recovery.signal'} & names
         assert not any(name.endswith(('tde.keyring', 'age-identity.txt')) for name in names)
         package = tmp_path / 'backup.age'
+        key_result = subprocess.run(['docker', 'exec', source, 'cat', keyring], capture_output=True)
+        assert key_result.returncode == 0, 'Could not read isolated fixture keyring'
         publish_package(package, plain,
-                        {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient)
+                        {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient,
+                        tde_key=key_result.stdout)
+        del key_result
         plain.unlink()
         docker('rm', '-f', '-v', source)
         transaction.wait(timeout=30)
@@ -148,29 +156,23 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
                 pytest.fail('Wrong age identity was accepted')
 
         create(restored)
-        with backup_package.verified(package, (kit / 'age-identity.txt').read_text(), directory=tmp_path) as (files, manifest):
+        with backup_package.verified(package, identity, directory=tmp_path) as (files, manifest):
             assert manifest['metadata']['backup_type'] == 'full'
             # docker cp extracts this fixture tar, preserving Linux permissions.
             with (files / 'database.tar').open('rb') as stream:
                 result = subprocess.run(['docker', 'cp', '-', restored + ':' + pgdata],
                                         stdin=stream, capture_output=True, timeout=180)
             assert result.returncode == 0, result.stderr
+            recovered_key = tde_recovery.decrypt(files, manifest, identity)
 
         # The restored container has neither source storage nor a keyring yet.
         docker('start', restored)
-        for _ in range(30):
-            if docker('inspect', '-f', '{{.State.Running}}', restored).stdout.strip() == 'false':
-                break
-            time.sleep(1)
-        else:
-            pytest.fail('Encrypted cluster started without its external keyring')
-        logs = docker('logs', restored)
-        assert '"fixture-key" not found in key provider "fixture"' in logs.stdout + logs.stderr
-        docker('cp', str(kit / 'tde.keyring'), restored + ':' + keyring)
-        docker('start', restored)
+        assert sql(restored, 'SELECT 1', check=False).returncode != 0
+        inject_key(restored, recovered_key)
         ready(restored)
         assert_data(restored)
         docker('restart', restored)
+        inject_key(restored, recovered_key)
         ready(restored)
         assert_data(restored)
     finally:

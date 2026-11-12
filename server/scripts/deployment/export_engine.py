@@ -5,11 +5,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from scripts.deployment import backup_package, export_storage as storage
+from scripts.deployment import backup_package, export_storage as storage, tde, tde_recovery
 from scripts.deployment.docker_operations import DeploymentError
 
 CONTAINER_ROOT = '/run/rokorag-backup-export'
@@ -17,15 +18,22 @@ CONTAINER_ROOT = '/run/rokorag-backup-export'
 VERIFY_OPTIONS = ('-s', '-n', '--ignore=pg_tde/wal_keys')
 
 
-def publish_package(destination, database_tar, metadata, recipient, *, check=None):
+def publish_package(destination, database_tar, metadata, recipient, *, tde_key, check=None):
     """Shared by the production exporter and isolated restore acceptance test."""
     destination = Path(destination)
     partial = destination.with_name('.' + destination.name + '.partial')
     if destination.exists() or partial.exists():
         raise storage.ExportError('Backup output already exists.')
     try:
-        backup_package.create(partial, {'database.tar': Path(database_tar)}, metadata, recipient,
-                              staging=Path(database_tar).parent, check=check)
+        ciphertext, recovery = tde_recovery.seal(tde_key, recipient)
+        with tempfile.TemporaryDirectory(dir=Path(database_tar).parent, prefix='sealed-key-') as directory:
+            sealed = Path(directory) / 'tde.keyring.age'
+            with sealed.open('xb') as stream:
+                stream.write(ciphertext)
+            metadata = dict(metadata, tde_recovery=recovery, recovery_tooling='tde-keyring-included',
+                            external_keys_required=['age identity'])
+            backup_package.create(partial, {'database.tar': Path(database_tar), tde_recovery.MEMBER: sealed},
+                                  metadata, recipient, staging=Path(database_tar).parent, check=check)
         os.rename(partial, destination)
         if os.name == 'posix':
             descriptor = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -93,6 +101,8 @@ class Engine:
         container_mount = self.docker.run('exec', container, 'stat', '-c', '%d:%i', CONTAINER_ROOT).strip()
         if container_mount != f'{host_mount.st_dev}:{host_mount.st_ino}':
             raise storage.ExportError('PostgreSQL sees a different backup mount. Redeploy after changing host storage.')
+        key_snapshot = tde_recovery.capture(self.docker, self.config, container)
+        tde.verify_database(self.docker, self.config)
         user = self.config['settings'].get('POSTGRES_USER', 'rokorag')
         db = self.config['settings'].get('POSTGRES_DB', 'rokorag')
         def sql(query):
@@ -153,6 +163,8 @@ class Engine:
                                 show_stderr=True)
             except DeploymentError as error:
                 raise storage.ExportError('PostgreSQL backup verification failed: ' + str(error)) from None
+            if tde_recovery.capture(self.docker, self.config, container) != key_snapshot:
+                raise storage.ExportError('TDE keyring changed during backup; no completed export was published.')
             self.progress('package', 'Packaging and encrypting the completed physical backup.')
             plain = work / 'database.tar'
             with tarfile.open(plain, 'w') as archive:
@@ -173,15 +185,16 @@ class Engine:
                         archive.addfile(member)
             metadata = dict(backup_type='full', encryption='age', image=info['Config']['Image'],
                 postgres_version=version, installation_id=self.identity, created_at=datetime.now(timezone.utc).isoformat(),
-                recovery_tooling='pending', external_keys_required=['age identity', 'TDE keyring'])
+                recovery_tooling='tde-keyring-included', external_keys_required=['age identity'])
             manifest = Path(__file__).resolve().parents[2] / 'release-manifest.json'
             if manifest.is_file():
                 release = json.loads(manifest.read_text())
                 metadata['release'] = {key: release.get(key) for key in ('version', 'sources', 'sourceVersions')}
             name = 'backup-' + self.identity + '-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + job + '.tar.age'
             target = exports / name
-            publish_package(target, plain, metadata, self.policy['recipient'], check=guard)
-            result = dict(name=name, size=target.stat().st_size, completed_at=datetime.now(timezone.utc).isoformat())
+            publish_package(target, plain, metadata, self.policy['recipient'], tde_key=key_snapshot[0], check=guard)
+            result = dict(name=name, size=target.stat().st_size, completed_at=datetime.now(timezone.utc).isoformat(),
+                          tde_recovery_included=True)
             result['sha256'] = backup_package.checksum(target, guard)
             result['installation_id'] = self.identity
             self.pending(result)

@@ -139,7 +139,7 @@ class Manager:
             staging_free_bytes=observation.get('staging_free_bytes'), pending_delivery=self.store.get('pending_delivery'),
             latest=self.store.get('last_success', {}), job=self.store.latest(), history=history,
             reasons=reasons, free_bytes=observation.get('free_bytes'),
-            notification_error=self.store.get('notification_error', ''), recovery_tooling='pending',
+            notification_error=self.store.get('notification_error', ''), recovery_tooling='tde-keyring-supported',
             smtp_configured=bool(self.store.get('smtp')))
 
     def configure(self, payload):

@@ -1,7 +1,7 @@
 """Versioned recovery packages using age authenticated public-key encryption.
 
-Only the recipient is retained on the server. The private key is returned once
-to the browser, and supplied transiently for initial recovery verification.
+Only the recipient is retained on the server. The customer retains the private
+key separately and supplies it transiently for recovery verification.
 """
 from contextlib import contextmanager
 import hashlib
@@ -178,4 +178,9 @@ def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
                         digest.update(data)
                 if digest.hexdigest() != entry['sha256']:
                     raise ValueError('Recovery member failed its integrity check.')
+        if manifest.get('metadata', {}).get('backup_type') == 'full':
+            from scripts.deployment import tde_recovery
+            if tde_recovery.validate_manifest(manifest):
+                key = tde_recovery.decrypt(destination, manifest, identity)
+                del key
         yield destination, manifest

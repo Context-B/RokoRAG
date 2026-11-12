@@ -29,8 +29,9 @@ The selected replacement for Databasus is a nightly full physical backup,
 including the WAL needed to make that backup consistent, encrypted with age.
 Continuous WAL archiving, PITR and incremental backups are outside this first
 version. **Optional encrypted exports with configurable local staging and local
-or mounted CIFS/NFS destinations are implemented; production restore
-and recovery-kit delivery are pending.** See [Backup exports](BACKUP_EXPORTS.md)
+or mounted CIFS/NFS destinations, in-place restore, and encrypted TDE keyring
+inclusion in new backups are implemented. Replacement-installation recovery
+remains deferred.** See [Backup exports](BACKUP_EXPORTS.md)
 for setup, capacity, rollover and customer sweep responsibilities. Databasus is no longer
 deployed; its host manager and browser controls are disabled. The legacy code
 and documentation below remain for a separate cleanup.
@@ -40,7 +41,7 @@ embedding and indexing, and also preserve application and Keycloak identity
 configuration. After restore, reconcile with the authoritative source files,
 including incomplete indexing and changes since the backup.
 
-The intended first-release design is:
+The current backup design is:
 
 * An optional backup export bind mount. Users may leave backups unconfigured,
   including for evaluation.
@@ -52,16 +53,17 @@ The intended first-release design is:
 * Full physical backups with streamed WAL. With TDE WAL encryption, use
   `pg_tde_basebackup --format=plain --wal-method=stream --encrypt-wal` into
   staging, then package and encrypt it. Do not rotate TDE keys during backup.
-* A separate recovery kit containing the age identity and, when TDE is enabled,
-  the external keyring and the configuration needed to locate it. The principal
-  key must not be bundled inside the database backup. Preserve keys needed by
-  every retained backup independently of the running database.
+* A matching TDE keyring encrypted inside each new backup package using the
+  same age public key. The raw keyring never enters plaintext disk staging.
+  Keep the age private identity separately; it is not included in the package.
+  Legacy backups still require their separately retained external keyring.
 * Destructive, in-place restore while dependent services are stopped, followed
   by source reconciliation. PostgreSQL replays the included WAL for consistency;
   no ongoing archive or archive `restore_command` is part of this design.
 
 Scheduling, export mounting, publication/status and retention use the replacement
-export service. Recovery-kit delivery and production restore remain separate work.
+export service. In-place restore is implemented; replacement-installation recovery
+remains separate work.
 No Databasus migration or recovery compatibility is provided by this replacement.
 
 ## Planned implementation: Percona PostgreSQL with TDE
@@ -115,8 +117,9 @@ Inspect `systemctl status rokorag-tde-<stack>.service` and its journal for key
 retrieval failures. Repair pairing/connectivity and rerun deployment after a
 provisioning failure. Interrupted database initialization can leave partial data;
 development reset remains explicit. Never delete a working keyring or unmount its
-filesystem while PostgreSQL runs. No automatic key rotation or recovery-kit
-export is included in this piece.
+filesystem while PostgreSQL runs. No automatic key rotation is included.
+New backup exports preserve the matching keyring encrypted with the backup's
+age public key; this does not replace the runtime Native key-retrieval service.
 
 `noswap` protects the keyring filesystem, not every process-memory copy. Percona
 manages its internal key memory; the retrieval process necessarily handles key

@@ -1,5 +1,23 @@
 # Restore the existing database
 
+New backups include `recovery/tde.keyring.age`, containing the matching TDE
+keyring encrypted with the same age public key as the database package. Keep
+the age private key separately: it decrypts both layers. The extra encryption
+keeps the raw keyring out of plaintext packaging and restore staging files.
+The authenticated manifest records the recovery format, keyring checksum,
+installation identity, PostgreSQL image/version, and recovery instructions.
+
+Backups created before this feature require their separately retained original
+TDE keyring. Copy and retain each new `.tar.age` file as a unit; no companion
+key file or new passphrase is required. New backups fail if Native and the live
+PostgreSQL keyring disagree or the keyring changes during database backup.
+
+This preserves recovery material, not a replacement-installation workflow.
+The current restore still requires the original settings, Native pairing and
+Native key access; it does not overwrite Native's key with the packaged key.
+Isolated acceptance tests prove database recovery using only a new backup and
+its age private key. Complete host-loss recovery remains unsupported.
+
 If the database restored but final startup checks failed, run
 `./restore.sh --recheck`. It checks the recorded installation, image and volume,
 then asks permission to verify the existing database and restart services. It

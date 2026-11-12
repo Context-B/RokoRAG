@@ -28,7 +28,7 @@ def test_exports_replace_retired_ui_without_calling_databasus():
         assert '<code>sudo /opt/rokorag/restore.sh</code>' in page.text
         assert 'restart the Windows Native Agent service' in page.text
         assert 'https://github.com/Context-B/RokoRAG/blob/main/server/docs/RESTORE_BACKUP.md' in page.text
-        assert 'Recovery-kit tooling is pending.' in page.text
+        assert 'New backups include their matching encrypted TDE keyring.' in page.text
         assert 'Production restore and recovery-kit tooling are pending.' not in page.text
         assert client.get('/services/backups/status').json()['protected'] is False
         assert client.post('/services/backups').status_code == 403

@@ -1,6 +1,7 @@
 """Terminal inputs for restore; never pass secret material through the shell."""
 from datetime import datetime, timezone
 import getpass
+import sys
 from pathlib import Path
 from contextlib import contextmanager, ExitStack
 
@@ -9,7 +10,25 @@ class Cancelled(ValueError):
     pass
 
 
+_line_editing_initialized = False
+
+
+def enable_line_editing():
+    """Activate terminal editing without retaining paths or accidental secrets."""
+    global _line_editing_initialized
+    if _line_editing_initialized or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    _line_editing_initialized = True
+    try:
+        import readline
+    except ImportError:
+        print('Terminal line editing is unavailable; use Backspace to correct input before pressing Enter.')
+    else:
+        readline.set_auto_history(False)
+
+
 def prompt(message):
+    enable_line_editing()
     value = input(message).strip()
     if value.lower() in {'q', 'cancel'}:
         raise Cancelled('Restore cancelled before database replacement.')

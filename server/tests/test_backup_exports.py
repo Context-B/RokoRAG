@@ -90,13 +90,13 @@ def test_publication_roundtrip_and_no_plaintext_in_export_folder(tmp_path):
     def check():
         assert not output.exists()
         assert all(path.name.endswith('.partial') for path in exports.iterdir())
-    publish_package(output, source, {'backup_type': 'full'}, recipient, check=check)
+    publish_package(output, source, {'backup_type': 'full'}, recipient, tde_key=b'keyring-fixture', check=check)
     assert list(exports.iterdir()) == [output]
     with backup_package.verified(output, identity, directory=staging) as (files, manifest):
         assert (files / 'database.tar').read_bytes() == source.read_bytes()
         assert manifest['metadata']['backup_type'] == 'full'
     with pytest.raises(ValueError):
-        publish_package(output, source, {}, recipient)
+        publish_package(output, source, {}, recipient, tde_key=b'keyring-fixture')
 
 
 def test_failed_publication_removes_partial_only(tmp_path):
@@ -108,7 +108,7 @@ def test_failed_publication_removes_partial_only(tmp_path):
     def full():
         raise ValueError('disk full')
     with pytest.raises(ValueError):
-        publish_package(output, source, {}, backup_package.generate_key()[0], check=full)
+        publish_package(output, source, {}, backup_package.generate_key()[0], tde_key=b'keyring-fixture', check=full)
     assert not output.exists() and not list(tmp_path.glob('*.partial'))
     assert prior.read_text() == 'keep'
 
@@ -184,10 +184,13 @@ def test_unsupported_storage_rejected(tmp_path, monkeypatch, filesystem):
         storage.inspect(tmp_path.resolve())
 
 
-@pytest.mark.parametrize('verification_fails', [False, True])
+@pytest.mark.parametrize('verification_fails', [False, True, 'key-changed'])
 def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, monkeypatch, capacity, verification_fails):
     from scripts.deployment.export_engine import Engine, CONTAINER_ROOT
     import scripts.deployment.export_engine as module
+    snapshots = [(b'keyring-fixture', (1, 2)), (b'changed-key', (1, 3))] if verification_fails == 'key-changed' else None
+    monkeypatch.setattr(module.tde_recovery, 'capture', Mock(return_value=(b'keyring-fixture', (1, 2)), side_effect=snapshots))
+    monkeypatch.setattr(module.tde, 'verify_database', Mock())
     for name in ('.pending',):
         (tmp_path / name).mkdir()
     recipient, identity = backup_package.generate_key()
@@ -199,7 +202,7 @@ def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, mo
         calls.append(args)
         if 'pg_verifybackup' in args:
             assert kwargs.get('show_stderr') is True
-            if verification_fails:
+            if verification_fails is True:
                 raise module.DeploymentError('pg_verifybackup: error: fixture file size mismatch')
         if args[0] == 'ps':
             return container
@@ -229,7 +232,7 @@ def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, mo
     monkeypatch.setattr(module.os, 'chown', lambda *args: None, raising=False)
     records = []
     if verification_fails:
-        with pytest.raises(storage.ExportError, match='fixture file size mismatch'):
+        with pytest.raises(storage.ExportError, match='changed during backup' if verification_fails == 'key-changed' else 'fixture file size mismatch'):
             Engine(docker, {'stack': 'fixture', 'settings': {}}, tmp_path, p, IDENTITY,
                    Mock(), Mock(), records.append).run()
         assert not list((tmp_path / '.pending').iterdir())
@@ -237,6 +240,7 @@ def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, mo
         return
     result = Engine(docker, {'stack': 'fixture', 'settings': {}}, tmp_path, p, IDENTITY,
                     Mock(), Mock(), records.append).run()
+    assert result['tde_recovery_included'] is True
     assert [p.name for p in tmp_path.iterdir()] == ['.pending']
     assert records[0]['container'] == container and records[-1] is None
     with backup_package.verified(tmp_path / '.pending' / result['name'], identity, directory=tmp_path) as (files, manifest):

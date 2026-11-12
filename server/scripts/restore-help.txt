@@ -6,6 +6,9 @@ Usage: ./restore.sh [--package FILE --staging DIRECTORY] [options]
 With no package/staging arguments, guides you through selecting a backup,
 workspace, and private key. Requires the original settings, Native pairing,
 TDE key access, and the same PostgreSQL image as the backup.
+New backups also preserve an encrypted TDE keyring inside the package, using
+the same age private key. Legacy backups require a separately retained keyring.
+Replacement-installation recovery is not yet supported.
 
   --package FILE        Encrypted .tar.age backup to restore
   --staging DIRECTORY   Private local ext4/XFS workspace (created if missing)
