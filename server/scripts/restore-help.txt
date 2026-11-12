@@ -1,0 +1,44 @@
+Restore the existing RokoRAG database (Linux)
+
+Usage: ./restore.sh [--package FILE --staging DIRECTORY] [options]
+       python -m scripts.restore_backup [restore] [options]
+
+With no package/staging arguments, guides you through selecting a backup,
+workspace, and private key. Requires the original settings, Native pairing,
+TDE key access, and the same PostgreSQL image as the backup.
+
+  --package FILE        Encrypted .tar.age backup to restore
+  --staging DIRECTORY   Private local ext4/XFS workspace (created if missing)
+  --config FILE         Original installation settings; default:
+                        /var/lib/rokorag/installations/rokorag/settings.json
+  --identity-file FILE  Read one age private identity from a file
+  --yes                 Authorize overwriting without a confirmation prompt
+  --recheck             Verify a recorded restore and restart its services;
+                        no database overwrite or age key required. Use --yes
+                        to confirm recheck without a terminal.
+  --help, -h            Show this help without elevation or configuration
+
+Without --identity-file, a terminal prompt offers a file or a hidden key paste.
+Without --yes, type the displayed restore confirmation before data is replaced.
+Without a terminal, --package, --staging, --identity-file and --yes are required.
+Key-file paths are visible; pasted secret key input is hidden. Never pass the
+private key itself as an argument. Standard age-keygen comment lines are allowed.
+In a terminal, mistyped filenames and invalid keys can be retried. If decryption
+fails, choose another key, another backup, or cancel. Enter q or cancel at input
+prompts (including hidden key entry). Unattended runs fail without retrying.
+
+Examples:
+  ./restore.sh
+  ./restore.sh --recheck
+  ./restore.sh --package /backups/backup.tar.age --staging /var/lib/restore-work
+  sudo ./restore.sh --package /backups/backup.tar.age \
+    --staging /var/lib/restore-work --identity-file /secure/key.txt --yes
+
+Restore permanently replaces the existing database; changes since the backup
+are lost. Services stop during replacement and restart after verification.
+After a successful restore or recheck, restart the Windows Native Agent service
+so it loads the restored configuration. Closing and reopening the Native window
+alone is not sufficient.
+There is no automatic rollback. Failed recovery can leave the application
+stopped. An unresolved restore record requires review; this is not a rescue/reset
+tool. Schema migration and setup.sh rescue support are not included.

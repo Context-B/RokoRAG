@@ -283,14 +283,23 @@ class ReleaseBundleTests(unittest.TestCase):
             root = Path(directory)
             payload = root / 'payload'
             payload.mkdir()
-            (payload / 'setup.sh').write_bytes(b'#!/bin/bash\necho ready\n')
+            scripts = ('setup.sh', 'start.sh', 'stop.sh', 'restart.sh', 'reset.sh',
+                       'restore.sh', 'scripts/helper.sh')
+            for name in scripts:
+                path = payload / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'#!/bin/bash\necho ready\n')
+                path.chmod(0o644)  # Archive permissions must not depend on the build host.
             (payload / 'images.tar').write_bytes(b'image' * 1000)
             manifest = {'artifact': 'docker'}
             bundle = builder.package(payload, root / 'dist', 'test', manifest)
             self.assertEqual(bundle.suffix, '.tar')
             self.assertEqual(bundle.with_suffix('.tar.sha256').read_text().split()[0], artifacts.file_checksum(bundle))
             with tarfile.open(bundle) as archive:
-                self.assertEqual(archive.getmember('setup.sh').mode, 0o755)
+                for name in scripts:
+                    self.assertEqual(archive.getmember(name).mode, 0o755)
+                self.assertEqual(archive.getmember('images.tar').mode, 0o644)
+                self.assertEqual(archive.getmember('release-manifest.json').mode, 0o644)
                 self.assertEqual(archive.extractfile('images.tar').read(), b'image' * 1000)
                 saved = json.load(archive.extractfile('release-manifest.json'))
                 self.assertEqual(saved['files']['images.tar'], artifacts.file_checksum(payload / 'images.tar'))
@@ -883,6 +892,10 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertTrue((payload / f'{action}.ps1').is_file())
             self.assertNotIn(b'\r', (payload / 'setup.sh').read_bytes())
             self.assertEqual((payload / 'scripts/helper.sh').read_bytes(), b'#!/usr/bin/env bash\necho ready\n')
+            self.assertTrue((payload / 'restore.sh').is_file())
+            if builder.os.name == 'posix':
+                for script in payload.rglob('*.sh'):
+                    self.assertEqual(script.stat().st_mode & 0o777, 0o755, str(script))
             self.assertFalse((payload / 'deployment/Dockerfile').exists())
             self.assertFalse((payload / 'deployment/launcher.go').exists())
 

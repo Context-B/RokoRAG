@@ -15,16 +15,17 @@ def write_launchers(destination, runtime=None):
             "    Uninstall-NativeApplication\n"
             "    exit 0\n"
             "} catch { Write-Host $_.Exception.Message -ForegroundColor Yellow; exit 1 }\n")
-    for action in ACTIONS:
+    for action in (*ACTIONS, 'restore'):
         shell = destination / f'{action}.sh'
         if shell.is_symlink():
             raise ValueError(f'Refusing to overwrite linked launcher: {shell}')
         root = (f'root={shlex.quote(str(runtime))}' if runtime else
                 'root=$(cd "$(dirname "$0")" && pwd)')
+        command = '"$root/scripts/restore.sh"' if action == 'restore' else f'"$root/scripts/lifecycle.sh" {action}'
         shell.write_text(f'#!/usr/bin/env bash\nset -euo pipefail\n{root}\n'
-                         f'exec bash "$root/scripts/lifecycle.sh" {action} "$@"\n', newline='\n')
+                         f'exec bash {command} "$@"\n', newline='\n')
         shell.chmod(0o755)
-        if runtime is None:
+        if runtime is None and action != 'restore':
             (destination / f'{action}.ps1').write_text(
                 f'& (Join-Path $PSScriptRoot "scripts/lifecycle.ps1") -Action {action}\nexit $LASTEXITCODE\n')
 

@@ -15,6 +15,10 @@ import tempfile
 MAX_MANIFEST = 1024 * 1024
 
 
+class DecryptionError(ValueError):
+    """Key mismatch or damaged ciphertext; safe to retry before restoration."""
+
+
 def generate_key():
     from pyrage import x25519
     identity = x25519.Identity.generate()
@@ -103,6 +107,17 @@ def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
     with tempfile.TemporaryDirectory(dir=directory, prefix='recovery-') as temporary:
         root = Path(temporary)
         plain = root / 'archive.tar'
+        io_errors = []
+        class CheckedSource:
+            def __init__(self, source):
+                self.source = source
+
+            def read(self, size=-1):
+                try:
+                    return self.source.read(size)
+                except OSError as error:
+                    io_errors.append(error)
+                    raise
         class BoundedWriter:
             def __init__(self, output):
                 self.output, self.total = output, 0
@@ -110,17 +125,33 @@ def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
             def write(self, data):
                 self.total += len(data)
                 if self.total > max_bytes:
-                    raise ValueError('Recovery package exceeds the available restore budget.')
-                return self.output.write(data)
+                    error = ValueError('Recovery package exceeds the available restore budget.')
+                    io_errors.append(error)
+                    raise error
+                try:
+                    return self.output.write(data)
+                except OSError as error:
+                    io_errors.append(error)
+                    raise
 
             def flush(self):
-                return self.output.flush()
+                try:
+                    return self.output.flush()
+                except OSError as error:
+                    io_errors.append(error)
+                    raise
 
         with Path(package).open('rb') as source, plain.open('xb') as output:
             try:
-                pyrage.decrypt_io(source, BoundedWriter(output), [private])
-            except (pyrage.DecryptError, OSError, ValueError):
-                raise ValueError('Recovery package could not be decrypted within the restore budget.') from None
+                pyrage.decrypt_io(CheckedSource(source), BoundedWriter(output), [private])
+            except Exception as error:
+                if io_errors:
+                    raise io_errors[0] from None
+                # age also reports ciphertext authentication failures as OSError.
+                # Actual source/output failures have been captured above.
+                if isinstance(error, (pyrage.DecryptError, OSError)):
+                    raise DecryptionError('Recovery package could not be decrypted. The key may not match, or the backup may be damaged.') from None
+                raise
         with tarfile.open(plain, 'r:') as archive:
             members = archive.getmembers()
             if (not members or members[0].name != 'manifest.json' or members[0].size > MAX_MANIFEST

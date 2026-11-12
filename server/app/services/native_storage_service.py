@@ -74,7 +74,13 @@ class NativeStorageService:
                     400: 'The Native Agent rejected the source settings. Check the path, provider, and authentication.',
                     401: 'The Native Agent no longer authorizes this controller. Restore or renew its pairing.',
                     404: 'The source or controller storage API was not found. Refresh the list and check the Native Agent version.',
-                    409: 'This source changed in another operation. Refresh and try again.',
+                    409: (
+                        "Native's configuration conflicts with RokoRAG's. If you recently restored the system "
+                        'from a backup, restart the Windows Native Agent service, then close and reopen this dialog. '
+                        'Refreshing alone will not resolve a restore-related conflict.'
+                        if method == 'PUT' and suffix == '/configuration' else
+                        'This source changed in another operation. Refresh and try again.'
+                    ),
                     412: ('RokoRAG could not read this file from its watched root. Confirm that the root is Active, '
                           'the file still exists at the displayed path, and the Native Agent account can read it; '
                           'then run Sync again. Paths through junctions or symbolic links cannot be indexed.'),

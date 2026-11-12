@@ -1,5 +1,45 @@
 # Restore the existing database
 
+If the database restored but final startup checks failed, run
+`./restore.sh --recheck`. It checks the recorded installation, image and volume,
+then asks permission to verify the existing database and restart services. It
+does not decrypt a backup or replace database files. For unattended use, add
+`--yes`; no age private key is needed. Original Native TDE access is still required.
+A running verifier or mismatched record blocks recheck. Older failed records
+are supported. Success marks the record completed; failure retains the phase and
+error and attempts to leave services stopped. One-time migration/setup jobs remain
+stopped and are excluded from persistent-service readiness checks.
+
+Run `./restore.sh` from a release directory, or `/opt/rokorag/restore.sh` on an
+installed host, for a guided walkthrough. It lists backups from the configured
+export folder and offers a custom path, a private workspace, and either a key
+file or hidden private-key paste. Enter `q` at selection prompts to cancel.
+Use `./restore.sh --help` for all flags and examples; help needs no sudo or
+installation configuration.
+
+Terminal input errors can be retried without restarting the walkthrough. A bad
+filename or key-file path repeats that prompt; invalid keys allow another attempt
+or switching input method. If decryption fails, choose another key, another backup,
+or cancel. The selected workspace is retained. Enter `q` or `cancel`, including
+at hidden key input, or press Ctrl+C to cancel. No services stop during these
+retries. Storage/capacity, compatibility and Native failures are not treated as
+bad keys. Unattended runs fail immediately rather than prompting or retrying.
+
+For unattended restore, supply all inputs and explicit overwrite authorization:
+
+```bash
+sudo ./restore.sh --package /backups/backup.tar.age \
+  --staging /var/lib/rokorag-restore/rokorag \
+  --identity-file /secure/backup-key.txt --yes
+```
+
+`--identity-file` reads a standard age-keygen file (comments plus exactly one
+private identity). Its path is visible; the secret is never printed. `--yes`
+skips only overwrite confirmation, not validation. Without a terminal, missing
+inputs fail rather than prompting. The original Python command below supports
+the same flags. Existing workspace permissions are validated, never changed;
+a missing workspace is created privately on suitable local storage.
+
 Restore decrypts and validates the backup in a private staging directory, then
 replaces the database in the existing PostgreSQL Docker volume. There is no new
 data volume and no activation step. Changes made since the backup are lost.
@@ -9,7 +49,7 @@ settings, deployment state, Native pairing credentials, and access to the
 original TDE key. Use the same PostgreSQL image/release as the backup. Do not
 factory-reset the installation or delete its settings or keys.
 
-Create a dedicated local ext4/XFS staging directory owned by root with mode 0700.
+Use a dedicated local ext4/XFS staging directory owned by root with mode 0700.
 Provide capacity for decrypted staging and the restored database with a 10 GiB
 reserve. Enter the age private key at the hidden prompt, never in command-line
 arguments. Paste only its AGE-SECRET-KEY-... line.

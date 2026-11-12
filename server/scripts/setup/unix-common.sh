@@ -155,7 +155,7 @@ setup_main() {
     maintenance_root=$(.venv/bin/python -m scripts.setup.maintenance_runtime "$root")
     (cd "$maintenance_root" && uv sync --frozen --python 3.13 --group backup-host)
     .venv/bin/python -m scripts.setup.lifecycle_launchers /opt/rokorag --runtime "$maintenance_root"
-    echo 'Installed lifecycle commands: /opt/rokorag/{start,stop,restart,reset}.sh'
+    echo 'Installed lifecycle commands: /opt/rokorag/{start,stop,restart,reset,restore}.sh'
     .venv/bin/python scripts/deploy.py install --layout two-machine --role docker --config "$config" "$@"
     (cd "$maintenance_root" && .venv/bin/python -c 'from scripts.deployment.export_service import install; import sys; install(sys.argv[1])' "$config")
     (cd "$maintenance_root" && .venv/bin/python -c 'from deployment.swarm.native_credentials import install_timer; import sys; install_timer(sys.argv[1])' "$config")
