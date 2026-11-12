@@ -5,8 +5,9 @@ bind mounts; the Console enables/disables backups and manages encryption,
 scheduling, rollover, email notifications, and manual jobs. There is no required
 CLI enrollment step.
 
-Production restore commands, recovery-kit delivery, continuous WAL archiving,
-PITR, and Native delivery remain deferred. A completed export is not proof of
+An initial [offline database restore command](RESTORE_BACKUP.md) requires the
+original settings and Native pairing. Recovery-kit delivery, continuous WAL
+archiving, PITR, and Native delivery remain deferred. A completed export is not proof of
 verified disaster recovery. Keep the age private identity and external TDE
 keyring separately; neither is included in backup packages.
 
