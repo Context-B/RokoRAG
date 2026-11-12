@@ -16,7 +16,7 @@
   </style>
   <a href="/" class="underline">Back to dashboard</a>
   <h1 class="text-2xl font-semibold">Backup exports</h1>
-  <p>Optional encrypted full database exports. You manage copying completed packages to independent storage. Production restore and recovery-kit tooling are pending.</p>
+  <p>Optional encrypted full database exports. You manage copying completed packages to independent storage. Recovery-kit tooling is pending.</p>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   {% set job = state.job or {} %}
@@ -107,6 +107,13 @@
       <button data-cancel class="border rounded p-2" disabled>Cancel running backup</button>
     </form>
     <p>Cancellation stops local backup work and cleans up temporary files. Once delivery starts, let it finish; a failed pending delivery can be cancelled separately.</p>
+  </div>
+  <div class="rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Restore a backup</h2>
+    <p>On the Docker host, run <code>sudo ./restore.sh</code> from the RokoRAG installation directory. The guided process asks you to select a backup and provide its private decryption key.</p>
+    <p>Alternatively, run <code>sudo /opt/rokorag/restore.sh</code> from any directory on the Docker host.</p>
+    <p>Restoring replaces the current database and temporarily stops application services. Afterward, restart the Windows Native Agent service.</p>
+    <a class="underline" href="https://github.com/Context-B/RokoRAG/blob/main/server/docs/RESTORE_BACKUP.md" target="_blank" rel="noopener">Restore instructions</a>
   </div>
   <script>
     (() => {
