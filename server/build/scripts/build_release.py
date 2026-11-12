@@ -346,6 +346,7 @@ exec bash "$root/scripts/setup/$platform.sh" "$@"
     # Normalize the staged payload before recording its file checksums.
     for script in destination.rglob('*.sh'):
         script.write_bytes(script.read_bytes().replace(b'\r\n', b'\n'))
+        script.chmod(0o755)
 
 
 def split_native_payload(payload, destination):
