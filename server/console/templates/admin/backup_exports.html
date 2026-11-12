@@ -1,0 +1,186 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="max-w-3xl space-y-5">
+  <style>
+    .backup-settings label { display: block; margin-top: 1rem; }
+    .backup-settings input:not([type=checkbox]):not([type=hidden]), .backup-settings select { display: block; width: 100%; max-width: 36rem; margin-top: .35rem; padding: .55rem .7rem; border: 1px solid #94a3b8; border-radius: .375rem; background: white; color: #0f172a; }
+    .backup-settings input[type=checkbox] { margin-right: .45rem; }
+    .backup-settings summary { cursor: pointer; font-weight: 600; }
+    .backup-settings details { margin-top: 1rem; }
+    .backup-settings button:disabled { opacity: .45; cursor: not-allowed; }
+    .backup-settings pre { overflow-x: auto; padding: .75rem; background: #f1f5f9; }
+    .backup-result { border: 1px solid #64748b; border-left-width: 5px; border-radius: .375rem; padding: 1rem; background: #f8fafc; overflow-wrap: anywhere; }
+    .backup-result[data-outcome=completed] { border-color: #15803d; background: #f0fdf4; color: #14532d; }
+    .backup-result[data-outcome=failed] { border-color: #b91c1c; background: #fef2f2; color: #7f1d1d; }
+    .backup-result[data-outcome=running], .backup-result[data-outcome=queued] { border-color: #1d4ed8; background: #eff6ff; color: #1e3a8a; }
+  </style>
+  <a href="/" class="underline">Back to dashboard</a>
+  <h1 class="text-2xl font-semibold">Backup exports</h1>
+  <p>Optional encrypted full database exports. You manage copying completed packages to independent storage. Production restore and recovery-kit tooling are pending.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if message %}<p role="status">{{ message }}</p>{% endif %}
+  {% set job = state.job or {} %}
+  <div id="backup-result" class="backup-result" data-outcome="{{ job.state or '' }}" role="status" aria-live="polite" aria-atomic="true" {% if not job %}hidden{% endif %}>
+    <strong data-result-title>{% if job.stage == 'cancelled' %}Backup cancelled{% elif job.state == 'completed' %}Backup completed successfully{% elif job.state == 'failed' %}Backup failed{% elif job.state == 'queued' %}Backup queued{% else %}Backup in progress{% endif %}</strong>
+    <p data-result-message>{{ job.message or '' }}</p>
+    <p data-result-detail>{% if job %}Stage: {{ job.stage }} · Updated: {{ job.updated_at }}{% endif %}</p>
+    <p data-result-file>{% if job.state == 'completed' and state.latest %}Export: {{ state.export_path }}/{{ state.latest.name }}{% endif %}</p>
+  </div>
+  <div class="rounded border bg-white p-4 space-y-2">
+    <h2 class="font-semibold">{% if not state.state %}Monitoring unavailable{% elif policy.enabled %}Scheduled backups are on{% elif policy.recipient %}Settings saved — scheduled backups are off{% else %}Backups are not configured yet{% endif %}</h2>
+    <p>{% if not policy.recipient %}To get started: check storage, add your encryption public key, then save your schedule below.{% else %}Manage your schedule below, or run a backup now.{% endif %}</p>
+    <h3 class="font-semibold">1. Backup storage {% if state.storage_ready %}— ready{% else %}— needs attention{% endif %}</h3>
+    <p>Export folder: {{ state.export_path or 'Unavailable' }}</p>
+    <p>Local staging: {{ state.staging_path or 'Unavailable' }}</p>
+    <p>These folders are on the Linux host. Staging holds working files; the export folder receives completed encrypted backups. To change either folder, rerun setup on the host.</p>
+    {% if state.storage_error %}<p role="alert">{{ state.storage_error }}</p>{% endif %}
+    {% if state.staging_free_bytes is number %}<p>Local staging space: {{ '%.1f'|format(state.staging_free_bytes / 1073741824) }} GiB</p>{% endif %}
+    {% if state.pending_delivery %}<p role="alert">Encrypted package created {{ state.pending_delivery.completed_at }}; awaiting delivery. New backups are paused.</p>{% endif %}
+    <p>Latest completed export: {{ state.latest.completed_at if state.latest else 'None' }}</p>
+    {% if state.free_bytes is number %}<p>Available space: {{ '%.1f'|format(state.free_bytes / 1073741824) }} GiB</p>{% endif %}
+    {% for reason in state.reasons or [] %}<p role="alert">{{ reason }}</p>{% endfor %}
+    {% if state.notification_error %}<p role="alert">{{ state.notification_error }}</p>{% endif %}
+    <a class="underline" href="/services/backups">Refresh status</a>
+  </div>
+  {% if not state.storage_ready %}<p>Backup storage is unavailable. Restore the configured host storage and rerun setup. Application use is unaffected.</p>{% else %}<p>Storage is ready. Enable and configure backups below.</p>{% endif %}
+  {% if not secure %}<p role="alert">Use managed HTTPS to change these settings.</p>{% endif %}
+  <form id="backup-policy" hx-post="/services/backups" hx-target="body" class="backup-settings rounded border bg-white p-4 space-y-3">
+    <input type="hidden" name="action" value="configure">
+    <h2 class="font-semibold">2. Encryption key</h2>
+    <p>Backups require an age encryption key pair. Paste only its public key here; it starts with <code>age1</code>.</p>
+    <details><summary>I don't have an encryption key yet</summary>
+      <p>On a trusted computer with the age tools installed, run:</p>
+      <pre><code>age-keygen -o rokorag-backup-key.txt</code></pre>
+      <p>Copy the public key printed by the command into the field below. Keep the generated file in secure storage separate from this server: it contains the private key needed to decrypt backups. Never paste the private key here.</p>
+    </details>
+    <label class="block">Backup encryption public key<input class="block border w-full" name="recipient" value="{{ policy.recipient or '' }}" required placeholder="age1..."></label>
+    <p>Keep the corresponding private identity and the TDE recovery key separately. An export alone is insufficient for recovery.</p>
+    <h2 class="font-semibold">3. Schedule and retention</h2>
+    <label class="block"><input type="checkbox" name="enabled" {% if policy.enabled %}checked{% endif %}> Run a backup automatically every day</label>
+    <p>Leave unchecked for manual backups only. Changes take effect when you save.</p>
+    <label class="block">Daily start time (UTC, not your local time)<input type="time" name="hour" value="{{ policy.hour or '02:00' }}" required></label>
+    <label class="block">How long to keep completed backups<select name="retention">{% for value, label in [('count','Keep the most recent backups'),('age','Keep backups for a number of days'),('manual','Keep all backups — delete manually')] %}<option value="{{ value }}" {% if policy.retention == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="block">Number of backups or days<input type="number" name="keep" min="1" max="36500" value="{{ policy.keep or 7 }}" required></label>
+    <p>For example, 7 keeps the latest seven backups in the first mode, or seven days in the second. Ignored when keeping all backups.</p>
+    <details><summary>Advanced: free space and automatic cleanup</summary>
+    <label class="block"><input type="checkbox" name="space_rollover" {% if policy.space_rollover %}checked{% endif %}> Also remove oldest completed packages to make space</label>
+    <p>The newest completed local package is always preserved. Rollover cannot verify that your sweep copied older packages.</p>
+    <label class="block">Minimum free space (GiB)<input type="number" name="reserve_gib" min="1" step="0.1" value="{{ policy.reserve_gib or 10 }}" required></label>
+    <label class="block">Minimum free space (%)<input type="number" name="reserve_percent" min="1" max="90" step="0.1" value="{{ policy.reserve_percent or 10 }}" required></label>
+    <p>The larger reserve applies. Staging space is additional to retained exports.</p>
+    </details>
+    <label class="block"><input type="checkbox" name="confirm" required {% if confirmed %}checked{% endif %}> Apply retention; I understand the separate key and off-host copy requirements.</label>
+    <button class="border rounded p-2" data-save disabled>Save backup settings</button>
+    <p data-save-status role="status">{% if unsaved %}Changes have not been saved.{% else %}No unsaved changes.{% endif %}</p>
+    <p>Saving does not run a backup immediately. After saving, use Back up now to create your first backup.</p>
+  </form>
+  <script>
+    (() => {
+      const form = document.getElementById('backup-policy');
+      const button = form.querySelector('[data-save]');
+      const status = form.querySelector('[data-save-status]');
+      const snapshot = () => JSON.stringify(Array.from(new FormData(form).entries()));
+      const baseline = snapshot();
+      const failedSave = {{ (unsaved or false)|tojson }};
+      const secure = {{ secure|tojson }};
+      const update = () => {
+        const dirty = failedSave || snapshot() !== baseline;
+        button.disabled = !secure || !dirty;
+        status.textContent = dirty ? 'Changes have not been saved.' : 'No unsaved changes.';
+      };
+      form.addEventListener('input', update);
+      form.addEventListener('change', update);
+      update();
+    })();
+  </script>
+  <div id="backup-progress" class="backup-settings rounded border bg-white p-4 space-y-3">
+    <h2 class="font-semibold">Run a backup</h2>
+    <p data-readiness role="status">{{ state.backup_blocked_reason or 'Checking backup readiness…' }}</p>
+    <p data-progress role="status" aria-live="polite">{% if state.job %}{{ state.job.state }} — {{ state.job.stage }}: {{ state.job.message }}{% else %}No backup jobs yet.{% endif %}</p>
+    <form hx-post="/services/backups" hx-target="body" hx-disabled-elt="find button">
+      <input type="hidden" name="action" value="backup">
+      <button data-start class="border rounded p-2" disabled>Back up now</button>
+    </form>
+    <form hx-post="/services/backups" hx-target="body" hx-disabled-elt="find button">
+      <input type="hidden" name="action" value="cancel-backup">
+      <input type="hidden" name="job_id" value="">
+      <button data-cancel class="border rounded p-2" disabled>Cancel running backup</button>
+    </form>
+    <p>Cancellation stops local backup work and cleans up temporary files. Once delivery starts, let it finish; a failed pending delivery can be cancelled separately.</p>
+  </div>
+  <script>
+    (() => {
+      const panel = document.getElementById('backup-progress');
+      const start = panel.querySelector('[data-start]');
+      const cancel = panel.querySelector('[data-cancel]');
+        const result = document.getElementById('backup-result');
+        function showResult(state) {
+          const job = state.job;
+          if (!job?.id) return;
+          result.hidden = false;
+          result.dataset.outcome = job.stage === 'cancelled' ? 'cancelled' : job.state;
+          result.querySelector('[data-result-title]').textContent = job.stage === 'cancelled' ? 'Backup cancelled' : job.state === 'completed' ? 'Backup completed successfully' : job.state === 'failed' ? 'Backup failed' : job.state === 'queued' ? 'Backup queued' : 'Backup in progress';
+          result.querySelector('[data-result-message]').textContent = job.message || '';
+          result.querySelector('[data-result-detail]').textContent = `Stage: ${job.stage} · Updated: ${job.updated_at}`;
+          result.querySelector('[data-result-file]').textContent = job.state === 'completed' && state.latest?.name ? `Export: ${state.export_path}/${state.latest.name}` : '';
+        }
+      const secure = {{ secure|tojson }};
+      let submitting = false;
+      panel.addEventListener('htmx:beforeRequest', () => {
+        submitting = true; start.disabled = true; cancel.disabled = true;
+        panel.querySelector('[data-progress]').textContent = 'Sending request…';
+      });
+      panel.addEventListener('htmx:afterRequest', event => {
+        submitting = false;
+        if (!event.detail.successful) panel.querySelector('[data-progress]').textContent = 'Request could not be confirmed. Checking server status…';
+      });
+      async function refresh() {
+        if (!panel.isConnected) return;
+        try {
+          const response = await fetch('/services/backups/status', {cache: 'no-store'});
+          if (!response.ok) throw new Error('status');
+          const state = await response.json();
+          if (!submitting) {
+              showResult(state);
+            start.disabled = !secure || !state.can_backup;
+            cancel.disabled = !secure || !state.can_cancel || state.cancellation_requested;
+            panel.querySelector('[name=job_id]').value = state.job?.id || '';
+            panel.querySelector('[data-readiness]').textContent = !secure ? 'Managed HTTPS is required.' : state.can_backup ? 'Ready to start a backup using your saved settings.' : state.backup_blocked_reason || 'Backup service unavailable.';
+            const job = state.job;
+            panel.querySelector('[data-progress]').textContent = state.cancellation_requested ? 'Cancellation requested. Waiting for the worker to stop safely…' : job ? `${job.state} — ${job.stage}: ${job.message}` : 'No backup jobs yet.';
+          }
+        } catch (_) {
+          start.disabled = true; cancel.disabled = true;
+          panel.querySelector('[data-readiness]').textContent = 'Cannot reach backup status. Retrying automatically…';
+        }
+        if (panel.isConnected) setTimeout(refresh, 2000);
+      }
+      refresh();
+    })();
+  </script>
+  {% for action, label in [('disable','Disable nightly exports'),('test-notification','Send test email')] %}
+  <form hx-post="/services/backups" hx-target="body"><input type="hidden" name="action" value="{{ action }}"><button class="border rounded p-2" {% if not secure %}disabled{% endif %}>{{ label }}</button></form>
+  {% endfor %}
+  {% if state.pending_delivery %}
+  <form hx-post="/services/backups" hx-target="body">
+    <input type="hidden" name="action" value="cancel-delivery">
+    <label><input type="checkbox" name="confirm" required> Delete this pending local package and cancel delivery. An incomplete remote file may remain until host cleanup.</label>
+    <button class="border rounded p-2" {% if not secure %}disabled{% endif %}>Cancel pending delivery</button>
+  </form>
+  {% endif %}
+  <details class="backup-settings rounded border bg-white p-4">
+    <summary>4. Email alerts (optional) {% if state.smtp_configured %}— configured{% else %}— not configured{% endif %}</summary>
+    <p>Add your mail server settings to receive backup failure and storage alerts. Save them before sending a test email.</p>
+    <form hx-post="/services/backups" hx-target="body" autocomplete="off" class="space-y-3">
+      <input type="hidden" name="action" value="smtp">
+      {% for name, label in [('host','SMTP host'),('username','Username (optional)'),('sender','Sender address'),('recipients','Recipient addresses, comma-separated')] %}<label class="block">{{ label }}<input class="block border" name="{{ name }}" {% if name != 'username' %}required{% endif %}></label>{% endfor %}
+      <label class="block">Port<input type="number" name="port" value="587" min="1" max="65535" required></label>
+      <label class="block">TLS<select name="mode"><option value="starttls">STARTTLS</option><option value="tls">TLS from connection start</option></select></label>
+      <label class="block">Password (blank preserves saved password)<input type="password" name="password" autocomplete="new-password"></label>
+      <button class="border rounded p-2" {% if not secure %}disabled{% endif %}>Save email settings</button>
+    </form>
+  </details>
+  <h2 class="font-semibold">Recent jobs</h2>
+  {% for job in state.history or [] %}<div class="border p-2"><p>{{ job.created_at }} — {{ job.state }} / {{ job.stage }}</p><p>{{ job.message }}</p></div>{% else %}<p>No export jobs yet.</p>{% endfor %}
+</section>
+{% endblock %}

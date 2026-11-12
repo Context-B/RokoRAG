@@ -129,6 +129,9 @@ def reset(docker, config, settings, timeout):
     if plan['association']:
         from .tde import stop_loader
         stop_loader(config)
+    if sys.platform.startswith('linux'):
+        from .export_service import stop_for_reset
+        stop_for_reset(config)
     remove_stack(docker, config['stack'], timeout)
     for kind, resources in plan['resources'].items():
         for name, expected in resources.items():

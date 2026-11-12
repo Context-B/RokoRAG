@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from scripts.deployment import backup_package, docker_operations
+from scripts.deployment.export_engine import publish_package, VERIFY_OPTIONS
 from tests.test_swarm_deploy import configuration
 
 
@@ -83,6 +84,11 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
             "INSERT INTO chunks VALUES (1,1,'first chunk','[1,0,0]'), (2,1,'second chunk','[0,1,0]'); "
             'CREATE INDEX chunks_embedding_idx ON chunks USING hnsw (embedding vector_l2_ops)')
         assert_data(source)
+        # An established installation accumulates WAL-key history across restarts.
+        # A fresh cluster alone misses manifest differences in streamed backups.
+        for _ in range(3):
+            docker('restart', source)
+            ready(source)
         print(sql(source, 'SELECT version(); SELECT extname, extversion FROM pg_extension ORDER BY extname').stdout)
 
         # Keep an ordinary transaction open across the backup checkpoint and copy.
@@ -104,8 +110,15 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
                '-U', 'rokorag', '-D', '/tmp/basebackup', '--format=plain',
                '--wal-method=stream', '--encrypt-wal', '--checkpoint=fast')
         assert transaction.poll() is None
-        # These documented workarounds reduce verification; restore is the real check.
-        docker('exec', '--user', 'postgres', source, 'pg_verifybackup', '-s', '-n', '/tmp/basebackup')
+        original = docker('exec', '--user', 'postgres', source, 'pg_verifybackup', '-s', '-n', '/tmp/basebackup', check=False)
+        assert original.returncode != 0 and '"pg_tde/wal_keys" has size' in original.stderr
+        docker('exec', '--user', 'postgres', source, 'test', '-s', '/tmp/basebackup/pg_tde/wal_keys')
+        docker('exec', '--user', 'postgres', source, 'pg_verifybackup', *VERIFY_OPTIONS, '/tmp/basebackup')
+        docker('exec', '--user', 'postgres', source, 'bash', '-ec',
+               'cp /tmp/basebackup/PG_VERSION /tmp/version-original; echo bad >> /tmp/basebackup/PG_VERSION')
+        damaged = docker('exec', '--user', 'postgres', source, 'pg_verifybackup', *VERIFY_OPTIONS, '/tmp/basebackup', check=False)
+        assert damaged.returncode != 0 and 'PG_VERSION' in damaged.stderr
+        docker('exec', '--user', 'postgres', source, 'cp', '/tmp/version-original', '/tmp/basebackup/PG_VERSION')
         assert sql(source, 'SELECT count(*) FROM pg_replication_slots').stdout.strip() == '0'
         docker('exec', source, 'tar', '-cf', '/tmp/database.tar', '-C', '/tmp/basebackup', '.')
         plain = tmp_path / 'database.tar'
@@ -122,8 +135,8 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
         assert not {'standby.signal', 'recovery.signal'} & names
         assert not any(name.endswith(('tde.keyring', 'age-identity.txt')) for name in names)
         package = tmp_path / 'backup.age'
-        backup_package.create(package, {'database.tar': plain},
-                              {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient)
+        publish_package(package, plain,
+                        {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient)
         plain.unlink()
         docker('rm', '-f', '-v', source)
         transaction.wait(timeout=30)

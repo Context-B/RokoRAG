@@ -107,11 +107,14 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
     except json.JSONDecodeError as error:
         raise DeploymentError(f'{path}: invalid JSON at line {error.lineno}, column {error.colno}. Check commas and double quotes; JSON does not allow comments. See SETTINGS.md.') from None
     if not isinstance(document,dict): raise DeploymentError(f'{path}: expected a JSON object')
-    unknown = set(document) - set(EDITABLE_FIELDS) - {'$schema','_instructions','wsl_distribution','wsl_runtime_sid','image_repository_prefix','ingress'}
+    unknown = set(document) - set(EDITABLE_FIELDS) - {'$schema','_instructions','wsl_distribution','wsl_runtime_sid','image_repository_prefix','ingress','backup_storage'}
     if unknown: raise DeploymentError(f'{path}: unexpected fields {", ".join(sorted(unknown))}; deployment bookkeeping belongs in the state file')
     missing = set(EDITABLE_FIELDS) - set(document)
     if missing: raise DeploymentError(f'{path}: missing fields {", ".join(sorted(missing))}; see deployment/swarm/SETTINGS.md')
     config = {key:document[key] for key in EDITABLE_FIELDS}
+    if 'backup_storage' in document:
+        from .export_storage import validate_paths
+        config['backup_storage'] = validate_paths(document['backup_storage'])
     if document.get('ingress'):
         from shared.ingress import validate
         config['ingress'] = validate(document['ingress'])
@@ -405,6 +408,10 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
             continue
         service = stack['services'][name]
         if name == 'postgres':
+            from .export_storage import paths as export_paths
+            if config.get('_backup_staging_ready', True):
+                service.setdefault('volumes', []).append(dict(type='bind', source=export_paths(config)['staging_path'],
+                    target='/run/rokorag-backup-export', bind={'propagation': 'rprivate'}))
             service['command'] = ['postgres', '-c', 'wal_level=replica',
                                   '-c', 'shared_preload_libraries=pg_tde',
                                   '-c', 'summarize_wal=on', '-c', 'max_wal_senders=10',

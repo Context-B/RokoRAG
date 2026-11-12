@@ -10,7 +10,7 @@ from tests.test_swarm_deploy import configuration
 from tests.test_ingress import profile
 
 
-def test_retired_routes_do_not_call_host_service():
+def test_exports_replace_retired_ui_without_calling_databasus():
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
     auth = Mock()
@@ -18,13 +18,15 @@ def test_retired_routes_do_not_call_host_service():
     auth.csrf_is_valid.return_value = True
     with patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
          patch('console.main.oidc_auth_service', return_value=auth), \
-         patch('shared.backup_client.call') as call, TestClient(app) as client:
+         patch('shared.backup_client.call') as call, \
+         patch('console.backups.call', return_value={'protected': False, 'policy': {}, 'history': []}), TestClient(app) as client:
         page = client.get('/services/backups')
-        assert page.status_code == 503
-        assert 'not yet implemented' in page.text
-        assert '<form' not in page.text
+        assert page.status_code == 200
+        assert 'Backup exports' in page.text
+        assert 'Production restore' in page.text
         assert client.get('/services/backups/status').json()['protected'] is False
-        for path in ('/services/backups', '/services/backups/key', '/services/backups/key/verify'):
+        assert client.post('/services/backups').status_code == 403
+        for path in ('/services/backups/key', '/services/backups/key/verify'):
             assert client.post(path).status_code == 503
         assert client.get('/internal/backups-auth').status_code == 503
         call.assert_not_called()
@@ -40,3 +42,19 @@ def test_no_databasus_service_listener_or_control_mount():
     console = stack['services']['console']
     assert console['environment']['ROKORAG_BACKUPS_BROWSER_ENABLED'] == 'false'
     assert not any(m['target'] == '/run/rokorag-backups' for m in console['volumes'])
+    assert any(m['target'] == '/run/rokorag-exports' for m in console['volumes'])
+
+
+def test_export_mutations_require_administrator_and_csrf():
+    bootstrap = Mock()
+    bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
+    auth = Mock()
+    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.csrf_is_valid.return_value = False
+    with patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
+         patch('console.main.oidc_auth_service', return_value=auth), \
+         patch('console.backups.call') as call, TestClient(app) as client:
+        assert client.post('/services/backups', data={'action': 'backup'}).status_code == 403
+        auth.authenticate.return_value = SimpleNamespace(is_administrator=False)
+        assert client.get('/services/backups/status').status_code == 403
+        call.assert_not_called()

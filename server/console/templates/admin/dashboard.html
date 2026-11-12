@@ -47,6 +47,11 @@
       <p class="mt-1 text-sm text-slate-600">Configuration and index visibility provided by the Console.</p>
     </div>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <a href="/services/backups" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <p class="text-sm font-semibold text-blue-700">Backup exports</p>
+        <p class="mt-2 text-sm text-slate-600">Optional local encrypted exports, rollover and email alerts.</p>
+        <p id="backup-export-status" class="mt-2 text-sm" role="status">Checking export status...</p>
+      </a>
       <a href="/admin/folders" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Watched folders</p>
         <p class="mt-2 text-sm text-slate-600">Manage file locations, watched folders, and indexing rules.</p>
@@ -98,4 +103,19 @@
     </div>
   </section>
 </section>
+<script>
+  async function refreshExportStatus() {
+    const target = document.getElementById('backup-export-status');
+    if (!target) return;
+    try {
+      const response = await fetch('/services/backups/status', {cache: 'no-store'});
+      if (!response.ok) throw new Error('unavailable');
+      const status = await response.json();
+      const reasons = [...(status.reasons || []), ...(status.notification_error ? [status.notification_error] : [])];
+      target.textContent = reasons.length ? `${status.state}: ${reasons.join(' ')}` : status.state;
+    } catch { target.textContent = 'Export monitoring unavailable. Open Backups for details.'; }
+  }
+  refreshExportStatus();
+  setInterval(refreshExportStatus, 60000);
+</script>
 {% endblock %}

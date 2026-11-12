@@ -28,7 +28,10 @@ reset before fresh setup; automatic conversion is not provided.
 The selected replacement for Databasus is a nightly full physical backup,
 including the WAL needed to make that backup consistent, encrypted with age.
 Continuous WAL archiving, PITR and incremental backups are outside this first
-version. **Replacement backups are not implemented.** Databasus is no longer
+version. **Optional encrypted exports with configurable local staging and local
+or mounted CIFS/NFS destinations are implemented; production restore
+and recovery-kit delivery are pending.** See [Backup exports](BACKUP_EXPORTS.md)
+for setup, capacity, rollover and customer sweep responsibilities. Databasus is no longer
 deployed; its host manager and browser controls are disabled. The legacy code
 and documentation below remain for a separate cleanup.
 
@@ -57,8 +60,8 @@ The intended first-release design is:
   by source reconciliation. PostgreSQL replays the included WAL for consistency;
   no ongoing archive or archive `restore_command` is part of this design.
 
-Scheduling, export mounting, publication/status, retention, recovery-kit delivery
-and production restore remain separate reviewable implementation pieces.
+Scheduling, export mounting, publication/status and retention use the replacement
+export service. Recovery-kit delivery and production restore remain separate work.
 No Databasus migration or recovery compatibility is provided by this replacement.
 
 ## Planned implementation: Percona PostgreSQL with TDE

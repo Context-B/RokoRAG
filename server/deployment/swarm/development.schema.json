@@ -2,6 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "backup_storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["staging_path", "export_path"],
+      "properties": {
+        "staging_path": {"type": "string", "pattern": "^/", "description": "Local ext4/XFS staging directory on the Docker host."},
+        "export_path": {"type": "string", "pattern": "^/", "description": "Completed package destination; local or an existing CIFS/NFS directory."}
+      }
+    },
     "ingress": {
       "type": "object",
       "description": "Host-managed HTTPS configuration. Use deploy.py https or Console HTTPS and certificates; private keys and tokens are never stored here.",

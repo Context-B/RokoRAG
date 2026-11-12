@@ -54,6 +54,8 @@ class DeploymentWorkflow:
                 from scripts.setup.https import prepare
                 while True:
                     prepare(self.request.config, unattended=self.request.yes)
+                    from scripts.setup.backup_storage import prepare as prepare_backup_paths
+                    prepare_backup_paths(self.request.config, unattended=self.request.yes)
                     result = run(self.steps()).exit_code
                     if not getattr(self, 'restart_requested', False):
                         return result
@@ -74,6 +76,7 @@ class DeploymentWorkflow:
             Step('Native enrollment', self.enrollment, mutates=True),
             Step('Native container connectivity', self.native_connectivity, mutates=True),
             Step('processing choices', self.processing_choices, mutates=True),
+            Step('backup storage', self.backup_storage, mutates=True),
             Step('render stack', self.render_stack, mutates=False),
             Step('resource plan', self.resource_plan, mutates=False),
             Step('infrastructure', self.infrastructure, mutates=True),
@@ -265,6 +268,11 @@ class DeploymentWorkflow:
             self.ops.write_json(path, self.stack)
             print(f'Non-secret stack preview: {path}')
 
+    def backup_storage(self):
+        if sys.platform.startswith('linux'):
+            from scripts.deployment.export_manager import Manager
+            self.choices.config['_backup_staging_ready'] = Manager(self.request.config).provision_storage()
+
     def resource_plan(self):
         from scripts.deployment.resource_plan import resolve, describe
         plan = resolve(self.ops.ROOT, None if self.request.operation == 'plan' else self.docker, self.choices.config, self.stack)
@@ -317,6 +325,8 @@ class DeploymentWorkflow:
         if sys.platform.startswith('linux'):
             from scripts.deployment.ingress_service import install
             install(self.request.config)
+            from scripts.deployment.export_service import install as install_exports
+            install_exports(self.request.config)
         from shared.docling_models import ROOT as model_root, prepare
         model_root.mkdir(parents=True, exist_ok=True)
         print('Preparing persistent OCR language supplement (8.6 MiB); verified cache entries are reused.', flush=True)

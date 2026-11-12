@@ -103,6 +103,8 @@ class DeploymentPaths(unittest.TestCase):
             ('scripts.setup.administrator.ensure_administrator', lambda *args, **kwargs: None),
             ('scripts.deployment.ingress_service.install', lambda *args: None),
             ('scripts.deployment.backup_service.install', lambda *args: None),
+            ('scripts.deployment.export_service.install', lambda *args: None),
+            ('scripts.deployment.export_manager.Manager', lambda *args: SimpleNamespace(provision_storage=lambda: True)),
             ('scripts.deployment.tde.install_mount', lambda *args: self.events.append(('tde_mount', args))),
             ('scripts.deployment.tde.provision', lambda *args: self.events.append(('tde_provision', args))),
             ('scripts.deployment.tde.install_loader', lambda *args: None),

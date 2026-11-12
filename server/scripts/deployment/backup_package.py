@@ -21,9 +21,14 @@ def generate_key():
     return str(identity.to_public()), str(identity)
 
 
-def checksum(path):
+def checksum(path, check=None):
     with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        digest = hashlib.sha256()
+        while data := stream.read(1024 * 1024):
+            if check:
+                check()
+            digest.update(data)
+        return digest.hexdigest()
 
 
 def safe_name(name):
@@ -32,18 +37,18 @@ def safe_name(name):
             and ':' not in name and all(part not in {'', '.', '..'} for part in name.split('/')))
 
 
-def create(destination, files, metadata, recipient):
+def create(destination, files, metadata, recipient, *, staging=None, check=None):
     import pyrage
     public = pyrage.x25519.Recipient.from_str(recipient)
     destination = Path(destination)
     if any(not safe_name(name) or name == 'manifest.json' for name in files):
         raise ValueError('Invalid recovery package member.')
     manifest = dict(version=1, metadata=metadata, files={
-        name: dict(size=Path(path).stat().st_size, sha256=checksum(path)) for name, path in files.items()})
+        name: dict(size=Path(path).stat().st_size, sha256=checksum(path, check)) for name, path in files.items()})
     encoded = json.dumps(manifest, sort_keys=True).encode()
     if len(encoded) > MAX_MANIFEST:
         raise ValueError('Recovery manifest is too large.')
-    with tempfile.TemporaryDirectory(dir=destination.parent, prefix='package-') as directory:
+    with tempfile.TemporaryDirectory(dir=staging or destination.parent, prefix='package-') as directory:
         plain = Path(directory) / 'recovery.tar'
         with tarfile.open(plain, 'w') as archive:
             info = tarfile.TarInfo('manifest.json')
@@ -58,6 +63,8 @@ def create(destination, files, metadata, recipient):
                             self.digest = hashlib.sha256()
 
                         def read(self, size=-1):
+                            if check:
+                                check()
                             data = stream.read(size)
                             self.digest.update(data)
                             return data
@@ -70,7 +77,12 @@ def create(destination, files, metadata, recipient):
         fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with plain.open('rb') as source, os.fdopen(fd, 'wb') as output:
-                pyrage.encrypt_io(source, output, [public])
+                class CheckedReader:
+                    def read(self, size=-1):
+                        if check:
+                            check()
+                        return source.read(size)
+                pyrage.encrypt_io(CheckedReader(), output, [public])
                 output.flush()
                 os.fsync(output.fileno())
         except BaseException:

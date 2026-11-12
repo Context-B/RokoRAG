@@ -15,6 +15,10 @@ def configure(config, stack, assets):
     # This directory contains only the management socket and a bootstrap proof;
     # never mount the certificate/private-key directory into the Console.
     if 'console' in stack['services']:
+        from scripts.deployment.installation_paths import installation_directory
+        stack['services']['console'].setdefault('volumes', []).append(dict(type='bind',
+            source=str(installation_directory(config['stack']) / 'backup-exports/control'),
+            target='/run/rokorag-exports', read_only=True))
         stack['services']['console'].setdefault('volumes', []).append(dict(
             type='bind', source=str(directory(config) / 'control'), target='/run/rokorag-ingress', read_only=True))
     if not config.get('ingress'):
