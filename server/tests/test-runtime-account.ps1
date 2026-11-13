@@ -39,7 +39,8 @@ function Set-RuntimeDirectoryAccess { }
 function Install-NativePayload {
     Assert (-not $script:started) 'Stop Native before replacing binaries'
 }
-function Install-NativeAudit { }
+function Install-NativeAudit { return $true }
+function Test-NativeAuditReady { return $true }
 function Initialize-NativeFirewall {
     param($Executable)
     Assert ($Executable -eq $native) 'Firewall must target the stable executable'

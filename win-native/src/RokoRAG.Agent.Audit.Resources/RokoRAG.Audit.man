@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<instrumentationManifest xmlns="http://schemas.microsoft.com/win/2004/08/events" xmlns:win="http://manifests.microsoft.com/win/2004/08/windows/events">
+  <instrumentation><events>
+    <provider name="RokoRAG-Audit" guid="{35de2713-945e-460f-a03a-3ef725af996f}" symbol="RokoRAGAudit" resourceFileName="RokoRAG.Agent.Audit.Resources.dll" messageFileName="RokoRAG.Agent.Audit.Resources.dll">
+      <channels><channel name="RokoRAG/Audit" chid="Audit" value="16" type="Operational" enabled="true" isolation="Custom" access="O:BAG:SYD:(A;;0x7;;;SY)(A;;0x7;;;BA)(A;;0x1;;;S-1-5-32-573)">
+        <logging><autoBackup>false</autoBackup><retention>false</retention><maxSize>268435456</maxSize></logging>
+      </channel></channels>
+      <templates><template tid="AuditRecord"><data name="EventUuid" inType="win:UnicodeString"/><data name="Payload" inType="win:UnicodeString"/><data name="Description" inType="win:UnicodeString"/></template></templates>
+      <events>
+<event value="1001" version="2" symbol="CredentialStore" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="1002" version="2" symbol="CredentialResolve" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="1003" version="2" symbol="CredentialStatusFailure" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="1011" version="2" symbol="KeyStore" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="1012" version="2" symbol="KeyResolve" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="1013" version="2" symbol="KeyStatusFailure" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2001" version="2" symbol="PairingCode" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2002" version="2" symbol="Enrollment" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2003" version="2" symbol="PairingReplacement" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2004" version="2" symbol="ControllerRevocation" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2010" version="2" symbol="CertificateRenewal" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2011" version="2" symbol="CertificateRevocation" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2012" version="2" symbol="IssuerRetirement" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2013" version="2" symbol="IssuerCertificate" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2014" version="2" symbol="ServingCertificate" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2015" version="2" symbol="CertificateIssued" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2020" version="2" symbol="IdentityInitialize" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="2021" version="2" symbol="IdentityReset" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="3001" version="2" symbol="AuthenticationDenied" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="3002" version="2" symbol="AuthorizationDenied" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="3003" version="2" symbol="LocalAdministration" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="9001" version="2" symbol="Started" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="9002" version="2" symbol="Stopped" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="9003" version="2" symbol="RecordingRecovered" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="9004" version="2" symbol="RecordingUnavailable" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="9005" version="2" symbol="Probe" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+      </events>
+    </provider>
+  </events></instrumentation>
+  <localization><resources culture="en-US"><stringTable><string id="EventMessage" value="%3"/></stringTable></resources></localization>
+</instrumentationManifest>

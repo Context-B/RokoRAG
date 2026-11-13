@@ -332,7 +332,7 @@ function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$Bun
         Install-NativePayload $BundleRoot (Split-Path -Parent $NativeApp)
     }
     Set-RuntimeDirectoryAccess (Split-Path -Parent $NativeApp) $Runtime.Sid
-    Install-NativeAudit (Split-Path -Parent $NativeApp) $Runtime.Sid
+    if ((Install-NativeAudit (Split-Path -Parent $NativeApp) $Runtime.Sid) -eq $false) { return $false }
     # Reconcile the same installer-owned rules before starting the listener.
     $null = Initialize-NativeFirewall $NativeApp 'two-machine' $BundleRoot ''
     $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
@@ -371,6 +371,7 @@ function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$Bun
                 if (-not $listener) { $listenersReady = $false }
             }
             if ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $Runtime.Sid -and $listenersReady) {
+                if (-not (Test-NativeAuditReady $NativeApp)) { return $false }
                 Remove-LegacyRuntimeTask ('RokoRAG Native Agent - ' + $Runtime.Sid) @(
                     'RokoRAG installer: Native Agent startup at account sign-in',
                     'RokoRAG installer: same-account Native and local WSL Docker supervisor')

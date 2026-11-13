@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <Win32Resource>obj/$(Configuration)/audit/RokoRAG.Audit.res</Win32Resource>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="RokoRAG.Audit.man" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CompileAuditMessages" BeforeTargets="CoreCompile" Condition="'$(OS)' == 'Windows_NT'"
+          Inputs="RokoRAG.Audit.man;Build-Resources.ps1" Outputs="$(Win32Resource)">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/Build-Resources.ps1&quot; -OutputDirectory &quot;$(MSBuildProjectDirectory)/obj/$(Configuration)/audit&quot;" />
+  </Target>
+</Project>
