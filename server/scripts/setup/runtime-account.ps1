@@ -1,4 +1,5 @@
 # Functions only. This module must be called from the elevated installation session.
+. (Join-Path $PSScriptRoot 'native-audit.ps1')
 function Read-RuntimeAccountName([string]$Account) {
     $interactive = [string]::IsNullOrWhiteSpace($Account)
     $defaultAccount = ''
@@ -276,8 +277,13 @@ function Initialize-RuntimeNativeIdentity($Runtime, [string]$NativeApp, [string]
         Write-Host 'Setup initializes the machine keys before starting Native. No separate manual launch is required.'
         Write-Host 'If an earlier initialization was interrupted, Native will check its recovery state before proceeding.'
     }
-    & $NativeApp --initialize-identity --runtime-sid $Runtime.Sid --Agent:DataDirectory $DataDirectory
+    & $NativeApp --initialize-identity --runtime-sid $Runtime.Sid --Agent:DataDirectory $DataDirectory | Out-Host
+    if ($LASTEXITCODE -eq 21) {
+        Write-Warning 'Windows audit recording could not be confirmed. Native was installed, but identity provisioning and startup require audit access. Correct the Windows channel policy/permissions and rerun setup.'
+        return $false
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Native machine identity provisioning failed; the service was not started.' }
+    return $true
 }
 
 function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$BundleRoot) {
@@ -326,14 +332,16 @@ function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$Bun
         Install-NativePayload $BundleRoot (Split-Path -Parent $NativeApp)
     }
     Set-RuntimeDirectoryAccess (Split-Path -Parent $NativeApp) $Runtime.Sid
+    Install-NativeAudit (Split-Path -Parent $NativeApp) $Runtime.Sid
     # Reconcile the same installer-owned rules before starting the listener.
     $null = Initialize-NativeFirewall $NativeApp 'two-machine' $BundleRoot ''
     $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
     New-Item -ItemType Directory -Path $data -Force | Out-Null
     Set-RuntimeDirectoryAccess $data $Runtime.Sid 'Modify'
     Grant-RuntimeLogon $Runtime 'SeServiceLogonRight'
+    $identityReady = $true
     if (-not $service -or $service.State -ne 'Running') {
-        Initialize-RuntimeNativeIdentity $Runtime $NativeApp $data
+        $identityReady = (Initialize-RuntimeNativeIdentity $Runtime $NativeApp $data) -ne $false
     }
     $binary = '"' + $NativeApp + '"'
     if (-not $service) {
@@ -348,6 +356,7 @@ function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$Bun
             if ($change.ReturnValue -ne 0) { throw "Windows could not update the Native service logon (status $($change.ReturnValue))." }
         } finally { $password = $null }
     }
+    if (-not $identityReady) { return $false }
     Start-Service -Name $name -ErrorAction Stop
     (Get-Service $name).WaitForStatus('Running',[TimeSpan]::FromSeconds(60))
     $deadline = [DateTime]::UtcNow.AddSeconds(60)

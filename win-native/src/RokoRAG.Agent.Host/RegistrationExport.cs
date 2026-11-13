@@ -74,6 +74,8 @@ public static class RegistrationExport
             {
                 case "--trust-status":
                     operation = "status"; break;
+                case "--audit-status":
+                    operation = "audit-status"; break;
                 case "--list-encryption-keys":
                     operation = "list-encryption-keys"; break;
                 case "--revoke-controller" when index + 1 < arguments.Length:
@@ -91,7 +93,7 @@ public static class RegistrationExport
                     output = arguments[++index];
                     break;
                 default:
-                    throw new ArgumentException("Use --create-pairing-code [--agent-endpoint URL] [--replace-controller ID], --trust-status, --list-encryption-keys, --revoke-controller ID, --revoke-certificate ISSUER SERIAL, or --retire-issuer ISSUER.");
+                    throw new ArgumentException("Use --create-pairing-code [--agent-endpoint URL] [--replace-controller ID], --trust-status, --audit-status, --list-encryption-keys, --revoke-controller ID, --revoke-certificate ISSUER SERIAL, or --retire-issuer ISSUER.");
             }
         }
         return new(endpoint, output, operation, issuer, serial);
@@ -127,7 +129,7 @@ public static class RegistrationExport
     {
         using NamedPipeClientStream pipe = new(".", RegistrationAdminService.PipeName(agent.Id),
             PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(35));
         await pipe.ConnectAsync(timeout.Token);
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint serverProcessId) ||
             serverProcessId != agent.Id || agent.HasExited)
@@ -161,6 +163,8 @@ public static class RegistrationExport
                 string code = root.TryGetProperty("error", out JsonElement error) ? error.GetString() ?? "UNKNOWN" : "UNKNOWN";
                 throw new InvalidOperationException($"The Agent rejected registration export ({code}).");
             }
+            if (root.TryGetProperty("audit_warning", out var warning) && warning.ValueKind == JsonValueKind.String)
+                Console.Error.WriteLine(warning.GetString());
             return root.GetProperty("result").TryGetProperty("code", out var pairingCode) ? pairingCode.GetString()! : root.GetProperty("result").GetRawText();
         }
         finally { CryptographicOperations.ZeroMemory(response); }

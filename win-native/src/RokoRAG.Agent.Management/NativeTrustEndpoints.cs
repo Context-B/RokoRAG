@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Management;
 
@@ -21,6 +22,8 @@ public static class NativeTrustEndpoints
         group.AddEndpointFilter(async (context, next) => {
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             try { return await next(context); }
+            catch (AuditUnavailableException error)
+            { return Results.Json(new { code = error.MayHaveChanged ? "AUDIT_OUTCOME_UNCONFIRMED" : "AUDIT_UNAVAILABLE", message = error.Message }, statusCode: 503); }
             catch (RegistrationException error) { return Results.Json(new { code = error.Code }, statusCode: error.StatusCode); }
             catch (Exception error) when (error is CryptographicException or FormatException or JsonException or ArgumentException)
             { return Results.BadRequest(new { code = "INVALID_REQUEST" }); }

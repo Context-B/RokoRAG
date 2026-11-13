@@ -12,10 +12,11 @@ using RokoRAG.Agent.Host;
 using RokoRAG.Agent.Management;
 using RokoRAG.Agent.Storage;
 using RokoRAG.Agent.Transport;
+using RokoRAG.Agent.Audit;
 
 bool initializeIdentityOnly = args.Contains("--initialize-identity", StringComparer.Ordinal);
 
-if (args.Any(a => a is "--create-pairing-code" or "--trust-status" or "--list-encryption-keys" or "--revoke-controller" or "--revoke-certificate" or "--retire-issuer"))
+if (args.Any(a => a is "--create-pairing-code" or "--trust-status" or "--audit-status" or "--list-encryption-keys" or "--revoke-controller" or "--revoke-certificate" or "--retire-issuer"))
 {
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Registration export requires Windows.");
     Environment.ExitCode = await RegistrationExport.RunAsync(args);
@@ -52,9 +53,18 @@ AgentOptions agentOptions = builder.Configuration
 if (!OperatingSystem.IsWindows())
     throw new PlatformNotSupportedException("The Native Agent requires Windows for private identity protection.");
 AgentCertificateStore certificateStore = new(agentOptions.DataDirectory);
+using var auditSink = new WindowsAuditSink();
+var audit = new AuditTrail(auditSink);
 if (initializeIdentityOnly && builder.Configuration["runtime-sid"] is { } runtimeSid)
 {
-    try { NativeIdentityProvisioner.Run(certificateStore.IdentityDirectory, runtimeSid); }
+    using var caller = System.Security.Principal.WindowsIdentity.GetCurrent();
+    using var auditActor = audit.As(new AuditActor("windows-sid", caller.User?.Value));
+    try { NativeIdentityProvisioner.Run(certificateStore.IdentityDirectory, runtimeSid, audit); }
+    catch (AuditUnavailableException error)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 21;
+    }
     catch (Exception error) when (error is UnauthorizedAccessException or IOException or System.Security.Cryptography.CryptographicException)
     {
         Console.Error.WriteLine($"Native identity provisioning could not complete: {error.Message}");
@@ -64,7 +74,7 @@ if (initializeIdentityOnly && builder.Configuration["runtime-sid"] is { } runtim
 }
 if (args.Contains("--reset-trust-identity", StringComparer.Ordinal))
 {
-    NativeIdentityReset.Run(certificateStore.IdentityDirectory);
+    NativeIdentityReset.Run(certificateStore.IdentityDirectory, audit);
     return;
 }
 using var runtimeLease = certificateStore.AcquireRuntimeLease();
@@ -77,7 +87,7 @@ try
         Environment.ExitCode = 20;
         return;
     }
-    trust = new(certificateStore.IdentityDirectory, MachineTrustKeys.Open);
+    trust = new(certificateStore.IdentityDirectory, MachineTrustKeys.Open, audit: audit);
 }
 catch (Exception error) when (error is UnauthorizedAccessException or IOException or System.Security.Cryptography.CryptographicException)
 {
@@ -152,7 +162,11 @@ builder.WebHost.ConfigureKestrel(options =>
             https.ServerCertificate = serverCertificate;
             https.ServerCertificateSelector = (_, _) => servingLifetime.Current();
             https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
-            https.ClientCertificateValidation = (certificate, _, _) => registrations.Authenticate(certificate) is not null;
+            https.ClientCertificateValidation = (certificate, _, _) => {
+                bool accepted = registrations.Authenticate(certificate) is not null;
+                if (!accepted) audit.Denied(AuditAction.AuthenticationDenied);
+                return accepted;
+            };
         });
     });
     options.ListenLocalhost(agentOptions.Endpoints.ManagementPort, listen =>
@@ -175,7 +189,11 @@ builder.WebHost.ConfigureKestrel(options =>
             https.ServerCertificate = serverCertificate;
             https.ServerCertificateSelector = (_, _) => servingLifetime.Current();
             https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
-            https.ClientCertificateValidation = (certificate, _, _) => registrations.Authenticate(certificate) is { Role: "application" };
+            https.ClientCertificateValidation = (certificate, _, _) => {
+                bool accepted = registrations.Authenticate(certificate) is { Role: "application" };
+                if (!accepted) audit.Denied(AuditAction.AuthenticationDenied);
+                return accepted;
+            };
         });
     });
 });
@@ -189,6 +207,8 @@ builder.Services.AddHostedService(services =>
 builder.Services.AddSingleton(agentOptions.Endpoints);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(registrations);
+builder.Services.AddSingleton(audit);
+builder.Services.AddHostedService<AuditLifecycle>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

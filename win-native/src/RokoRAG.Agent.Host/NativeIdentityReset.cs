@@ -3,13 +3,14 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using RokoRAG.Agent.Management;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Host;
 
 [SupportedOSPlatform("windows")]
 public static class NativeIdentityReset
 {
-    public static void Run(string identityDirectory)
+    public static void Run(string identityDirectory, AuditTrail audit)
     {
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
@@ -27,6 +28,9 @@ public static class NativeIdentityReset
         Console.WriteLine("This permanently revokes this Native identity and all pairings. Application data and provider credentials are preserved.");
         Console.Write("Type RESET NATIVE IDENTITY to continue: ");
         if (Console.ReadLine() != "RESET NATIVE IDENTITY") return;
+        audit.InstanceId = state.Instance;
+        using var actor = audit.As(new AuditActor("windows-sid", identity.User?.Value));
+        using var operation = audit.Begin(AuditAction.IdentityReset, state.Instance.ToString("D"), revocation: true);
         foreach (var name in names)
             if (CngKey.Exists(name, CngProvider.MicrosoftSoftwareKeyStorageProvider, CngKeyOpenOptions.MachineKey))
             {
@@ -44,6 +48,8 @@ public static class NativeIdentityReset
         File.Delete(path + ".initializing");
         trustLease.Dispose();
         File.Delete(path + ".lock");
+        operation.Complete();
+        if (!audit.Available) Console.Error.WriteLine("Identity reset completed, but Windows audit recording could not be confirmed.");
         Console.WriteLine("Start Native to initialize a new identity, then create a new pairing code. Reuse the existing Docker data volumes.");
     }
 }

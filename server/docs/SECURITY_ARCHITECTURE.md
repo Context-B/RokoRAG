@@ -158,6 +158,13 @@ when assessing outbound data. See [security.md](security.md).
 
 ## Proposed evolution and verification limits
 
+Native credential RPCs, pairing, certificate lifecycle, identity administration,
+and application-level access denials now have a dedicated Windows Event Log audit
+channel. Sensitive operations require confirmed recording, with an explicit
+revocation exception. Windows owns persistence and retention; there is no additional
+application audit database. Linux/application-wide audit coverage remains future
+work. See [Native auditing](NATIVE_AUDIT.md) for the event catalog and failure semantics.
+
 The proposed design separates runtime, administration, and host key maintenance,
 with automatic identity lifecycle management and narrower workload privileges.
 It also adds verified disaster recovery and backup-aware key retirement/rotation.

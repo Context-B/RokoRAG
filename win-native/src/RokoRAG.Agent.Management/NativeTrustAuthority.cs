@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Management;
 
@@ -34,6 +35,7 @@ public sealed class NativeTrustAuthority : IDisposable
     private readonly Dictionary<string, Challenge> challenges = [];
     private readonly Dictionary<string, CancellationTokenSource> sessions = [];
     private State state;
+    public AuditTrail Audit { get; }
     public Guid InstanceId => state.Instance;
     public string ServerName => $"native-{InstanceId:D}.rokorag.invalid";
     public string RootPem => state.Root;
@@ -43,8 +45,9 @@ public sealed class NativeTrustAuthority : IDisposable
     public event Action<Guid>? ControllerRevoked;
 
     public NativeTrustAuthority(string directory, Func<string, bool, RSA> keyStore, TimeProvider? time = null,
-        Func<bool>? authorizeIncompleteInitialization = null)
+        Func<bool>? authorizeIncompleteInitialization = null, AuditTrail? audit = null)
     {
+        Audit = audit ?? AuditTrail.Unavailable();
         keys = keyStore; clock = time ?? TimeProvider.System;
         Directory.CreateDirectory(directory);
         path = Path.Combine(directory, "native-trust-v2.json");
@@ -57,12 +60,15 @@ public sealed class NativeTrustAuthority : IDisposable
             {
                 state = JsonSerializer.Deserialize<State>(File.ReadAllBytes(path), Json)
                     ?? throw new InvalidDataException("Invalid Native trust state.");
+                Audit.InstanceId = state.Instance;
                 if (state.Protocol == 2)
                 {
+                    using var migrationAudit = Audit.Begin(AuditAction.ControllerRevocation, "protocol-migration", revocation: true);
                     // Preserve the machine identity and configuration, but old multi-role
                     // credentials cannot authorize protocol 3 application traffic.
                     Commit(state with { Protocol = Protocol, Authorizations = [],
                         Controllers = state.Controllers.Select(c => c with { Active = false }).ToList() });
+                    migrationAudit.Complete();
                 }
                 if (state.Controllers.Count(c => c.Active) > 1) throw new InvalidDataException("Multiple active application pairings are invalid.");
                 if (state.Protocol != Protocol) throw new InvalidDataException("Unsupported Native trust state.");
@@ -87,6 +93,8 @@ public sealed class NativeTrustAuthority : IDisposable
                     id = Guid.NewGuid();
                     WriteDurable(journal, Encoding.UTF8.GetBytes(id.ToString("D")));
                 }
+                Audit.InstanceId = id;
+                using var initializeAudit = Audit.Begin(AuditAction.IdentityInitialize, id.ToString("D"));
                 string rootName = $"RokoRAG.CA.{id:N}.root", servingName = $"RokoRAG.CA.{id:N}.serving";
                 using RSA rootKey = keys(rootName, true);
                 var request = Request(rootKey, "RokoRAG private root", true, 1);
@@ -96,8 +104,9 @@ public sealed class NativeTrustAuthority : IDisposable
                     serverName: $"native-{id:D}.rokorag.invalid", uri: $"spiffe://rokorag.local/native/{id:D}"), 90);
                 state = new(Protocol, id, rootName, root.ExportCertificatePem(), servingName, serving.ExportCertificatePem(), [], [], [], []);
                 Commit(state);
+                initializeAudit.Complete();
             }
-            EnsureCertificates();
+            EnsureServingCertificates();
             // The lock only coordinates processes. This separate durable marker
             // proves an identity completed initialization, even if its state is lost.
             if (!File.Exists(completed)) WriteDurable(completed, Encoding.UTF8.GetBytes(InstanceId.ToString("D")));
@@ -153,6 +162,8 @@ public sealed class NativeTrustAuthority : IDisposable
             using var existing = latest is null ? null : X509Certificate2.CreateFromPem(latest.Certificate);
             if (existing is null || existing.NotAfter.ToUniversalTime() <= Now.AddDays(183))
             {
+                using var actor = Audit.As(AuditActor.System);
+                using var certificateAudit = Audit.Begin(AuditAction.IssuerCertificate, InstanceId.ToString("D"));
                 // Renew the issuer certificate with its existing machine key.
                 // A non-admin service must never need to create machine keys for
                 // routine maintenance. New keys are provisioned by elevated setup.
@@ -162,19 +173,34 @@ public sealed class NativeTrustAuthority : IDisposable
                 using var key = keys(name, latest is null);
                 using var issued = Sign(root, Request(key, "RokoRAG client issuer", true, 0), 365);
                 Commit(state with { Issuers = [.. state.Issuers, new(name, issued.ExportCertificatePem())] });
+                certificateAudit.Complete();
             }
             using var current = X509Certificate2.CreateFromPem(state.Serving);
             if (current.NotAfter.ToUniversalTime() <= Now.AddDays(30))
             {
+                using var actor = Audit.As(AuditActor.System);
+                using var certificateAudit = Audit.Begin(AuditAction.ServingCertificate, InstanceId.ToString("D"));
                 using var key = keys(state.ServingKey, false);
                 using var renewed = Sign(root, Request(key, "RokoRAG Native", false, 0, ServerName,
                     $"spiffe://rokorag.local/native/{InstanceId:D}"), 90);
                 Commit(state with { Serving = renewed.ExportCertificatePem() });
+                certificateAudit.Complete();
             }
         }
     }
-    public X509Certificate2 ServingCertificate() { lock (gate) { EnsureCertificates(); return Attach(state.Serving, state.ServingKey); } }
-    public string CreateCode(string endpoint, Guid? replace = null)
+    private void EnsureServingCertificates()
+    {
+        try { EnsureCertificates(); }
+        catch (AuditUnavailableException error) when (!error.MayHaveChanged)
+        {
+            // Audit readiness does not turn an otherwise valid identity into a liveness failure.
+            // Existing certificates may continue serving; issuing new credentials remains gated.
+            using var current = X509Certificate2.CreateFromPem(state.Serving);
+            if (current.NotAfter.ToUniversalTime() <= Now || state.Issuers.Count == 0) throw;
+        }
+    }
+    public X509Certificate2 ServingCertificate() { lock (gate) { EnsureServingCertificates(); return Attach(state.Serving, state.ServingKey); } }
+    private string CreateCodeCore(string endpoint, Guid? replace = null)
     {
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo != "" || uri.AbsolutePath != "/" || uri.Query != "" || uri.Fragment != "")
@@ -206,7 +232,7 @@ public sealed class NativeTrustAuthority : IDisposable
         if (rsa is null || rsa.KeySize < 3072) throw new RegistrationException(400, "RSA_3072_REQUIRED");
         return request;
     }
-    public Credential Enroll(Guid authorizationId, string secret, Guid controllerId, string csr)
+    private Credential EnrollCore(Guid authorizationId, string secret, Guid controllerId, string csr)
     {
         if (secret is null || secret.Length > 256) throw new RegistrationException(401, "ENROLLMENT_REJECTED");
         var request = ReadCsr(csr); string publicKey = Convert.ToBase64String(request.PublicKey.ExportSubjectPublicKeyInfo());
@@ -226,6 +252,7 @@ public sealed class NativeTrustAuthority : IDisposable
                 throw new RegistrationException(401, "ENROLLMENT_REJECTED");
             if (state.Controllers.SingleOrDefault(c => c.Active)?.Id != auth.Replace)
                 throw new RegistrationException(409, "PAIRING_CHANGED");
+            using var actor = Audit.As(new AuditActor("pairing-authorization", authorizationId.ToString("D")));
             var issued = Issue(controllerId, ApplicationRole, request.PublicKey, 90);
             var controllers = state.Controllers.Select(c => c with { Active = false }).ToList();
             controllers.Add(new(controllerId, publicKey, true, issued.Certificate, auth.Replace, auth.Endpoint));
@@ -237,6 +264,7 @@ public sealed class NativeTrustAuthority : IDisposable
     }
     private Issued Issue(Guid controller, string role, PublicKey publicKey, int days)
     {
+        using var operation = Audit.Begin(AuditAction.CertificateIssued, controller.ToString("D"));
         EnsureCertificates();
         var issuer = state.Issuers.Last(i => !i.Retired);
         using var ca = Attach(issuer.Certificate, issuer.Key);
@@ -245,6 +273,7 @@ public sealed class NativeTrustAuthority : IDisposable
             // Stable protocol-3 certificate URI; no SPIRE service is involved.
             uri: $"spiffe://rokorag.local/controller/{controller:D}/role/{role}");
         using var cert = Sign(ca, request, days);
+        operation.Complete();
         return new(cert.SerialNumber, Pin(ca.PublicKey), controller, role,
             Convert.ToBase64String(publicKey.ExportSubjectPublicKeyInfo()), cert.ExportCertificatePem());
     }
@@ -263,7 +292,7 @@ public sealed class NativeTrustAuthority : IDisposable
             return new { challenge_id = nonce, message = Convert.ToBase64String(message) };
         }
     }
-    public Credential Renew(Guid controllerId, string challengeId, string signature)
+    private Credential RenewCore(Guid controllerId, string challengeId, string signature)
     {
         lock (gate)
         {
@@ -275,6 +304,7 @@ public sealed class NativeTrustAuthority : IDisposable
             if (!key.VerifyData(challenge.Message, Convert.FromBase64String(signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                 throw new RegistrationException(401, "INVALID_PROOF");
             using var existing = X509Certificate2.CreateFromPem(controller.Certificate);
+            using var actor = Audit.As(new AuditActor("controller", controllerId.ToString("D"), existing.SerialNumber));
             var issued = Issue(controllerId, ApplicationRole, existing.PublicKey, 90);
             Commit(state with { Controllers = state.Controllers.Select(c => c.Id == controllerId ? c with { Certificate = issued.Certificate } : c).ToList(),
                 Certificates = [.. state.Certificates, issued] });
@@ -317,7 +347,7 @@ public sealed class NativeTrustAuthority : IDisposable
             return source.Token;
         }
     }
-    public void Revoke(Guid controller)
+    private void RevokeCore(Guid controller)
     {
         lock (gate)
         {
@@ -325,7 +355,7 @@ public sealed class NativeTrustAuthority : IDisposable
             Cancel(controller);
         }
     }
-    public void RevokeCertificate(string issuer, string serial)
+    private void RevokeCertificateCore(string issuer, string serial)
     {
         lock (gate)
         {
@@ -336,7 +366,7 @@ public sealed class NativeTrustAuthority : IDisposable
             if (sessions.TryGetValue(issuer + ":" + serial, out var source)) source.Cancel();
         }
     }
-    public void RetireIssuer(string fingerprint)
+    private void RetireIssuerCore(string fingerprint)
     {
         lock (gate)
         {
@@ -352,6 +382,46 @@ public sealed class NativeTrustAuthority : IDisposable
             foreach (var cert in state.Certificates.Where(c => c.Issuer == fingerprint))
                 if (sessions.TryGetValue(cert.Issuer + ":" + cert.Serial, out var source)) source.Cancel();
         }
+    }
+    private static string CertificateTarget(string value) => value.Length is >= 16 and <= 128 && value.All(Uri.IsHexDigit) ? value.ToLowerInvariant() : "invalid-certificate-identifier";
+    public string CreateCode(string endpoint, Guid? replace = null)
+    {
+        using var operation = Audit.Begin(AuditAction.PairingCode, replace?.ToString("D"));
+        var result = CreateCodeCore(endpoint, replace); operation.Complete(); return result;
+    }
+    public Credential Enroll(Guid authorizationId, string secret, Guid controllerId, string csr)
+    {
+        lock (gate)
+        {
+            using var operation = Audit.Begin(AuditAction.Enrollment, controllerId.ToString("D"));
+            Guid? replaced = state.Controllers.SingleOrDefault(c => c.Active)?.Id;
+            using var replacement = replaced is not null && replaced != controllerId
+                ? Audit.Begin(AuditAction.PairingReplacement, replaced.Value.ToString("D")) : null;
+            var result = EnrollCore(authorizationId, secret, controllerId, csr);
+            var actor = new AuditActor("pairing-authorization", authorizationId.ToString("D"));
+            replacement?.Complete(actor); operation.Complete(actor); return result;
+        }
+    }
+    public Credential Renew(Guid controllerId, string challengeId, string signature)
+    {
+        using var operation = Audit.Begin(AuditAction.CertificateRenewal, controllerId.ToString("D"));
+        var result = RenewCore(controllerId, challengeId, signature);
+        operation.Complete(new AuditActor("controller", controllerId.ToString("D"))); return result;
+    }
+    public void Revoke(Guid controller)
+    {
+        using var operation = Audit.Begin(AuditAction.ControllerRevocation, controller.ToString("D"), revocation: true);
+        RevokeCore(controller); operation.Complete();
+    }
+    public void RevokeCertificate(string issuer, string serial)
+    {
+        using var operation = Audit.Begin(AuditAction.CertificateRevocation, CertificateTarget(issuer) + ":" + CertificateTarget(serial), revocation: true);
+        RevokeCertificateCore(issuer, serial); operation.Complete();
+    }
+    public void RetireIssuer(string fingerprint)
+    {
+        using var operation = Audit.Begin(AuditAction.IssuerRetirement, CertificateTarget(fingerprint), revocation: true);
+        RetireIssuerCore(fingerprint); operation.Complete();
     }
     private void Cancel(Guid controller)
     {

@@ -39,6 +39,7 @@ function Set-RuntimeDirectoryAccess { }
 function Install-NativePayload {
     Assert (-not $script:started) 'Stop Native before replacing binaries'
 }
+function Install-NativeAudit { }
 function Initialize-NativeFirewall {
     param($Executable)
     Assert ($Executable -eq $native) 'Firewall must target the stable executable'
@@ -106,6 +107,10 @@ if ($account.StartsWith($env:COMPUTERNAME + '\',[StringComparison]::OrdinalIgnor
     $script:serviceAccount=$account
 }
 # Fail before touching a service if the existing key store belongs to another account.
+$script:started=$false; $script:created=$false; $script:existing=$false
+function Initialize-RuntimeNativeIdentity { return $false }
+$ready = Install-RuntimeNativeService $runtime $native 'C:\Program Files\RokoRAG\releases\test'
+Assert ($script:created -and -not $script:started -and $ready -eq $false) 'Audit-blocked initialization must leave service installed without claiming startup succeeded'
 function Test-Path { return $true }
 function Get-Acl {
     $mock=[pscustomobject]@{}

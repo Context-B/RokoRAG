@@ -24,7 +24,7 @@ public sealed class DeploymentCapabilitiesTests
             if (create) keys[name] = key.ExportRSAPrivateKey();
             else key.ImportRSAPrivateKey(keys[name], out _);
             return key;
-        });
+        }, audit: TestAudit.Create());
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         if (initialized) builder.Services.AddSingleton(registrations);
         // The metadata route must not resolve or mutate storage services.

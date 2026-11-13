@@ -6,11 +6,69 @@ using Grpc.Core;
 using RokoRAG.Agent.Credentials;
 using RokoRAG.Agent.Transport;
 using RokoRAG.Native.V1;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class ProviderCredentialStoreTests
 {
+    private static Context Authorized(string method)
+    {
+        var context = new Context(method: method);
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.Items["rokorag.role"] = "application";
+        http.Items[typeof(AuditActor)] = new AuditActor("controller", Guid.NewGuid().ToString());
+        context.UserState["__HttpContext"] = http;
+        return context;
+    }
+
+    [Fact]
+    public async Task AuditFailurePreventsCredentialStorage()
+    {
+        var interceptor = new GatewayIdentityInterceptor(new(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GatewayIdentityInterceptor>.Instance,
+            new(new TestAudit { Fail = true }));
+        bool called = false;
+        var error = await Assert.ThrowsAsync<RpcException>(() => interceptor.UnaryServerHandler<StoreProviderCredentialRequest, ProviderCredentialStatus>(
+            new() { CredentialId = Guid.NewGuid().ToString(), Secret = ByteString.CopyFromUtf8("do-not-record") },
+            Authorized("/rokorag.native.v1.ProviderCredential/Store"),
+            (_, _) => { called = true; return Task.FromResult(new ProviderCredentialStatus { Available = true }); }));
+        Assert.False(called);
+        Assert.Equal(StatusCode.Unavailable, error.StatusCode);
+    }
+
+    [Fact]
+    public async Task UnconfirmedResolveOutcomeWithholdsSecret()
+    {
+        var sink = new TestAudit { FailAt = 1 };
+        var interceptor = new GatewayIdentityInterceptor(new(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GatewayIdentityInterceptor>.Instance, new(sink));
+        var secret = new ProviderSecret { Secret = ByteString.CopyFromUtf8("do-not-record") };
+        var error = await Assert.ThrowsAsync<RpcException>(() => interceptor.UnaryServerHandler<ProviderCredentialRequest, ProviderSecret>(
+            new() { CredentialId = Guid.NewGuid().ToString(), Endpoint = "https://private-endpoint.example" },
+            Authorized("/rokorag.native.v1.ProviderCredential/Resolve"), (_, _) => Task.FromResult(secret)));
+        Assert.Equal(StatusCode.Unavailable, error.StatusCode);
+        Assert.Empty(secret.Secret);
+        var payload = System.Text.Json.JsonSerializer.Serialize(sink.Entries);
+        Assert.DoesNotContain("do-not-record", payload);
+        Assert.DoesNotContain("private-endpoint", payload);
+        Assert.Equal("controller", sink.Entries.Single().Actor.Kind);
+    }
+
+    [Fact]
+    public async Task StatusSuccessIsQuietAndUnavailableStatusIsAudited()
+    {
+        var sink = new TestAudit();
+        var interceptor = new GatewayIdentityInterceptor(new(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<GatewayIdentityInterceptor>.Instance, new(sink));
+        var context = Authorized("/rokorag.native.v1.ProviderCredential/Status");
+        var request = new ProviderCredentialRequest { CredentialId = Guid.NewGuid().ToString() };
+        await interceptor.UnaryServerHandler(request, context, (_, _) => Task.FromResult(new ProviderCredentialStatus { Available = true }));
+        Assert.Empty(sink.Entries);
+        await interceptor.UnaryServerHandler(request, context, (_, _) => Task.FromResult(new ProviderCredentialStatus { Available = false }));
+        Assert.Equal(AuditAction.CredentialStatusFailure, sink.Entries.Single().Action);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData("console", false)]
@@ -105,9 +163,9 @@ public sealed class ProviderCredentialStoreTests
             throw new InvalidOperationException("Store must not resolve the key again.");
     }
 
-    private sealed class Context(string? identity = null) : ServerCallContext
+    private sealed class Context(string? identity = null, string method = "/rokorag.native.v1.ProviderCredential/Store") : ServerCallContext
     {
-        protected override string MethodCore => "/rokorag.native.v1.ProviderCredential/Store";
+        protected override string MethodCore => method;
         protected override string HostCore => "localhost";
         protected override string PeerCore => "fixture";
         protected override DateTime DeadlineCore => DateTime.MaxValue;

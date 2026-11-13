@@ -31,7 +31,7 @@ $null = Install-ReleasePayload $source $manifest $root
 # Apply only the layout fix; preserve the installed application version.
 $manifestPath = Join-Path $root 'release-manifest.json'
 $installed = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-foreach ($name in @('install-payload.ps1','native-payload.ps1','runtime-account.ps1','windows.ps1')) {
+foreach ($name in @('install-payload.ps1','native-payload.ps1','native-audit.ps1','runtime-account.ps1','windows.ps1')) {
     $relative = "scripts/setup/$name"
     $target = Join-Path $root $relative
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $target -Force

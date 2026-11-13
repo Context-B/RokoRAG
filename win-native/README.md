@@ -29,9 +29,16 @@ the current topology is Windows Native plus a separate Linux Docker host.
 
 ## Projects
 
+Native security events use the dedicated Windows `RokoRAG/Audit` channel. Sensitive
+operations require confirmed recording; revocation remains available during an
+outage. See [Native auditing and administrator policy](../server/docs/NATIVE_AUDIT.md),
+including `--audit-status`, event categories, setup defaults, and Windows validation.
+
 | Project | Responsibility |
 |---|---|
 | `RokoRAG.Agent.Host` | Windows Service host and the only composition root |
+| `RokoRAG.Agent.Audit` | Required security audit flow and confirmed Windows Event Log writes |
+| `RokoRAG.Agent.Audit.Resources` | Windows event manifest and compiled message resources |
 | `RokoRAG.Agent.Transport` | Protobuf/gRPC adapters and application-to-method authorization |
 | `RokoRAG.Agent.Management` | Local management APIs, protected storage administration, and pairing registration |
 | `RokoRAG.Agent.Storage` | Local NTFS and SMB source lifecycle, inventory, reads, and events |

@@ -18,6 +18,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(), "rokorag-trust-tests-" + Guid.NewGuid());
     private readonly Dictionary<string, byte[]> keys = [];
     private readonly Clock time = new();
+    private readonly TestAudit auditSink = new();
     private sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now = DateTimeOffset.UtcNow;
@@ -30,7 +31,52 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         else key.ImportRSAPrivateKey(keys[name], out _);
         return key;
     }
-    private NativeTrustAuthority Open() => new(directory, Key, time);
+    private NativeTrustAuthority Open() => new(directory, Key, time, audit: new(auditSink));
+
+    [Fact]
+    public void AuditOutageBlocksPairingButAllowsRevocationAndExistingIdentityStartup()
+    {
+        Guid id = Guid.NewGuid();
+        using (var trust = Open())
+        {
+            using var key = RSA.Create(3072);
+            Enroll(trust, Code(trust), id, key);
+            auditSink.Fail = true;
+            Assert.Throws<RokoRAG.Agent.Audit.AuditUnavailableException>(() => trust.CreateCode("https://private.example:7446"));
+            trust.Revoke(id);
+            Assert.False(trust.IsActive(id));
+        }
+        using var restarted = Open();
+        Assert.False(restarted.IsActive(id));
+        using var certificate = restarted.ServingCertificate();
+        Assert.NotNull(certificate);
+    }
+
+    [Fact]
+    public void BlockedRenewalReusesUnexpiredServingCertificate()
+    {
+        time.Now = DateTimeOffset.UtcNow.AddDays(-70);
+        using var trust = Open();
+        time.Now = DateTimeOffset.UtcNow;
+        auditSink.Fail = true;
+        using var lifetime = new ServingCertificateLifetime(trust);
+        var first = lifetime.Current();
+        Assert.Same(first, lifetime.Current());
+        Assert.True(first.NotAfter.ToUniversalTime() > DateTime.UtcNow);
+    }
+
+    [Fact]
+    public void PairingOutcomeFailureDoesNotReturnSecretOrPretendRollback()
+    {
+        using var trust = Open();
+        auditSink.FailAt = auditSink.Entries.Count + 1;
+        var error = Assert.Throws<RokoRAG.Agent.Audit.AuditUnavailableException>(
+            () => trust.CreateCode("https://secret-endpoint.example:7446"));
+        Assert.True(error.MayHaveChanged);
+        Assert.Contains("secret-endpoint.example", File.ReadAllText(Path.Combine(directory, "native-trust-v2.json")));
+        Assert.DoesNotContain("secret-endpoint.example", JsonSerializer.Serialize(auditSink.Entries));
+        Assert.DoesNotContain("rokorag-pair:", JsonSerializer.Serialize(auditSink.Entries));
+    }
 
     [Fact]
     public void PairingAddressSurvivesRestartAndUnusedReplacementDoesNotChangeActiveAddress()
@@ -82,7 +128,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
             if (created == persistedKeysBeforeFailure) { key.Dispose(); throw new IOException("Interrupted after key creation."); }
             return key;
         }
-        Assert.ThrowsAny<Exception>(() => new NativeTrustAuthority(directory, FailingKey, time));
+        Assert.ThrowsAny<Exception>(() => new NativeTrustAuthority(directory, FailingKey, time, audit: TestAudit.Create()));
         string journal = Path.Combine(directory, "native-trust-v2.json.initializing");
         Guid expected = Guid.Parse(File.ReadAllText(journal));
         var originalKeys = keys.ToDictionary();
@@ -105,7 +151,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<InvalidDataException>(() => new NativeTrustAuthority(directory, Key, time,
             authorizeIncompleteInitialization: () => false));
         using (var trust = new NativeTrustAuthority(directory, Key, time,
-                   authorizeIncompleteInitialization: () => true)) Assert.NotEqual(Guid.Empty, trust.InstanceId);
+                   authorizeIncompleteInitialization: () => true, audit: TestAudit.Create())) Assert.NotEqual(Guid.Empty, trust.InstanceId);
         File.Delete(path);
         File.WriteAllText(path + ".initializing", Guid.NewGuid().ToString("D"));
         Assert.Throws<InvalidDataException>(() => new NativeTrustAuthority(directory, Key, time,

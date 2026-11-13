@@ -13,7 +13,14 @@ public sealed class ServingCertificateLifetime(NativeTrustAuthority trust) : IDi
         lock (gate)
         {
             if (certificates.Count == 0 || certificates[^1].NotAfter.ToUniversalTime() < DateTime.UtcNow.AddDays(30))
-                certificates.Add(trust.ServingCertificate());
+            {
+                var candidate = trust.ServingCertificate();
+                // A blocked audit channel can defer renewal. Do not retain another
+                // copy of the unchanged serving certificate on every TLS handshake.
+                if (certificates.Count > 0 && candidate.RawData.AsSpan().SequenceEqual(certificates[^1].RawData))
+                    candidate.Dispose();
+                else certificates.Add(candidate);
+            }
             return certificates[^1];
         }
     }

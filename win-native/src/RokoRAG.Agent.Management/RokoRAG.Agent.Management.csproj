@@ -3,6 +3,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../RokoRAG.Agent.Audit/RokoRAG.Agent.Audit.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.Storage/RokoRAG.Agent.Storage.csproj" />
   </ItemGroup>
 </Project>

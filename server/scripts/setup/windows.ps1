@@ -302,7 +302,11 @@ try {
         # Release files remain immutable; the Windows service uses a stable copy.
         $NativeApp = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG\Native\RokoRAG.Agent.Host.exe'
         Write-Host 'Verifying and starting Native (startup may take up to 60 seconds)...'
-        Install-RuntimeNativeService $runtime $NativeApp $root
+        $nativeReady = (Install-RuntimeNativeService $runtime $NativeApp $root) -ne $false
+        if (-not $nativeReady) {
+            Write-Warning 'Windows service installation completed. Audit readiness requires administrator attention before Native can start and pairing can proceed. Correct the audit configuration and rerun setup.'
+            return
+        }
         Write-Host 'Native is ready.'
     }
     if (-not $needsDocker) {

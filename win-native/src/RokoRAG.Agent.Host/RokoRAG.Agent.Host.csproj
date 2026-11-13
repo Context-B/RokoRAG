@@ -11,6 +11,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../RokoRAG.Agent.Audit.Resources/RokoRAG.Agent.Audit.Resources.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.Credentials/RokoRAG.Agent.Credentials.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.Management/RokoRAG.Agent.Management.csproj" />

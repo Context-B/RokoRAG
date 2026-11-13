@@ -3,13 +3,14 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using RokoRAG.Agent.Credentials;
 using RokoRAG.Agent.Management;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Host;
 
 [SupportedOSPlatform("windows")]
 public static class NativeIdentityProvisioner
 {
-    public static void Run(string directory, string runtimeSid)
+    public static void Run(string directory, string runtimeSid, AuditTrail? audit = null)
     {
         using var caller = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(caller).IsInRole(WindowsBuiltInRole.Administrator))
@@ -45,7 +46,7 @@ public static class NativeIdentityProvisioner
                 Console.WriteLine("If this was an established identity, restore its state instead. Continuing creates a new identity and requires new pairing.");
                 Console.Write("For a failed first initialization, type INITIALIZE NEW IDENTITY: ");
                 return !Console.IsInputRedirected && Console.ReadLine() == "INITIALIZE NEW IDENTITY";
-            });
+            }, audit: audit);
         Console.WriteLine("Native machine identity provisioned for the selected service account.");
     }
 }

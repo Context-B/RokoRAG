@@ -4,6 +4,7 @@
     <PackageReference Include="Grpc.AspNetCore" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../RokoRAG.Agent.Audit/RokoRAG.Agent.Audit.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.Contracts/RokoRAG.Agent.Contracts.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" />
     <ProjectReference Include="../RokoRAG.Agent.Storage/RokoRAG.Agent.Storage.csproj" />

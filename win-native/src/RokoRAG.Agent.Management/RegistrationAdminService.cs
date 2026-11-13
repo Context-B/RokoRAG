@@ -9,6 +9,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using RokoRAG.Agent.Audit;
 
 namespace RokoRAG.Agent.Management;
 
@@ -56,7 +57,7 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
                 using NamedPipeServerStream connection = pipe;
                 pipe = CreatePipe(false);
                 using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 try
                 {
                     byte[] input = new byte[16385];
@@ -81,7 +82,12 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
                         actor = identity?.User?.Value;
                     });
                     object response;
-                    if (!authorized) response = new { ok = false, error = "ADMINISTRATOR_REQUIRED" };
+                    using var auditActor = registrations.Audit.As(new AuditActor("windows-sid", actor));
+                    if (!authorized)
+                    {
+                        registrations.Audit.Denied(AuditAction.AuthorizationDenied);
+                        response = new { ok = false, error = "ADMINISTRATOR_REQUIRED" };
+                    }
                     else
                     {
                         try
@@ -89,15 +95,20 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
                             if (count > 16384) throw new JsonException();
                             AdminRequest request = JsonSerializer.Deserialize<AdminRequest>(input.AsSpan(0, count), NativeTrustAuthority.Json)
                                 ?? throw new JsonException();
-                            if (!administrator) throw new RegistrationException(403, "ADMINISTRATOR_REQUIRED");
+                            if (!administrator)
+                            {
+                                registrations.Audit.Denied(AuditAction.AuthorizationDenied);
+                                throw new RegistrationException(403, "ADMINISTRATOR_REQUIRED");
+                            }
                             object result = Dispatch(request);
-                            response = new { ok = true, result };
+                            response = new { ok = true, result, audit_warning = registrations.Audit.Available ? null : "Windows audit recording unavailable; revocation remains permitted." };
                             logger.LogInformation("Registration operation {Operation} completed for authorized local account {Sid}.", request.Operation, actor);
                         }
                         catch (JsonException) { response = new { ok = false, error = "INVALID_REQUEST" }; }
                         catch (Exception error) when (error is ArgumentException or FormatException or KeyNotFoundException)
                         { response = new { ok = false, error = "INVALID_REQUEST" }; }
                         catch (RegistrationException error) { response = new { ok = false, error = error.Code }; }
+                        catch (AuditUnavailableException error) { response = new { ok = false, error = error.Message }; }
                         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                         { response = new { ok = false, error = "REGISTRATION_STORAGE_UNAVAILABLE" }; }
                     }
@@ -118,6 +129,22 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
     }
 
     private object Dispatch(AdminRequest request)
+    {
+        if (request.Operation == "audit-status") return registrations.Audit.Status();
+        if (request.Operation == "status") return registrations.Status();
+        // Fixed vocabulary only: never place arbitrary command text in the audit log.
+        if (request.Operation is not ("list-encryption-keys" or "create-pairing-code" or
+            "deregister-application" or "revoke-certificate" or "retire-issuer"))
+            throw new RegistrationException(400, "INVALID_REQUEST");
+        bool revocation = request.Operation is "deregister-application" or "revoke-certificate" or "retire-issuer";
+        using var operation = registrations.Audit.Begin(AuditAction.LocalAdministration, request.Operation,
+            mutation: request.Operation != "list-encryption-keys", revocation: revocation);
+        object result = DispatchOperation(request);
+        operation.Complete();
+        return result;
+    }
+
+    private object DispatchOperation(AdminRequest request)
     {
         switch (request.Operation)
         {

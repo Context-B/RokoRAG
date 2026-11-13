@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/RokoRAG.Agent.Audit/RokoRAG.Agent.Audit.csproj" />
+    <Project Path="src/RokoRAG.Agent.Audit.Resources/RokoRAG.Agent.Audit.Resources.csproj" />
     <Project Path="src/RokoRAG.Agent.Contracts/RokoRAG.Agent.Contracts.csproj" />
     <Project Path="src/RokoRAG.Agent.Credentials/RokoRAG.Agent.Credentials.csproj" />
     <Project Path="src/RokoRAG.Agent.FileAuthz/RokoRAG.Agent.FileAuthz.csproj" />
