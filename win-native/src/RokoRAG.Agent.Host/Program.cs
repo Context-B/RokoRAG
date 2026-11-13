@@ -306,6 +306,7 @@ app.MapHealthChecks("/management/health/ready", new Microsoft.AspNetCore.Diagnos
 app.MapGrpcService<AgentControlGrpcService>();
 app.MapGrpcService<StorageDataGrpcService>();
 app.MapGrpcService<FileAuthorizationGrpcService>();
+app.MapGrpcService<AuditGrpcService>();
 app.MapGrpcService<ProviderCredentialGrpcService>();
 app.MapGrpcService<EncryptionKeyGrpcService>();
 app.MapGrpcHealthChecksService();

@@ -9,10 +9,11 @@ application repository with the matching contract toolchain installed.
 
 | Contract | SHA-256 |
 |---|---|
-| `agent_control.proto` | `3f51a304c3f451d086d4f9d93d6500e9bdda2e8c536521d58d52dfcdf67ae9cb` |
-| `common.proto` | `06946c652622b41064d4ba15f5c01a78f6b9d9b21aea01dd191dfaab6d2e8b5a` |
-| `encryption_key.proto` | `6051fed7f803bd92d1991207de41bc0e48a828e4c4e15bef29cd9122a17689de` |
-| `file_authorization.proto` | `7d94543f7dc4a0530800fdb84a3c89ab3c87c8d297e312d6399e52df6ad8bb96` |
-| `keycloak_secret.proto` | `14c3dc802fdd6e8f100a8bc4a7026f10de45db00d7dcfa28073d3bcbd2ccc147` |
-| `provider_credential.proto` | `625cc00ed1ef113627df7de1a3e694cffe5f9c7e5bdee93139a50affed94da27` |
-| `storage_data.proto` | `4c3b7363c9c55db77a8e3451f1ff1ad4ac3d3eb72eb3156a091070749bb70de3` |
+| `agent_control.proto` | `5352d7f52b9223cd5813609b1f35905f050c185131c4c315291738e7a4d9ac17` |
+| `audit.proto` | `0f7c154f4bdd4b719cacbb6890c8a35e0b902cd3fa343d768c7486bb2bc037cd` |
+| `common.proto` | `f6f645026bd4a2f1b98fe9895fa9a0ff08c9fdb8056ea2e60d89e44bcd97334c` |
+| `encryption_key.proto` | `f45a49243ba361d22562542769fe430ed3f26f09927d366a655c556161b8f979` |
+| `file_authorization.proto` | `66d913bd8ff0c03fb354e2a0be9c8dc70fae8f1f7eebbc56e2a803ff013baa82` |
+| `keycloak_secret.proto` | `46d7f95cc5ad4ea2c20ef961716c3434d2fb52430ce50af162f3c2ea8eb5240f` |
+| `provider_credential.proto` | `e92bfd7ae9369d36e32fe84a41c26f312e89ba3056128c2baa5d2666cb862f56` |
+| `storage_data.proto` | `b6102d6506cf0bee5643da88be5080b795c1220e1505dc52298a8fd53defa8ea` |

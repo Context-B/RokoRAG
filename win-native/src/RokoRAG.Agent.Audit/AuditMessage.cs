@@ -1,13 +1,129 @@
-using System.Text.RegularExpressions;
 namespace RokoRAG.Agent.Audit;
 
 internal static class AuditMessage
 {
-    public static string Format(AuditEvent entry)
+    public static string Format(AuditEvent e)
     {
-        string action = Regex.Replace(entry.Action.ToString(), "(?<=[a-z])([A-Z])", " $1");
-        string actor = entry.Actor.Id is null ? entry.Actor.Kind : $"{entry.Actor.Kind} {entry.Actor.Id}";
-        string target = entry.Target is null ? "" : $"\nTarget: {entry.Target}";
-        return $"{action}: {entry.Outcome}.\nActor: {actor}{target}\nReason: {entry.Reason}\nOperation: {entry.OperationId:D}\nEvent reference: {entry.EventUuid:D}";
+        var lines = new List<string>();
+        var (request, completed, explanation) = Describe(e);
+        lines.Add(e.Action == AuditAction.ApplicationAudit ? ApplicationSummary(e) : e.Outcome switch
+        {
+            "attempt" => $"A request was made to {request}.",
+            "succeeded" => completed,
+            "failed" => $"Native could not confirm completion of the request to {request}.",
+            "denied" => completed,
+            "observed" => completed,
+            _ => $"Native recorded an event concerning a request to {request}."
+        });
+        lines.Add(explanation);
+        if (e.Outcome == "attempt") lines.Add("This records the request, not its completion. Look for a later event with the same operation reference.");
+        if (e.Reason == "OPERATION_DID_NOT_COMPLETE")
+            lines.Add("The operation did not finish normally. This does not establish whether any changes were made.");
+        else if (e.Reason == "CREDENTIAL_UNAVAILABLE") lines.Add("The requested credential or encryption key is not available.");
+        else if (e.Reason == "STATUS_FAILED") lines.Add("Native could not determine whether the requested credential or encryption key is available.");
+        else if (e.Reason is not ("REQUESTED" or "COMPLETED" or "ACCESS_REJECTED" or "AGGREGATED_REJECTIONS" or
+            "NATIVE_STARTED" or "NATIVE_STOPPED" or "STATUS_CHECK" or "PRIOR_RECORDING_OUTAGE" or "RECORDING_RECOVERED" or "OPERATION_DID_NOT_COMPLETE"))
+            lines.Add($"Reported reason code: {e.Reason}");
+        if (e.Reason == "AGGREGATED_REJECTIONS") lines.Add($"This event summarizes {e.Count} rejected requests.");
+        if (e.FirstOccurrence is { } first) lines.Add($"Period began (UTC): {first.UtcDateTime:O}");
+        if (e.LastOccurrence is { } last) lines.Add($"Period ended (UTC): {last.UtcDateTime:O}");
+        lines.Add(Actor(e.Actor));
+        if (e.Target is { } target) lines.Add(Target(e.Action, target));
+        if (e.Action == AuditAction.ApplicationAudit) lines.Add($"Application event code: {e.ApplicationAction}");
+        lines.Add($"Operation reference: {e.OperationId:D}");
+        lines.Add($"Event reference: {e.EventUuid:D}");
+        return string.Join("\n", lines);
+    }
+
+    private static (string Request, string Completed, string Explanation) Describe(AuditEvent e)
+    {
+        string key = e.Target?.EndsWith(":database-tde-keyring", StringComparison.Ordinal) == true ? "database encryption keyring" :
+            e.Target?.EndsWith(":backup-repository-passphrase", StringComparison.Ordinal) == true ? "backup repository passphrase" : "encryption key";
+        string keyPurpose = key switch {
+            "database encryption keyring" => "The application uses this keyring to protect its database.",
+            "backup repository passphrase" => "The application uses this passphrase to access its encrypted backup repository.",
+            _ => "Native manages this key on behalf of the application." };
+        return e.Action switch
+        {
+            AuditAction.CredentialStore => ("store an external service credential", "Native stored an external service credential.", "The credential is held by Native for authorized application requests; its secret value is not included in this event."),
+            AuditAction.CredentialResolve => ("retrieve an external service credential", "Native retrieved an external service credential for the application.", "The authenticated application requested a credential used to access an external service. This event does not establish whether the external service was accessed."),
+            AuditAction.CredentialStatusFailure => ("check whether an external service credential is available", "Native could not confirm that an external service credential is available.", "This is a credential availability check, not a successful retrieval."),
+            AuditAction.KeyStore => ($"store the application's {key}", $"Native completed the request to store the application's {key}.", $"{keyPurpose} An existing stored key is not overwritten by this operation."),
+            AuditAction.KeyResolve => ($"retrieve the application's {key}", $"Native retrieved the application's {key}.", $"{keyPurpose} This records key retrieval, not creation, rotation, or subsequent use of the key."),
+            AuditAction.KeyStatusFailure => ($"check whether the application's {key} is available", $"Native could not confirm that the application's {key} is available.", keyPurpose),
+            AuditAction.PairingCode => ("create an application pairing code", "Native created an application pairing code.", "The code allows an application to request enrollment with this Native service. Creating the code does not mean an application has enrolled; the code itself is not logged."),
+            AuditAction.Enrollment => ("enroll an application with Native", "An application enrolled with Native.", "Enrollment establishes the application's authenticated connection to this Native service."),
+            AuditAction.PairingReplacement => ("replace an application's pairing", "Native completed an application pairing replacement.", "The replacement enrolls an application in place of a previously paired application."),
+            AuditAction.ControllerRevocation => ("revoke an application's access to Native", "Native revoked an application's access.", "Revocation removes the application's authorization through that controller registration."),
+            AuditAction.CertificateRenewal => ("renew an application's authentication certificate", "Native renewed an application's authentication certificate.", "This certificate identifies the application when it connects to Native."),
+            AuditAction.CertificateRevocation => ("revoke an authentication certificate", "Native revoked an authentication certificate.", "Revocation prevents the identified certificate from being accepted for authentication by Native."),
+            AuditAction.IssuerRetirement => ("retire a certificate issuer", "Native retired a certificate issuer.", "Retiring an issuer removes trust in certificates issued by it."),
+            AuditAction.IssuerCertificate => ("prepare Native's certificate-signing identity", "Native prepared its certificate-signing identity.", "This identity is used to issue certificates for trusted connections. The operation may create or renew it."),
+            AuditAction.ServingCertificate => ("prepare Native's server certificate", "Native prepared its server certificate.", "The server certificate identifies Native to connecting clients. The operation may create or renew it."),
+            AuditAction.CertificateIssued => ("issue an application authentication certificate", "Native issued an application authentication certificate.", "Certificate issuance alone does not establish that the enclosing enrollment or renewal operation completed."),
+            AuditAction.IdentityInitialize => ("initialize Native's machine identity", "Native initialized its machine identity.", "The identity and cryptographic keys establish this Native installation's trust relationship with applications."),
+            AuditAction.IdentityReset => ("reset Native's machine identity", "Native reset its machine identity.", "A completed reset removes the established trust identity. Applications then need to be paired again before trusted access can resume."),
+            AuditAction.AuthenticationDenied => ("authenticate a connection to Native", "Native rejected a connection because its identity could not be authenticated.", "The request did not establish an identity that Native accepts."),
+            AuditAction.AuthorizationDenied => ("access a protected Native operation", "Native denied access to a protected operation.", "The request was not permitted by Native's access policy."),
+            AuditAction.LocalAdministration => Administration(e.Target),
+            AuditAction.Started => ("start the Native service", "The Native service started.", "Native began running its background service. This event alone does not establish that every application dependency is ready."),
+            AuditAction.Stopped => ("stop the Native service", "The Native service is stopping.", "Native recorded this event during an orderly shutdown. It does not report an unexpected process termination."),
+            AuditAction.RecordingRecovered => ("resume audit recording", "Native resumed recording audit events.", "Windows audit recording succeeded again after an earlier recording failure."),
+            AuditAction.RecordingUnavailable => ("record audit events", "Native detected an earlier period when audit recording was unavailable.", "This notice was written after recording recovered. Events that could not be recorded during the outage are not reconstructed."),
+            AuditAction.Probe => ("check audit recording", "Native wrote an audit recording check.", "A readiness check requested this event. The check succeeds only after Native can read the event back from Windows Event Log."),
+            AuditAction.ApplicationAudit => ("record an application-reported event", "Native recorded an application-reported event.", "The authenticated Docker application supplied the reported outcome. Native confirms recording, not independent verification of the application operation."),
+            _ => ("perform a Native operation", "Native recorded an audit event.", "The event's structured Details identify the operation.")
+        };
+    }
+
+    private static (string, string, string) Administration(string? command)
+    {
+        string operation = command switch {
+            "create-pairing-code" => "create an application pairing code",
+            "list-encryption-keys" => "list the encryption key references held by Native",
+            "deregister-application" => "revoke an application's access to Native",
+            "revoke-certificate" => "revoke an authentication certificate",
+            "retire-issuer" => "retire a certificate issuer",
+            _ => "perform a local administration command" };
+        return (operation, $"Native completed a local administrator's request to {operation}.",
+            "The request arrived through Native's local administration interface. The Windows account identifier below identifies the caller.");
+    }
+
+    private static string ApplicationSummary(AuditEvent e)
+    {
+        if (e.ApplicationAction == "transport.probe")
+            return "Native received an audit transport check from the Docker application.";
+        return e.Outcome switch {
+            "attempt" => "The Docker application reported that it is attempting an operation.",
+            "succeeded" => "The Docker application reported that an operation completed successfully.",
+            "failed" => "The Docker application reported that an operation failed.",
+            "denied" => "The Docker application reported that access was denied.",
+            _ => "The Docker application reported an event for the audit log." };
+    }
+
+    private static string Actor(AuditActor actor) => actor.Kind switch {
+        "system" => "Initiated by: the Native service itself.",
+        "controller" => $"Requesting application controller ID: {actor.Id}",
+        "windows-sid" => $"Requesting Windows account security identifier (SID): {actor.Id}",
+        "pairing-authorization" => $"Pairing authorization reference: {actor.Id}",
+        "unauthenticated" => "Requester: no authenticated identity was established for this event.",
+        _ => $"Requester identity reference: {actor.Id ?? "not available"} (identity type: {actor.Kind})"
+    };
+
+    private static string Target(AuditAction action, string target)
+    {
+        if (action is AuditAction.KeyStore or AuditAction.KeyResolve or AuditAction.KeyStatusFailure)
+            return $"Installation ID: {target.Split(':')[0]}";
+        string label = action switch {
+            AuditAction.CredentialStore or AuditAction.CredentialResolve or AuditAction.CredentialStatusFailure => "Credential reference",
+            AuditAction.Enrollment or AuditAction.PairingReplacement or AuditAction.ControllerRevocation or AuditAction.CertificateRenewal or AuditAction.CertificateIssued => "Affected application controller ID",
+            AuditAction.PairingCode => "Application controller being replaced",
+            AuditAction.IdentityInitialize or AuditAction.IdentityReset or AuditAction.IssuerCertificate or AuditAction.ServingCertificate => "Native installation ID",
+            AuditAction.CertificateRevocation => "Certificate issuer and serial reference",
+            AuditAction.IssuerRetirement => "Certificate issuer reference",
+            AuditAction.LocalAdministration => "Administration command reference",
+            AuditAction.ApplicationAudit => "Application-reported target reference",
+            _ => "Affected object reference" };
+        return $"{label}: {target}";
     }
 }

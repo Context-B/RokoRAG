@@ -12,6 +12,7 @@ public enum AuditAction
     IssuerRetirement = 2012, IssuerCertificate = 2013, ServingCertificate = 2014, CertificateIssued = 2015,
     IdentityInitialize = 2020, IdentityReset = 2021,
     AuthenticationDenied = 3001, AuthorizationDenied = 3002, LocalAdministration = 3003,
+    ApplicationAudit = 4001,
     Started = 9001, Stopped = 9002, RecordingRecovered = 9003, RecordingUnavailable = 9004, Probe = 9005
 }
 
@@ -23,7 +24,7 @@ public sealed record AuditActor(string Kind, string? Id = null, string? Certific
 
 public sealed record AuditEvent(int SchemaVersion, Guid EventUuid, Guid OperationId, DateTimeOffset Timestamp,
     Guid? NativeInstance, AuditAction Action, AuditActor Actor, string? Target, string Outcome, string Reason,
-    long Count = 1, DateTimeOffset? FirstOccurrence = null, DateTimeOffset? LastOccurrence = null);
+    long Count = 1, DateTimeOffset? FirstOccurrence = null, DateTimeOffset? LastOccurrence = null, string? Origin = null, string? ApplicationAction = null);
 
 public interface IAuditSink { void Write(AuditEvent entry); }
 
@@ -70,6 +71,11 @@ public sealed class AuditTrail(IAuditSink sink)
         var op = new Operation(this, action, target, mutation, revocation, Actor);
         op.Write("attempt", "REQUESTED"); return op;
     }
+    public void RecordApplication(Guid eventId, Guid operationId, AuditActor controller, string action,
+        string outcome, string reason, string? target) =>
+        Write(new(1, eventId, operationId, DateTimeOffset.UtcNow, InstanceId, AuditAction.ApplicationAudit,
+            controller, target, outcome, reason, Origin: "docker-application", ApplicationAction: action));
+
     public bool TryRecord(AuditAction action, string? target, string outcome, string reason)
     {
         try { Write(new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, InstanceId, action, Actor,

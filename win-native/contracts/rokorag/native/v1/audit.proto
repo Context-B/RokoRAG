@@ -1,0 +1,20 @@
+syntax = "proto3";
+package rokorag.native.v1;
+option csharp_namespace = "RokoRAG.Native.V1";
+
+// Acknowledgement means the UUID was observed in the Windows audit channel.
+// No deduplication: an uncertain response must not be retried automatically.
+service Audit {
+  rpc Submit(SubmitAuditRequest) returns (SubmitAuditResponse);
+}
+message SubmitAuditRequest {
+  string event_uuid = 1;
+  string operation_uuid = 2;
+  string action = 3;
+  string outcome = 4;
+  string reason = 5;
+  string target = 6;
+}
+message SubmitAuditResponse {
+  string event_uuid = 1;
+}

@@ -33,6 +33,7 @@
 <event value="9003" version="2" symbol="RecordingRecovered" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
 <event value="9004" version="2" symbol="RecordingUnavailable" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
 <event value="9005" version="2" symbol="Probe" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
+<event value="4001" version="2" symbol="ApplicationAudit" channel="Audit" level="win:Informational" template="AuditRecord" message="$(string.EventMessage)" />
       </events>
     </provider>
   </events></instrumentation>

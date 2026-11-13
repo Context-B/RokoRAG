@@ -79,3 +79,36 @@ Require successful `--audit-status`, readable General messages, intact JSON Deta
 ## Build verification
 
 `build/build.ps1 -nativeonly` builds the full Release solution, runs its existing tests, and packages the Native release. Include both audit projects, resource manifest/compiler, `AuditLifecycle.cs`, setup helper, and shared `TestAudit.cs` in source control. No experimental audit test harness is required.
+
+## Docker application audit transport
+
+`Audit.Submit` uses the existing private gateway and authenticated application role. `shared.native_audit.NativeAuditClient.submit` accepts caller-generated event/operation UUIDs, action, outcome, reason, and optional target. Actions/reasons are code-like strings of 1–64 characters; targets are identifiers of at most 128 characters. Outcomes are `attempt`, `succeeded`, `failed`, `denied`, or `observed`. Never include credentials, request bodies, or free-form user content.
+
+Native supplies the timestamp and controller identity. Event 4001 uses the existing version 2 template, with `origin: docker-application` and `applicationAction` in JSON. The controller identity is verified; this does not claim a human user identity.
+
+A successful response means Windows retained the event UUID. The client uses a five-second deadline with retries disabled. On timeout or failure, recording may already have occurred: do not retry automatically. There is no queue, persistence, deduplication, batching, or application-operation instrumentation in this increment.
+
+For a deployed app container, run this through its configured gateway:
+
+```python
+import asyncio
+from uuid import uuid4
+from shared.native_audit import NativeAuditClient
+
+async def probe():
+    event_id = str(uuid4())
+    result = await NativeAuditClient().submit(
+        event_uuid=event_id, operation_uuid=str(uuid4()),
+        action="transport.probe", outcome="observed", reason="TRANSPORT_CHECK")
+    print(result)
+
+asyncio.run(probe())
+```
+
+Look up the returned UUID in RokoRAG/Audit; verify event 4001, General description, and JSON controller attribution. An invalid outcome must return INVALID_ARGUMENT. An unavailable gateway must raise NativeAuditError. The new event ID requires the one-time development registration refresh before the probe; normal setup does not migrate existing manifests.
+
+## Plain-English descriptions
+
+New events explain the operation in a complete sentence, followed by its purpose, requester and affected-object references. Request events do not imply completion; incomplete operations do not imply rollback. Known commands and key purposes have specific explanations. Docker-reported outcomes are explicitly attributed to the application rather than independently verified by Native.
+
+This is a formatter-only change using the existing version 2 Description field. It requires no registration reset. Existing events retain their original stored descriptions.

@@ -4,6 +4,7 @@ public sealed class ApplicationAuthorizationPolicy
 {
     private static readonly HashSet<string> Methods = new(StringComparer.Ordinal)
     {
+        "/rokorag.native.v1.Audit/Submit",
         "/rokorag.native.v1.EncryptionKey/StoreOnce",
         "/rokorag.native.v1.EncryptionKey/Status",
         "/rokorag.native.v1.EncryptionKey/Resolve",
