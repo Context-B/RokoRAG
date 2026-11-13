@@ -123,6 +123,110 @@ asyncio.run(probe())
 
 Look up the returned UUID in RokoRAG/Audit; verify event 4001, General description, and JSON controller attribution. An invalid outcome must return INVALID_ARGUMENT. An unavailable gateway must raise NativeAuditError. The new event ID requires the one-time development registration refresh before the probe; normal setup does not migrate existing manifests.
 
+## Keycloak security history and Windows forwarding
+
+Setup enables authentication/account security events and administrator events in
+the `master` and `rokorag` realms. Both histories expire after 90 days. Administrator
+request representations are disabled; ordinary successful token refreshes are
+excluded. Existing listeners and unrelated realm policy are preserved. Native-disabled
+installations retain local Keycloak history without Windows forwarding.
+
+With Native enabled, `keycloak-audit-worker` reads committed history from the pinned
+Keycloak 26.7.2 PostgreSQL schema and sends it through the existing `Audit.Submit`
+gateway route. It never writes Keycloak tables. This internal schema dependency is
+isolated in `shared/keycloak_audit.py`; Keycloak upgrades require the live adapter
+check. The worker uses the existing application database access. A future separate
+Keycloak database/role must preserve explicitly read-only access to these history,
+realm and account-name columns, or replace the adapter.
+
+Delivery receipts store source IDs and confirmation time, not copied event payloads.
+A database lock prevents concurrent forwarding. Receipts are committed only after
+Native acknowledges both the event UUID and its Keycloak source reference; an older
+Native cannot silently discard source metadata. Install matching Native and Docker
+packages. No event manifest reset is required; Windows event 4001 remains version 2.
+
+During a Native outage sign-in continues and forwarding backs off, then catches up
+from retained history. This is **at-least-once** delivery: an interrupted response or
+restored database can produce duplicates with the same deterministic event UUID.
+This exception to automatic-retry policy is limited to retained Keycloak events;
+existing application audit operations still do not retry. Local-history deletion,
+expiry, or database loss cannot be reconstructed. Receipts are removed only when
+their original records are gone.
+
+Windows General explains the reported event and separates its original occurrence
+time from Native's recording time. Details includes source realm, action, account
+references and allowed resource identifiers. A displayed account name is its name
+at forwarding time, not a claim about its historical name. Failed sign-ins do not
+prove the attempted user's identity. Raw detail JSON, request representations,
+session IDs and submitted account names are never forwarded. The controller remains
+the transport identity; source attribution grants no authorization.
+
+Native diagnostics in Console shows pending count, oldest pending event, last
+confirmed delivery and sanitized failure codes. It warns after 83 days of backlog
+and retains a possible-loss warning after an observed interruption exceeds 90 days.
+Windows channel retention remains the Windows administrator's responsibility.
+
+Every setup reconciles settings and creates a disabled, temporary Keycloak client
+to verify an actual administrator event reached Windows. It deletes that client
+afterward; the saved probe UUID permits cleanup after interrupted setup. The probe
+is prioritized over old backlog. Setup fails if source schema, policy or delivery
+cannot be confirmed. It does not clear history or pairing. Initial events before
+audit enablement cannot be recovered. Reopen Event Viewer if it caches old messages.
+
+Setup runs this check through `rokorag-secret-entrypoint`: `docker exec` does not
+inherit credentials expanded by the container's main process. Failures identify
+configuration, authentication, policy, history, probe, delivery or cleanup without
+printing credentials or raw server responses. A failed check still blocks setup.
+
+Validation: run `ROKORAG_TEST_KEYCLOAK_AUDIT=1` with the existing pytest suite to
+exercise isolated Keycloak/PostgreSQL containers; `ROKORAG_ENVOY_DOCKER_COMMAND`
+can select the local Docker command. Installed Windows channel rendering and
+service-account confirmation remain a separate acceptance step.
+Set `ROKORAG_TEST_CONSOLE_IMAGE` to a built Console adapter image to additionally
+exercise the actual deployment command with credentials only in `/run/secrets`,
+including repeat verification and a failing invocation without the launcher.
+
+### Secret handling review (2026-11-13)
+
+The current stack uses Swarm secrets. The launcher reads their mounted files and
+exports values only to its child process, rather than embedding values in service
+specifications. PostgreSQL and oauth2-proxy already consume secret files directly.
+The audit worker receives the shared database credential, not the Keycloak
+administrator password; Console uses both for setup verification.
+
+| Credential | Current consumers |
+| --- | --- |
+| PostgreSQL password | PostgreSQL, Keycloak, Console, application, indexing/scan/model/configuration/audit workers, tunnel manager, LiteLLM and migrations |
+| Same password used for RabbitMQ | RabbitMQ, application, indexing and scan workers |
+| Keycloak bootstrap administrator password | Keycloak and Console |
+| OIDC client/cookie secrets | Console, oauth2-proxy and signoz-authz according to their roles |
+| LiteLLM master key | Console, application, indexing/scan workers and LiteLLM |
+| SigNoz tokenizer/root credentials | SigNoz |
+
+Recommended follow-up, separate from this verification fix:
+
+1. Replace ongoing bootstrap administrator password grants with a dedicated
+   confidential service account. Determine the minimum roles needed for existing
+   identity setup/reconciliation and audit policy/probe operations across both
+   realms before removing bootstrap access; retain an explicit recovery path.
+2. Give RabbitMQ its own password, Keycloak its own database role, and the audit
+   worker a role restricted to reading source history and maintaining its delivery
+   receipts/status. Separate migration privileges from runtime privileges. Rotate
+   credentials through a coordinated update so existing volumes remain usable.
+3. Read mounted files directly in application code where supported and avoid
+   inherited credential environment variables. Restrict mounts to consumers and
+   their service users. This reduces accidental exposure; it cannot protect a
+   secret from a compromised process that is authorized to consume it.
+
+[Docker documents](https://docs.docker.com/engine/swarm/secrets/) encrypted Swarm
+storage/transport and in-memory mounts for Linux containers. Docker administrators
+can still execute commands in recipient containers and read those files. Host
+root and Docker administration remain trusted. Swarm autolock protects manager
+keys across restarts but introduces a manual unlock/recovery requirement
+([Docker autolock documentation](https://docs.docker.com/engine/swarm/swarm_manager_locking/));
+it does not prevent access by an administrator of an unlocked running system.
+Changing the secret store alone would not remove these trust boundaries.
+
 ## Plain-English descriptions
 
 New events explain the operation in a complete sentence, followed by its purpose, requester and affected-object references. Request events do not imply completion; incomplete operations do not imply rollback. Known commands and key purposes have specific explanations. Docker-reported outcomes are explicitly attributed to the application rather than independently verified by Native.

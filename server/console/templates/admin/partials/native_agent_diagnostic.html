@@ -45,3 +45,27 @@
   </div>
   {% endif %}
 </section>
+{% if keycloak_audit %}
+<section class="rounded-lg border border-slate-200 p-4 mb-4">
+  <h3 class="font-semibold">Keycloak security audit forwarding</h3>
+  {% if keycloak_audit.local_only %}
+  <p>Native integration is disabled. Security history is retained in Keycloak for 90 days; Windows forwarding is not enabled.</p>
+  {% else %}
+  <p>Security events are retained in Keycloak for 90 days and forwarded to Windows audit.</p>
+  {% if keycloak_audit.stale or keycloak_audit.error_code %}
+  <p role="alert">Forwarding is unavailable or has not recently checked in. Sign-in remains available; retained events will be sent when forwarding recovers.</p>
+  {% endif %}
+  {% if keycloak_audit.possible_history_loss %}
+  <p role="alert">Forwarding was interrupted beyond the 90-day retention period. Some events may have expired before reaching Windows audit.</p>
+  {% elif keycloak_audit.expiry_risk %}
+  <p role="alert">Pending events are approaching their 90-day expiry. Restore forwarding promptly to avoid losing audit history.</p>
+  {% endif %}
+  <dl>
+    <dt>Pending events</dt><dd>{{ keycloak_audit.pending_count | default('Unavailable') }}</dd>
+    <dt>Oldest pending event</dt><dd>{{ keycloak_audit.oldest_pending_at or 'None reported' }}</dd>
+    <dt>Last confirmed delivery</dt><dd>{{ keycloak_audit.last_delivery_at or 'None reported' }}</dd>
+    {% if keycloak_audit.error_code %}<dt>Diagnostic code</dt><dd>{{ keycloak_audit.error_code }}</dd>{% endif %}
+  </dl>
+  {% endif %}
+</section>
+{% endif %}

@@ -1420,6 +1420,27 @@
         "update_config": {"parallelism": 1, "order": "stop-first", "failure_action": "pause", "monitor": "10s"}
       }
     },
+    "keycloak-audit-worker": {
+      "x-rokorag-secret-wrapper": "DATABASE_URL is populated from the mounted PostgreSQL password by the existing secret environment adapter.",
+      "build": {"context": "..", "dockerfile": "deployment/Dockerfile.pipeline-worker"},
+      "image": "rokorag-keycloak-audit:${APP_VERSION:-dev}",
+      "command": ["python", "-m", "app.workers.keycloak_audit_worker"],
+      "networks": ["rokorag", "native-access"],
+      "environment": {
+        "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}",
+        "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445"
+      },
+      "healthcheck": {
+        "test": ["CMD", "python", "-m", "app.workers.keycloak_audit_worker", "--health"],
+        "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "60s"
+      },
+      "deploy": {
+        "replicas": 1,
+        "placement": {"constraints": ["node.labels.rokorag.installation == ${STACK_NAME}"]},
+        "restart_policy": {"condition": "any", "delay": "5s"},
+        "update_config": {"parallelism": 1, "order": "stop-first", "failure_action": "pause", "monitor": "15s"}
+      }
+    },
     "native-configuration-worker": {
       "build": {
         "context": "..",

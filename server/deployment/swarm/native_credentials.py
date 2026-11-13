@@ -14,7 +14,7 @@ from scripts.deployment.installation_paths import installation_directory
 
 CONSUMERS = {'application': ('native-gateway',)}
 APPLICATION_CLIENTS = {'console', 'rokorag', 'indexing-worker', 'scan-worker', 'litellm',
-                       'mcp-tunnel-manager', 'native-configuration-worker'}
+                       'mcp-tunnel-manager', 'native-configuration-worker', 'keycloak-audit-worker'}
 
 
 def verify_network(docker, config):

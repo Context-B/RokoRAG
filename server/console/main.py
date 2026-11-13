@@ -996,21 +996,25 @@ async def native_recovery_context():
 
 @app.get("/admin/native-agent", response_class=HTMLResponse)
 async def native_agent_diagnostics(request: Request) -> HTMLResponse:
+    from shared.keycloak_audit import diagnostics as audit_diagnostics
     diagnostic = await native_agent_diagnostics_service().check()
     return templates.TemplateResponse(
         request=request,
         name="admin/native_agent.html",
-        context={"diagnostic": diagnostic, "recovery": await native_recovery_context()},
+        context={"diagnostic": diagnostic, "recovery": await native_recovery_context(),
+                 "keycloak_audit": await asyncio.to_thread(audit_diagnostics)},
     )
 
 
 @app.post("/admin/native-agent/test", response_class=HTMLResponse)
 async def test_native_agent_connection(request: Request) -> HTMLResponse:
+    from shared.keycloak_audit import diagnostics as audit_diagnostics
     diagnostic = await native_agent_diagnostics_service().check()
     return templates.TemplateResponse(
         request=request,
         name="admin/partials/native_agent_diagnostic.html",
-        context={"diagnostic": diagnostic, "recovery": await native_recovery_context()},
+        context={"diagnostic": diagnostic, "recovery": await native_recovery_context(),
+                 "keycloak_audit": await asyncio.to_thread(audit_diagnostics)},
     )
 
 

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1drokorag/native/v1/audit.proto\x12\x11rokorag.native.v1\"\x81\x01\n\x12SubmitAuditRequest\x12\x12\n\nevent_uuid\x18\x01 \x01(\t\x12\x16\n\x0eoperation_uuid\x18\x02 \x01(\t\x12\x0e\n\x06\x61\x63tion\x18\x03 \x01(\t\x12\x0f\n\x07outcome\x18\x04 \x01(\t\x12\x0e\n\x06reason\x18\x05 \x01(\t\x12\x0e\n\x06target\x18\x06 \x01(\t\")\n\x13SubmitAuditResponse\x12\x12\n\nevent_uuid\x18\x01 \x01(\t2`\n\x05\x41udit\x12W\n\x06Submit\x12%.rokorag.native.v1.SubmitAuditRequest\x1a&.rokorag.native.v1.SubmitAuditResponseB\x14\xaa\x02\x11RokoRAG.Native.V1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1drokorag/native/v1/audit.proto\x12\x11rokorag.native.v1\"\xbb\x01\n\x12SubmitAuditRequest\x12\x12\n\nevent_uuid\x18\x01 \x01(\t\x12\x16\n\x0eoperation_uuid\x18\x02 \x01(\t\x12\x0e\n\x06\x61\x63tion\x18\x03 \x01(\t\x12\x0f\n\x07outcome\x18\x04 \x01(\t\x12\x0e\n\x06reason\x18\x05 \x01(\t\x12\x0e\n\x06target\x18\x06 \x01(\t\x12\x38\n\x08keycloak\x18\x07 \x01(\x0b\x32&.rokorag.native.v1.KeycloakAuditSource\"B\n\x13SubmitAuditResponse\x12\x12\n\nevent_uuid\x18\x01 \x01(\t\x12\x17\n\x0fsource_event_id\x18\x02 \x01(\t\"\x9e\x02\n\x13KeycloakAuditSource\x12\x10\n\x08\x65vent_id\x18\x01 \x01(\t\x12\x18\n\x10occurred_unix_ms\x18\x02 \x01(\x03\x12\x10\n\x08realm_id\x18\x03 \x01(\t\x12\x12\n\nrealm_name\x18\x04 \x01(\t\x12\x12\n\nevent_type\x18\x05 \x01(\t\x12\x15\n\ractor_user_id\x18\x06 \x01(\t\x12\x16\n\x0e\x61\x63tor_realm_id\x18\x07 \x01(\t\x12\x11\n\tclient_id\x18\x08 \x01(\t\x12\x15\n\rresource_type\x18\t \x01(\t\x12\x13\n\x0bresource_id\x18\n \x01(\t\x12\x1a\n\x12\x61\x63tor_display_name\x18\x0b \x01(\t\x12\x17\n\x0fresource_action\x18\x0c \x01(\t2`\n\x05\x41udit\x12W\n\x06Submit\x12%.rokorag.native.v1.SubmitAuditRequest\x1a&.rokorag.native.v1.SubmitAuditResponseB\x14\xaa\x02\x11RokoRAG.Native.V1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,9 +33,11 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'\252\002\021RokoRAG.Native.V1'
   _globals['_SUBMITAUDITREQUEST']._serialized_start=53
-  _globals['_SUBMITAUDITREQUEST']._serialized_end=182
-  _globals['_SUBMITAUDITRESPONSE']._serialized_start=184
-  _globals['_SUBMITAUDITRESPONSE']._serialized_end=225
-  _globals['_AUDIT']._serialized_start=227
-  _globals['_AUDIT']._serialized_end=323
+  _globals['_SUBMITAUDITREQUEST']._serialized_end=240
+  _globals['_SUBMITAUDITRESPONSE']._serialized_start=242
+  _globals['_SUBMITAUDITRESPONSE']._serialized_end=308
+  _globals['_KEYCLOAKAUDITSOURCE']._serialized_start=311
+  _globals['_KEYCLOAKAUDITSOURCE']._serialized_end=597
+  _globals['_AUDIT']._serialized_start=599
+  _globals['_AUDIT']._serialized_end=695
 # @@protoc_insertion_point(module_scope)

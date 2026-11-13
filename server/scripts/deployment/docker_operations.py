@@ -44,7 +44,7 @@ VARIABLE = re.compile(r'\$\{([A-Z][A-Z0-9_]*)(?:(:-|:\?)([^}]*))?\}')
 SECRET = re.compile(r'@@SECRET:([A-Z0-9_]+)@@')
 JOBS = {'one-time-db-migrate', 'one-time-clickhouse-user-scripts', 'one-time-signoz-schema-migrator'}
 OBSERVABILITY = {'keeper', 'one-time-clickhouse-user-scripts', 'clickhouse', 'one-time-signoz-schema-migrator', 'signoz', 'otel-collector'}
-NATIVE = {'native-gateway', 'native-configuration-worker'}
+NATIVE = {'native-gateway', 'native-configuration-worker', 'keycloak-audit-worker'}
 
 
 class DeploymentError(RuntimeError):
@@ -958,6 +958,38 @@ def run_job(docker: Docker, config: dict, stack: dict, name: str, timeout: int) 
     wait_services(docker,[full_name],timeout,jobs=True)
     config['completed_jobs'][name]=fingerprint
     print(f'{name} completed in {time.monotonic()-started:.1f}s',flush=True)
+
+
+def verify_keycloak_audit(docker: Docker, config: dict) -> None:
+    ids = docker.run('ps', '-q', '--filter',
+                     'label=com.docker.swarm.service.name=' + config['stack'] + '_console').split()
+    if not ids:
+        raise DeploymentError('Console is not running; Keycloak audit settings cannot be verified.')
+    try:
+        # docker exec does not inherit secrets expanded in the main process.
+        args = ['exec', ids[0], '/usr/local/bin/rokorag-secret-entrypoint',
+                '/app/.venv/bin/python', '-m', 'console.services.keycloak_audit_setup']
+        if not config['native_agent']:
+            args.append('--local-only')
+        result = json.loads(docker.run(*args, check=False))
+    except (DeploymentError, ValueError):
+        result = {}
+    if result == {'status': 'OK'}:
+        return
+    # Only display our fixed messages, never arbitrary container output.
+    stages = {
+        'configuration': 'Required setup configuration or mounted secrets are unavailable.',
+        'authentication': 'Cannot authenticate to Keycloak with the setup administrator.',
+        'policy': 'Cannot configure or verify Keycloak audit history settings.',
+        'history': 'Cannot access Keycloak audit history or delivery receipts in PostgreSQL.',
+        'probe': 'Cannot create or recover the Keycloak audit verification event.',
+        'delivery': 'The audit forwarding worker did not confirm delivery to Native. Check Native diagnostics.',
+        'cleanup': 'Cannot remove the disabled Keycloak verification client; rerun setup to recover it.',
+    }
+    detail = stages.get(result.get('stage') if isinstance(result, dict) else None,
+                        'Cannot run the verification command. Check Console and its mounted secrets.')
+    raise DeploymentError('Keycloak audit verification failed: ' + detail +
+                          ' Setup is incomplete; rerun after correcting the failure.') from None
 
 
 def verify_native_configuration(docker: Docker, config: dict) -> None:

@@ -209,6 +209,7 @@ class KeycloakAdminClient:
     ) -> None:
         if not console_client_secret:
             raise IdentityBootstrapError("The Console OIDC client secret is not configured.")
+        from shared.keycloak_audit import RETENTION_SECONDS, USER_EVENTS
         realm = {
             "realm": REALM_NAME,
             "displayName": "RokoRAG",
@@ -217,6 +218,12 @@ class KeycloakAdminClient:
             "resetPasswordAllowed": True,
             "loginWithEmailAllowed": True,
             "duplicateEmailsAllowed": False,
+            "eventsEnabled": True,
+            "eventsExpiration": RETENTION_SECONDS,
+            "enabledEventTypes": USER_EVENTS,
+            "adminEventsEnabled": True,
+            "adminEventsDetailsEnabled": False,
+            "attributes": {"adminEventsExpiration": str(RETENTION_SECONDS)},
             "roles": {
                 "realm": [
                     {"name": ADMIN_ROLE, "description": "Full RokoRAG administration"},
@@ -237,10 +244,38 @@ class KeycloakAdminClient:
             attributes = dict(existing['attributes'])
             attributes.pop('frontendUrl')
             self._request('PUT', f'/admin/realms/{REALM_NAME}', {'attributes': attributes}, expected={204})
+        self.configure_audit_history()
         self._ensure_console_client(console_public_url, console_client_secret)
         if gateway_public_url and gateway_client_secret:
             self._ensure_gateway_client(gateway_public_url, gateway_client_secret)
         # Model management uses the Console session; no separate gateway OIDC client.
+
+    def configure_audit_history(self) -> None:
+        from shared.keycloak_audit import REALMS, RETENTION_SECONDS, USER_EVENTS
+        for name in REALMS:
+            path = '/admin/realms/' + name
+            status, realm = self._request('GET', path, expected={200, 404})
+            if status == 404:
+                if name == 'master':
+                    raise IdentityBootstrapError('Keycloak master realm is unavailable.')
+                continue  # Initial administrator setup creates the application realm later.
+            _, events = self._request('GET', path + '/events/config', expected={200})
+            desired = {**events, 'eventsEnabled': True, 'eventsExpiration': RETENTION_SECONDS,
+                'adminEventsEnabled': True, 'adminEventsDetailsEnabled': False,
+                'enabledEventTypes': sorted((set(events.get('enabledEventTypes') or []) | set(USER_EVENTS)) - {'REFRESH_TOKEN'})}
+            # The events endpoint preserves other realm properties and existing listeners.
+            if events != desired:
+                self._request('PUT', path + '/events/config', desired, expected={204})
+            attributes = dict(realm.get('attributes') or {})
+            if attributes.get('adminEventsExpiration') != str(RETENTION_SECONDS):
+                attributes['adminEventsExpiration'] = str(RETENTION_SECONDS)
+                self._request('PUT', path, {'attributes': attributes}, expected={204})
+            _, actual = self._request('GET', path + '/events/config', expected={200})
+            _, actual_realm = self._request('GET', path, expected={200})
+            if (any(actual.get(k) != desired[k] for k in ('eventsEnabled', 'eventsExpiration', 'adminEventsEnabled', 'adminEventsDetailsEnabled'))
+                    or not set(USER_EVENTS).issubset(actual.get('enabledEventTypes') or [])
+                    or (actual_realm.get('attributes') or {}).get('adminEventsExpiration') != str(RETENTION_SECONDS)):
+                raise IdentityBootstrapError('Keycloak audit settings could not be verified.')
 
     def provision_local_administrator(self, local: LocalIdentityInput) -> None:
         users_path = f"/admin/realms/{REALM_NAME}/users"

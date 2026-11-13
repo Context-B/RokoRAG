@@ -432,6 +432,7 @@ class DeploymentWorkflow:
             verify_network(self.docker, self.choices.config)
         self.ops.verify_native_configuration(self.docker, self.choices.config)
         self.ops.verify_native(self.docker, self.choices.config)
+        self.ops.verify_keycloak_audit(self.docker, self.choices.config)
         if self.choices.config.get('ingress'):
             from scripts.deployment.ingress_manager import Manager
             manager = Manager(self.request.config)

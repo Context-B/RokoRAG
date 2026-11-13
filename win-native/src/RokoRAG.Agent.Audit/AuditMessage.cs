@@ -4,6 +4,7 @@ internal static class AuditMessage
 {
     public static string Format(AuditEvent e)
     {
+        if (e.Keycloak is { } source) return KeycloakMessage(e, source);
         var lines = new List<string>();
         var (request, completed, explanation) = Describe(e);
         lines.Add(e.Action == AuditAction.ApplicationAudit ? ApplicationSummary(e) : e.Outcome switch
@@ -87,6 +88,57 @@ internal static class AuditMessage
             AuditAction.ApplicationAudit => ("record an application-reported event", "Native recorded an application-reported event.", "The authenticated Docker application supplied the reported outcome. Native confirms recording, not independent verification of the application operation."),
             _ => ("perform a Native operation", "Native recorded an audit event.", "The event's structured Details identify the operation.")
         };
+    }
+
+    private static string KeycloakMessage(AuditEvent e, KeycloakAuditSource k)
+    {
+        var operation = k.EventType.Replace('_', ' ').ToLowerInvariant();
+        var resource = k.ResourceType switch {
+            "USER" => "a user account", "CLIENT" => "an application's sign-in configuration",
+            "REALM" => "an identity realm's configuration", "GROUP" => "an account group",
+            "REALM_ROLE" or "CLIENT_ROLE" => "an access role",
+            _ => "an identity resource (" + k.ResourceType.Replace('_', ' ').ToLowerInvariant() + ")" };
+        var adminAction = k.ResourceAction switch {
+            "reset-password" => "reset an account's password", "logout" => "end an account's active sessions",
+            "execute-actions-email" => "send an account an authentication-action email",
+            "send-verify-email" => "send an email-address verification request",
+            "impersonation" => "act as another user",
+            _ => k.EventType switch { "CREATE" => "create " + resource, "UPDATE" => "change " + resource,
+                "DELETE" => "delete " + resource, _ => "perform an administrator action on " + resource } };
+        var summary = e.ApplicationAction == "keycloak.admin"
+            ? $"Keycloak reported an administrator's request to {adminAction}."
+            : k.EventType switch {
+                "LOGIN" => "Keycloak reported a successful sign-in.",
+                "LOGIN_ERROR" => "Keycloak rejected a sign-in attempt. This does not establish the identity of the person who attempted it.",
+                "LOGOUT" => "Keycloak reported a sign-out.",
+                "CLIENT_LOGIN" => "Keycloak authenticated an application account.",
+                "CLIENT_LOGIN_ERROR" => "Keycloak rejected an application's authentication attempt.",
+                "USER_DISABLED_BY_TEMPORARY_LOCKOUT" => "Keycloak temporarily locked an account after repeated authentication failures.",
+                "USER_DISABLED_BY_PERMANENT_LOCKOUT" => "Keycloak locked an account after repeated authentication failures; an administrator must review it.",
+                "UPDATE_PASSWORD" or "UPDATE_CREDENTIAL" => "Keycloak reported a change to an account's sign-in credentials.",
+                "RESET_PASSWORD" => "Keycloak reported a password reset.",
+                "UPDATE_TOTP" or "REMOVE_TOTP" or "REMOVE_CREDENTIAL" => "Keycloak reported a change to an account's authentication methods.",
+                _ => $"Keycloak reported a security event: {operation}." };
+        var lines = new List<string> { summary,
+            e.Outcome == "failed" ? "Keycloak reported that the action failed." : "Keycloak reported that the action succeeded.",
+            "Native confirms recording this Keycloak report, not independent verification of the action.",
+            $"Identity realm: {k.RealmName}",
+            $"Original event time (UTC): {k.OccurredAt.UtcDateTime:O}",
+            $"Recorded by Native (UTC): {e.Timestamp.UtcDateTime:O}" };
+        if (k.ActorUserId.Length > 0)
+        {
+            lines.Add($"Account reference reported by Keycloak: {k.ActorUserId}");
+            if (k.ActorDisplayName.Length > 0) lines.Add($"Account name at forwarding time: {k.ActorDisplayName}");
+            lines.Add($"Account realm reference: {k.ActorRealmId}");
+        }
+        else lines.Add("No verified account identity was available for this event.");
+        if (k.ClientId.Length > 0) lines.Add($"Client reference: {k.ClientId}");
+        if (k.ResourceId.Length > 0) lines.Add($"Affected resource reference: {k.ResourceId}");
+        lines.Add($"Keycloak event reference: {k.EventId}");
+        lines.Add("Delivery may be repeated after an interrupted acknowledgement; repeated event references identify the same report.");
+        lines.Add(Actor(e.Actor));
+        lines.Add($"Event reference: {e.EventUuid:D}");
+        return string.Join(Environment.NewLine, lines);
     }
 
     private static (string, string, string) Administration(string? command)

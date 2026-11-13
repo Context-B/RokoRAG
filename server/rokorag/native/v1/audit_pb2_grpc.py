@@ -27,7 +27,7 @@ if _version_not_supported:
 
 class AuditStub:
     """Acknowledgement means the UUID was observed in the Windows audit channel.
-    No deduplication: an uncertain response must not be retried automatically.
+    No deduplication. Only the durable Keycloak forwarder retries, with stable IDs.
     """
 
     def __init__(self, channel):
@@ -45,7 +45,7 @@ class AuditStub:
 
 class AuditServicer:
     """Acknowledgement means the UUID was observed in the Windows audit channel.
-    No deduplication: an uncertain response must not be retried automatically.
+    No deduplication. Only the durable Keycloak forwarder retries, with stable IDs.
     """
 
     def Submit(self, request, context):
@@ -72,7 +72,7 @@ def add_AuditServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class Audit:
     """Acknowledgement means the UUID was observed in the Windows audit channel.
-    No deduplication: an uncertain response must not be retried automatically.
+    No deduplication. Only the durable Keycloak forwarder retries, with stable IDs.
     """
 
     @staticmethod

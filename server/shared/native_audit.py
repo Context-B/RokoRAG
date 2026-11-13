@@ -41,12 +41,12 @@ class NativeAuditClient:
         self.address = address or os.environ.get('NATIVE_AGENT_GRPC_ADDRESS', 'native-gateway:7445')
         _require_gateway_address(self.address)
 
-    def submit_sync(self, *, event_uuid, operation_uuid, action, outcome, reason, target='', context):
+    def submit_sync(self, *, event_uuid, operation_uuid, action, outcome, reason, target='', context, keycloak=None):
         event_id = str(UUID(str(event_uuid)))
         if str(operation_uuid) != context.operation_id:
             raise ValueError('Audit operation does not match its identity context')
         request = audit_pb2.SubmitAuditRequest(event_uuid=event_id, operation_uuid=context.operation_id,
-            action=action, outcome=outcome, reason=reason, target=target)
+            action=action, outcome=outcome, reason=reason, target=target, keycloak=keycloak)
         try:
             with grpc.insecure_channel(self.address, options=(
                     ('grpc.default_authority', 'localhost'), ('grpc.enable_retries', 0))) as channel:
@@ -55,6 +55,8 @@ class NativeAuditClient:
             raise _submission_error(error) from None
         if response.event_uuid != event_id:
             raise NativeAuditError('Native returned an unexpected audit acknowledgement.')
+        if keycloak is not None and response.source_event_id != keycloak.event_id:
+            raise NativeAuditError('Native did not confirm Keycloak source metadata. Install the matching Native release.')
         return response.event_uuid
 
     async def submit(self, *, event_uuid, operation_uuid, action, outcome, reason, target='', context=None):

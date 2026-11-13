@@ -10,7 +10,7 @@ application repository with the matching contract toolchain installed.
 | Contract | SHA-256 |
 |---|---|
 | `agent_control.proto` | `5352d7f52b9223cd5813609b1f35905f050c185131c4c315291738e7a4d9ac17` |
-| `audit.proto` | `0f7c154f4bdd4b719cacbb6890c8a35e0b902cd3fa343d768c7486bb2bc037cd` |
+| `audit.proto` | `4c50e5522bcd82c5383e1a2602b3726614f58447a6415c3280610eaca529e840` |
 | `common.proto` | `f6f645026bd4a2f1b98fe9895fa9a0ff08c9fdb8056ea2e60d89e44bcd97334c` |
 | `encryption_key.proto` | `f45a49243ba361d22562542769fe430ed3f26f09927d366a655c556161b8f979` |
 | `file_authorization.proto` | `66d913bd8ff0c03fb354e2a0be9c8dc70fae8f1f7eebbc56e2a803ff013baa82` |

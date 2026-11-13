@@ -97,7 +97,7 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.render = Mock(side_effect=lambda config: (copy.deepcopy(self.stack), {}, {}))
         for name in ('write_json', 'save_state', 'refresh_native_trust', 'provision_secrets', 'verify_secrets',
                      'build_images', 'provision_resources', 'remove_replaced_services', 'deploy_subset',
-                     'run_job', 'wait_services', 'verify_native', 'cleanup_replaced_containers'):
+                     'run_job', 'wait_services', 'verify_native', 'verify_keycloak_audit', 'cleanup_replaced_containers'):
             setattr(self.ops, name, Mock(side_effect=lambda *a, _name=name, **kw: self.events.append((_name, a))))
         for target, effect in (
             ('scripts.setup.administrator.ensure_administrator', lambda *args, **kwargs: None),
@@ -161,6 +161,7 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.deploy_subset.assert_not_called()
         self.ops.wait_services.assert_called_once()
         self.ops.verify_native.assert_called_once()
+        self.ops.verify_keycloak_audit.assert_called_once()
         self.ops.cleanup_replaced_containers.assert_called_once()
 
     def test_live_drift_restores_services_even_when_saved_definition_matches(self):

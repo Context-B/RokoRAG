@@ -3,7 +3,7 @@ package rokorag.native.v1;
 option csharp_namespace = "RokoRAG.Native.V1";
 
 // Acknowledgement means the UUID was observed in the Windows audit channel.
-// No deduplication: an uncertain response must not be retried automatically.
+// No deduplication. Only the durable Keycloak forwarder retries, with stable IDs.
 service Audit {
   rpc Submit(SubmitAuditRequest) returns (SubmitAuditResponse);
 }
@@ -14,7 +14,24 @@ message SubmitAuditRequest {
   string outcome = 4;
   string reason = 5;
   string target = 6;
+  KeycloakAuditSource keycloak = 7;
 }
 message SubmitAuditResponse {
   string event_uuid = 1;
+  // Confirms that source metadata was understood and recorded, not silently ignored.
+  string source_event_id = 2;
+}
+message KeycloakAuditSource {
+  string event_id = 1;
+  int64 occurred_unix_ms = 2;
+  string realm_id = 3;
+  string realm_name = 4;
+  string event_type = 5;
+  string actor_user_id = 6;
+  string actor_realm_id = 7;
+  string client_id = 8;
+  string resource_type = 9;
+  string resource_id = 10;
+  string actor_display_name = 11;
+  string resource_action = 12;
 }

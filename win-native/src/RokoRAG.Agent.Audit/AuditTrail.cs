@@ -18,6 +18,10 @@ public enum AuditAction
 
 public sealed record AuditUser(string Issuer, string Subject, string Username, string SessionId, string OperationId, string Kind);
 
+public sealed record KeycloakAuditSource(string EventId, DateTimeOffset OccurredAt, string RealmId,
+    string RealmName, string EventType, string ActorUserId, string ActorRealmId, string ClientId,
+    string ResourceType, string ResourceId, string ActorDisplayName, string ResourceAction = "");
+
 public sealed record AuditActor(string Kind, string? Id = null, string? Certificate = null, AuditUser? User = null, string? WindowsSid = null)
 {
     public static readonly AuditActor System = new("system");
@@ -26,7 +30,8 @@ public sealed record AuditActor(string Kind, string? Id = null, string? Certific
 
 public sealed record AuditEvent(int SchemaVersion, Guid EventUuid, Guid OperationId, DateTimeOffset Timestamp,
     Guid? NativeInstance, AuditAction Action, AuditActor Actor, string? Target, string Outcome, string Reason,
-    long Count = 1, DateTimeOffset? FirstOccurrence = null, DateTimeOffset? LastOccurrence = null, string? Origin = null, string? ApplicationAction = null);
+    long Count = 1, DateTimeOffset? FirstOccurrence = null, DateTimeOffset? LastOccurrence = null, string? Origin = null, string? ApplicationAction = null,
+    KeycloakAuditSource? Keycloak = null);
 
 public interface IAuditSink { void Write(AuditEvent entry); }
 
@@ -79,9 +84,9 @@ public sealed class AuditTrail(IAuditSink sink)
         op.Write("attempt", "REQUESTED"); return op;
     }
     public void RecordApplication(Guid eventId, Guid operationId, AuditActor controller, string action,
-        string outcome, string reason, string? target) =>
+        string outcome, string reason, string? target, KeycloakAuditSource? keycloak = null) =>
         Write(new(1, eventId, operationId, DateTimeOffset.UtcNow, InstanceId, AuditAction.ApplicationAudit,
-            controller, target, outcome, reason, Origin: "docker-application", ApplicationAction: action));
+            controller, target, outcome, reason, Origin: "docker-application", ApplicationAction: action, Keycloak: keycloak));
 
     public bool TryRecord(AuditAction action, string? target, string outcome, string reason)
     {
