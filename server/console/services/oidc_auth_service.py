@@ -10,7 +10,8 @@ import json
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from uuid import uuid4
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -38,6 +39,8 @@ class Principal:
     username: str
     email: str | None
     roles: frozenset[str]
+    issuer: str = ""
+    audit_session_id: str = ""
 
     @property
     def is_administrator(self) -> bool:
@@ -152,9 +155,9 @@ class OidcSessionRepository:
         csrf_token = secrets.token_urlsafe(32)
         query = """
             INSERT INTO admin.console_sessions (
-                session_hash, subject, username, email, roles, csrf_hash, expires_at
+                session_hash, subject, username, email, roles, csrf_hash, expires_at, identity_issuer, audit_session_id
             )
-            VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s))
+            VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s), %s, %s)
         """
         try:
             with psycopg.connect(self.database_url) as connection:
@@ -170,6 +173,8 @@ class OidcSessionRepository:
                             sorted(principal.roles),
                             _digest(csrf_token),
                             SESSION_LIFETIME_SECONDS,
+                            principal.issuer,
+                            principal.audit_session_id,
                         ),
                     )
         except psycopg.Error as error:
@@ -183,7 +188,7 @@ class OidcSessionRepository:
             UPDATE admin.console_sessions SET last_seen_at = now()
             WHERE session_hash = %s AND expires_at > now()
               AND last_seen_at > now() - make_interval(secs => %s)
-            RETURNING subject, username, email, roles
+            RETURNING subject, username, email, roles, identity_issuer, audit_session_id
         """
         try:
             with psycopg.connect(self.database_url) as connection:
@@ -199,6 +204,7 @@ class OidcSessionRepository:
             username=str(row[1]),
             email=str(row[2]) if row[2] else None,
             roles=frozenset(str(role) for role in row[3]),
+            issuer=str(row[4]), audit_session_id=str(row[5]),
         )
 
     def csrf_is_valid(self, session_token: str, csrf_token: str) -> bool:
@@ -308,8 +314,9 @@ class OidcAuthService:
         self, transaction_token: str, state: str, code: str
     ) -> LoginResult:
         verified = self.verify_login(transaction_token, state, code)
-        session_token, csrf_token = self.repository.create_session(verified.principal)
-        return LoginResult(verified.principal, session_token, csrf_token, verified.return_to)
+        principal = replace(verified.principal, audit_session_id=str(uuid4()))
+        session_token, csrf_token = self.repository.create_session(principal)
+        return LoginResult(principal, session_token, csrf_token, verified.return_to)
 
     def verify_login(self, transaction_token: str, state: str, code: str) -> VerifiedLogin:
         """Consume and validate login without creating an administrator session."""
@@ -344,6 +351,7 @@ class OidcAuthService:
             username=str(claims.get("preferred_username") or claims["sub"]),
             email=str(claims["email"]) if claims.get("email") else None,
             roles=roles,
+            issuer=self.issuer,
         )
         return VerifiedLogin(principal, transaction.return_to)
 

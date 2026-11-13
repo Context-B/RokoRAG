@@ -3,6 +3,7 @@
 
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
+using RokoRAG.Agent.Audit;
 using RokoRAG.Agent.FileAuthz;
 using RokoRAG.Agent.Storage;
 using RokoRAG.Native.V1;
@@ -12,8 +13,9 @@ namespace RokoRAG.Agent.Transport;
 public sealed class FileAuthorizationGrpcService(
     IFileAuthorizationService authorization,
     IStorageSourceCatalog sources,
-    IChatIdentityResolver identity, StorageFileAccess files) : FileAuthorization.FileAuthorizationBase
+    IChatIdentityResolver identity, StorageFileAccess files, AuditTrail? audit = null) : FileAuthorization.FileAuthorizationBase
 {
+    private readonly AuditTrail audit = audit ?? AuditTrail.Unavailable();
     public override async Task ReadSourceDocument(ReadSourceDocumentRequest request,
         IServerStreamWriter<SourceDocumentChunk> output, ServerCallContext context)
     {
@@ -25,11 +27,17 @@ public sealed class FileAuthorizationGrpcService(
                 throw new RpcException(new Status(StatusCode.Unavailable, "Native storage configuration unavailable."));
             if (!Guid.TryParse(request.Path?.SourceId, out Guid source))
                 throw new ArgumentException();
+            var controller = context.GetHttpContext().Items[typeof(AuditActor)] as AuditActor ?? AuditActor.Unauthenticated;
+            using var attribution = audit.As(controller with { WindowsSid = sid });
+            using var operation = audit.BeginDocument(source.ToString("D") + ":" + StorageFileAccess.Normalize(request.Path.Value));
             var content = await files.OpenContentAsync(source, request.Path.Value, context.CancellationToken,
                 async (path, ct) => {
                     var decisions = await authorization.AuthorizeAsync(sid, [new(path, "read")], ct);
                     if (decisions.Count != 1 || decisions[0].Result != FileAuthorizationResult.Allow)
+                    {
+                        audit.Denied(AuditAction.AuthorizationDenied);
                         throw new UnauthorizedAccessException();
+                    }
                 });
             await using var stream = content.Stream;
             if (await identity.ResolveSidAsync("documents", request.AccessToken, context.CancellationToken) != sid)
@@ -45,7 +53,7 @@ public sealed class FileAuthorizationGrpcService(
             var (offset, length, partial) = parsed;
             await output.WriteAsync(new SourceDocumentChunk { Size = (ulong)content.Size,
                 Offset = (ulong)offset, Length = (ulong)length, Partial = partial, Etag = etag }, context.CancellationToken);
-            if (request.MetadataOnly) return;
+            if (request.MetadataOnly) { operation.Complete(); return; }
             stream.Seek(offset, SeekOrigin.Begin);
             byte[] buffer = new byte[65536];
             while (length > 0)
@@ -55,7 +63,11 @@ public sealed class FileAuthorizationGrpcService(
                 await output.WriteAsync(new SourceDocumentChunk { Data = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) }, context.CancellationToken);
                 length -= read;
             }
+            operation.Complete();
         }
+        catch (AuditUnavailableException error) { throw new RpcException(new Status(StatusCode.Unavailable, error.Message)); }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unauthenticated)
+        { audit.Denied(AuditAction.AuthenticationDenied); throw; }
         catch (RpcException) { throw; }
         catch (ArgumentException) { throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid source request.")); }
         catch (SourceRangeException) { throw new RpcException(new Status(StatusCode.OutOfRange, "Invalid byte range.")); }

@@ -28,10 +28,11 @@ def test_mtls_requests_and_responses(client, purpose):
     api, stub, tls, channel, factory = client
     submitted = []
 
-    def store(request, timeout):
+    def store(request, timeout, metadata):
         submitted.append(bytes(request.secret))
         assert request.installation_id == ID and request.purpose == purpose
         assert timeout == 15
+        assert metadata == api.audit_context.metadata()
         return keys.messages.EncryptionKeyStatus(available=True)
 
     stub.StoreOnce.side_effect = store
@@ -41,7 +42,7 @@ def test_mtls_requests_and_responses(client, purpose):
     stub.Status.return_value = keys.messages.EncryptionKeyStatus(available=False)
     assert api.status(purpose) is False
     stub.Status.assert_called_once()
-    assert stub.Status.call_args.kwargs == {'timeout': 15}
+    assert stub.Status.call_args.kwargs == {'timeout': 15, 'metadata': api.audit_context.metadata()}
     response = keys.messages.EncryptionKeySecret(secret=b'secret')
     stub.Resolve.return_value = response
     assert api.resolve(purpose) == b'secret'

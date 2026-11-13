@@ -477,7 +477,7 @@ class IndexingService:
             ),
             method=method,
             headers={"Content-Type": "application/json", "Accept": "application/json",
-                     **(console_storage_headers.get() if path.startswith("/crawl/") else {})},
+                     **(console_storage_headers.get() if path.startswith(("/crawl/", "/indexing/")) else {})},
         )
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:

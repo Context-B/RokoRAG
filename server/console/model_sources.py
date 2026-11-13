@@ -1,3 +1,4 @@
+from shared.audit_operations import call as audit_call
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -10,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from shared.model_sources import ModelSource, ModelSourceStore, ModelSourceError
 from shared.provider_credentials import ProviderCredentialClient, ProviderCredentialError
 from shared.model_providers import PROVIDERS, provider_label
+from shared.audit_operations import operation
 from console.services.litellm_model_service import LiteLlmModelService, LiteLlmModelError
 
 router = APIRouter()
@@ -27,7 +29,7 @@ def page(request, *, message='', error='', editing=None):
     credential_available = None
     if editing and editing.credential_id and editing.credential_id != 'new':
         try:
-            credential_available = ProviderCredentialClient().call(
+            credential_available = ProviderCredentialClient(audit_context=request.state.audit_context).call(
                 'Status', str(editing.credential_id), editing.endpoint).available is True
         except ProviderCredentialError:
             pass  # Unknown is distinct from a confirmed missing credential.
@@ -100,16 +102,17 @@ async def save(request: Request):
             try:
                 def store_key():
                     with store.credential_update(credential_id, source.endpoint):
-                        ProviderCredentialClient().store(credential_id, source.endpoint, key)
+                        ProviderCredentialClient(audit_context=request.state.audit_context).store(credential_id, source.endpoint, key)
                 await asyncio.to_thread(store_key)
             except ProviderCredentialError:
                 return page(request, editing=draft, error='Native storage did not confirm the key save. Source settings were not changed. Check connectivity and retry; the key may have been saved if the connection was interrupted.')
             key_stored = True
         elif credential_id:
-            result = await asyncio.to_thread(ProviderCredentialClient().call, 'Status', credential_id, source.endpoint)
+            result = await asyncio.to_thread(ProviderCredentialClient(audit_context=request.state.audit_context).call, 'Status', credential_id, source.endpoint)
             if not result.available:
                 raise ModelSourceError('No key is stored for this endpoint. Enter the key here before saving.')
-        await asyncio.to_thread(store.save, source)
+        async with operation(request.state.audit_context, 'provider.save', source_id):
+            await asyncio.to_thread(store.save, source)
         affected = sum(str(s.credential_id) == str(credential_id) and s.endpoint == source.endpoint
                        and str(s.id) != source.id for s in sources) if key_stored else 0
         message = 'Source saved.'
@@ -134,12 +137,12 @@ def action(request: Request, source_id: str, action: str):
         store = ModelSourceStore()
         source = store.source(source_id)
         if action == 'delete':
-            store.delete(source_id)
+            audit_call(request.state.audit_context, 'configuration.change', 'action', lambda: store.delete(source_id))
             return page(request, message='Provider removed. Native credentials are retained for other authorized uses.')
         if action == 'status':
             if not source.credential_id:
                 return page(request, message='This local source does not require a credential.')
-            result = ProviderCredentialClient().call('Status',
+            result = ProviderCredentialClient(audit_context=request.state.audit_context).call('Status',
                 source.credential_id, source.endpoint)
             return page(request, message=('Credential available. New requests use the current key.' if result.available
                                           else 'No key is stored for this endpoint. Edit the source to enter a key.'))
@@ -164,7 +167,7 @@ def action(request: Request, source_id: str, action: str):
 @router.post('/admin/ai/models/{model_id}/retry', response_class=HTMLResponse)
 def retry(request: Request, model_id: str):
     try:
-        LiteLlmModelService.from_environment().synchronize(model_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'retry', lambda: LiteLlmModelService.from_environment().synchronize(model_id))
         return page(request, message='Model configuration applied.')
     except (ModelSourceError, LiteLlmModelError, ValueError) as exc:
         return page(request, error=str(exc))

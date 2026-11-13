@@ -16,7 +16,8 @@ class ProviderCredentialError(RuntimeError):
 
 
 class ProviderCredentialClient:
-    def __init__(self, address=None):
+    def __init__(self, address=None, *, audit_context=None):
+        self.audit_context = audit_context
         self.address = address or os.environ.get('NATIVE_AGENT_GRPC_ADDRESS', 'native-gateway:7445')
         _require_gateway_address(self.address)
 
@@ -38,7 +39,7 @@ class ProviderCredentialClient:
                 stub = services.ProviderCredentialStub(channel)
                 for attempt in range(3 if operation == 'Resolve' else 1):
                     try:
-                        return getattr(stub, operation)(request, timeout=5)
+                        return getattr(stub, operation)(request, timeout=5, metadata=self.audit_context.metadata() if self.audit_context else ())
                     except grpc.RpcError as error:
                         if (operation != 'Resolve' or attempt == 2 or error.code() not in
                                 {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED,

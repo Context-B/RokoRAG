@@ -21,7 +21,7 @@ INSTRUCTIONS = (
 )
 
 
-def capture(docker, config, container):
+def capture(docker, config, container, *, audit_context=None):
     """Check Native against the exact file bind-mounted into this PostgreSQL task."""
     root = tde.directory(config)
     tde.verify_mount(root)
@@ -47,7 +47,7 @@ def capture(docker, config, container):
                          tde.KEY_DIRECTORY + '/tde.keyring').strip()
     if mounted != f'{after.st_dev}:{after.st_ino}':
         raise ValueError('PostgreSQL sees a different TDE keyring mount.')
-    native = EncryptionKeys(config, config['tde']['installation_id']).resolve(DATABASE_TDE_KEYRING)
+    native = EncryptionKeys(config, config['tde']['installation_id'], audit_context=audit_context).resolve(DATABASE_TDE_KEYRING)
     if not hmac.compare_digest(key, native):
         raise ValueError('Native and PostgreSQL TDE keyrings disagree; backup refused.')
     return key, stamp(after)

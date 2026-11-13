@@ -268,7 +268,7 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
             (b'x-rokorag-console-session', b'session'), (b'x-rokorag-console-csrf', csrf.encode())]})
         with patch.object(authorization, 'settings', SimpleNamespace(environment='production', database_url='unused')), patch.object(authorization.psycopg, 'connect') as connect:
             connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (
-                roles, hashlib.sha256(b'csrf').hexdigest()) if roles is not None else None
+                roles, hashlib.sha256(b'csrf').hexdigest(), 'https://identity.example', 'user-1', 'admin', uuid4()) if roles is not None else None
             authorization.require_storage_administrator(request)
 
     def test_admin_and_csrf_required_for_mutations(self):
@@ -279,7 +279,7 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
         self.authorize(['rokorag-admin'])
         self.authorize(['rokorag-admin'], '', method='GET')
 
-    def test_request_identity_is_forwarded_only_to_crawl_api(self):
+    def test_request_identity_is_forwarded_to_protected_apis(self):
         context = console_storage_headers.set({'X-RokoRAG-Console-Session': 'session'})
         try:
             with patch('console.services.indexing_service.urlopen') as opener:
@@ -288,6 +288,8 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
                 client.storage_capabilities()
                 self.assertEqual(opener.call_args.args[0].get_header('X-rokorag-console-session'), 'session')
                 client._request('/indexing/anything', 'test', 'GET')
+                self.assertEqual(opener.call_args.args[0].get_header('X-rokorag-console-session'), 'session')
+                client._request('/health', 'test', 'GET')
                 self.assertIsNone(opener.call_args.args[0].get_header('X-rokorag-console-session'))
         finally:
             console_storage_headers.reset(context)

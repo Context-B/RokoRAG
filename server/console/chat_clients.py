@@ -1,3 +1,4 @@
+from shared.audit_operations import call as audit_call
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -50,7 +51,7 @@ async def citation_settings(request: Request):
             async with request.form() as form:
                 action = str(form.get('action', ''))
                 if action == 'save':
-                    store.save(form.get('enabled') == 'on', str(form.get('origin', '')))
+                    audit_call(request.state.audit_context, 'configuration.change', 'citation_settings', lambda: store.save(form.get('enabled') == 'on', str(form.get('origin', ''))))
                     message = 'Citation settings saved.'
                 elif action in {'approve', 'revoke'}:
                     if action == 'approve':
@@ -362,12 +363,12 @@ async def save(request: Request):
             nonlocal stored
             if key:
                 with store.credential_update(credential_id, endpoint):
-                    ProviderCredentialClient().store(credential_id, endpoint, key)
+                    ProviderCredentialClient(audit_context=request.state.audit_context).store(credential_id, endpoint, key)
                 stored = True
-            elif not ProviderCredentialClient().call('Status', credential_id, endpoint).available:
+            elif not ProviderCredentialClient(audit_context=request.state.audit_context).call('Status', credential_id, endpoint).available:
                 raise ModelSourceError('No key available in Native storage. Enter a replacement here.')
             store.save_client(data)
-        await asyncio.to_thread(persist)
+        await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'save', lambda: persist())
         data['credential'] = f'{credential_id}|{endpoint}'
         return page(request, editing=data,
                     step='connection',
@@ -386,7 +387,8 @@ async def save(request: Request):
 @router.post('/admin/chat-clients/{client_id}/{action}')
 def action(request: Request, client_id: str, action: str):
     try:
-        ChatClientStore().action(client_id, action)
+        audit_call(request.state.audit_context, 'identity.settings', client_id,
+                   lambda: ChatClientStore().action(client_id, action), recovery=action in {'delete', 'disable', 'revoke'})
         if request.headers.get('hx-target') == 'connection-status':
             return connection_status(request, client_id)
         if request.query_params.get('step') in {'connection', 'finalize', 'authorize', 'test', 'manage'} and action not in {'delete', 'verified'}:

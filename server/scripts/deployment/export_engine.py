@@ -72,11 +72,12 @@ def cleanup_work(docker, root, record):
 
 
 class Engine:
-    def __init__(self, docker, config, root, policy, identity, progress, check, record=lambda value: None, pending=lambda value: None):
+    def __init__(self, docker, config, root, policy, identity, progress, check, record=lambda value: None, pending=lambda value: None, *, audit_context=None):
         self.docker, self.config, self.root = docker, config, Path(root)
         self.policy, self.identity, self.progress, self.check = policy, identity, progress, check
         self.record = record
         self.pending = pending
+        self.audit_context = audit_context
 
     def run(self):
         self.check()
@@ -101,7 +102,7 @@ class Engine:
         container_mount = self.docker.run('exec', container, 'stat', '-c', '%d:%i', CONTAINER_ROOT).strip()
         if container_mount != f'{host_mount.st_dev}:{host_mount.st_ino}':
             raise storage.ExportError('PostgreSQL sees a different backup mount. Redeploy after changing host storage.')
-        key_snapshot = tde_recovery.capture(self.docker, self.config, container)
+        key_snapshot = tde_recovery.capture(self.docker, self.config, container, audit_context=self.audit_context)
         tde.verify_database(self.docker, self.config)
         user = self.config['settings'].get('POSTGRES_USER', 'rokorag')
         db = self.config['settings'].get('POSTGRES_DB', 'rokorag')

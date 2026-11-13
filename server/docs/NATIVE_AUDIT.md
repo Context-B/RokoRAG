@@ -2,7 +2,7 @@
 
 Native records security events in **Event Viewer → Applications and Services Logs → RokoRAG → Audit**. Windows Event Log is the only persistent audit store. There is no application audit database, disk spool, or retry queue. Windows administrators own retention, archives, access, and collection through Windows Event Forwarding or their SIEM.
 
-This increment covers Native credential RPCs, pairing, certificate lifecycle, identity administration, and application-level access denials. Linux, Console login/user activity, backup/restore events, and source-file access auditing are separate future increments. The Linux application shares a controller identity: Native records that controller and certificate, not an inferred Linux service or human user. Transport failures rejected before Native receives a request remain Windows/transport diagnostics.
+Coverage includes Native credential RPCs, pairing, certificate lifecycle, identity administration, Console sign-in/out and access denials, protected configuration changes, indexing requests and completion, source-document delivery, and backup creation, delivery and restore. Transport failures rejected before Native receives a request remain Windows/transport diagnostics.
 
 ## Required recording
 
@@ -84,9 +84,25 @@ Require successful `--audit-status`, readable General messages, intact JSON Deta
 
 `Audit.Submit` uses the existing private gateway and authenticated application role. `shared.native_audit.NativeAuditClient.submit` accepts caller-generated event/operation UUIDs, action, outcome, reason, and optional target. Actions/reasons are code-like strings of 1–64 characters; targets are identifiers of at most 128 characters. Outcomes are `attempt`, `succeeded`, `failed`, `denied`, or `observed`. Never include credentials, request bodies, or free-form user content.
 
-Native supplies the timestamp and controller identity. Event 4001 uses the existing version 2 template, with `origin: docker-application` and `applicationAction` in JSON. The controller identity is verified; this does not claim a human user identity.
+Native supplies the timestamp and verified controller identity. Event 4001 uses the existing version 2 template, with `origin: docker-application` and `applicationAction` in JSON. Authenticated application callers forward a separate user context through binary gRPC metadata. The controller remains the transport identity; forwarded attribution never grants authorization.
 
-A successful response means Windows retained the event UUID. The client uses a five-second deadline with retries disabled. On timeout or failure, recording may already have occurred: do not retry automatically. There is no queue, persistence, deduplication, batching, or application-operation instrumentation in this increment.
+A successful response means Windows retained the event UUID. The client uses a five-second deadline with retries disabled. On timeout or failure, recording may already have occurred: do not retry automatically. There is no audit queue, event database, deduplication or batching.
+
+Setup requires an acknowledged audit event through the generated gateway before loading application images, then checks audit recording from the deployed Console, application and workers before reporting completion. These checks also run on unchanged reinstalls. The gateway allowlist includes `Audit.Submit`; health checks alone cannot prove that audit recording works. A failed audit acknowledgement stops setup without automatically repeating the write.
+
+Follow the reported failure: rejected credentials require pairing repair; denied audit requests require checking gateway routing and application authorization; unavailable Windows recording requires checking the audit channel and Native service-account permissions. Valid pairing is retained. Replacing valid credentials does not repair a missing route. Location actions display sanitized audit errors and retain them while status polling continues.
+
+## User and job attribution
+
+`AuditContext` is immutable and passed explicitly. Console sessions retain the verified issuer, subject, display name and a random audit session UUID. The audit UUID is not a login credential. Internal administration APIs verify the opaque Console session and CSRF token themselves; they do not accept a caller-supplied username as proof of identity. The existing request-header context is reset in `finally`; no additional ambient identity context is introduced.
+
+The session migration expires older sessions because their verified issuer was not retained. Users sign in again after deployment. Job migrations add an initiator snapshot to the existing indexing and backup job records, without creating an audit event store. Scheduled jobs use a system identity; existing jobs with no snapshot report an unavailable initiator. A cancellation request records the cancelling administrator, rather than replacing the original job initiator.
+
+Source-document delivery records the Windows SID resolved by Native alongside the requesting controller. In Personal mode, the account approving a connector and the effective Windows file-access identity are distinct. An approval event identifies the verified approver; a document event identifies the Windows account whose permissions Native checked. Neither event implies the browser saved or opened the document.
+
+Sensitive application mutations require confirmed attempt recording. Outcomes are recorded around the operation itself, before UI error rendering; an HTML response alone is not treated as success. If a completed mutation's outcome cannot be confirmed, the response reports uncertainty and tells the administrator to inspect the result before retrying. Background completion records are attempted after database commits; failures produce diagnostics and do not replay completed work. A process crash between commit and recording can leave an attempt without an outcome.
+
+Backup workers use the existing root-owned application mTLS identity and retain the initiator across package creation and delivery. Host restore records identify the effective host UID; they do not invent a web user. Logout, revocation, cancellation and restore remain possible during recording outages, with diagnostic reporting. Old resources and historical events are unchanged, and no Windows manifest reset is required for this increment.
 
 For a deployed app container, run this through its configured gateway:
 

@@ -35,6 +35,8 @@ class Store:
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_job ON jobs ((1))
                     WHERE state IN ('queued', 'running');
             ''')
+            if 'audit_context' not in {row[1] for row in db.execute('PRAGMA table_info(jobs)')}:
+                db.execute('ALTER TABLE jobs ADD COLUMN audit_context TEXT')
 
     @contextmanager
     def connect(self):
@@ -57,15 +59,23 @@ class Store:
             db.execute('INSERT INTO documents VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
                        (name, json.dumps(value)))
 
-    def enqueue(self, action, payload):
+    def enqueue(self, action, payload, *, audit_context=None):
         identity, now = uuid.uuid4().hex, timestamp()
         try:
             with self.connect() as db:
-                db.execute('INSERT INTO jobs VALUES (?,?,?,\'queued\',\'pending\',?,?,?)',
-                           (identity, action, json.dumps(payload), now, now, 'Waiting to start.'))
+                db.execute('INSERT INTO jobs (id,action,payload,state,stage,created_at,updated_at,message,audit_context) '
+                           'VALUES (?,?,?,\'queued\',\'pending\',?,?,?,?)',
+                           (identity, action, json.dumps(payload), now, now, 'Waiting to start.',
+                            json.dumps(audit_context.snapshot()) if audit_context else None))
         except sqlite3.IntegrityError:
             raise ValueError('Another backup operation is in progress.') from None
         return identity
+
+    def audit_context(self, identity):
+        from shared.audit_context import AuditContext
+        with self.connect() as db:
+            row = db.execute('SELECT audit_context FROM jobs WHERE id=?', (identity,)).fetchone()
+        return AuditContext(**json.loads(row[0])) if row and row[0] else AuditContext.unavailable()
 
     def active(self):
         with self.connect() as db:

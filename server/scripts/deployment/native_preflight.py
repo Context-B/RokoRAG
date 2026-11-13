@@ -123,6 +123,10 @@ def check_gateway(root, docker, config, probe_image, path):
             if result.returncode == 0:
                 print(result.stdout.strip(), flush=True)
                 return
+            # A failed acknowledgement may follow a successful write. Never
+            # repeat the audit submission automatically while waiting for Envoy.
+            if 'Native audit check failed:' in result.stdout:
+                break
             if attempt < 2:
                 time.sleep(1)
         print(result.stdout.strip(), flush=True)
@@ -130,8 +134,9 @@ def check_gateway(root, docker, config, probe_image, path):
         for line in (logs.stdout + logs.stderr).splitlines():
             if line.startswith('Native upstream='):
                 print(line, flush=True)
-        raise EnrollmentError('Native gateway HTTP/gRPC check failed before application image loading. '
-                              'The direct TLS probe succeeded; inspect gateway configuration and Native logs.')
+        raise EnrollmentError('Native gateway or audit verification failed before application image loading. '
+                              'The direct TLS probe succeeded. Follow the routing, authorization or Windows recording diagnostic above; '
+                              'replace pairing only if the saved identity was rejected.')
     finally:
         docker.run('rm', '-f', name, check=False)
         if created:

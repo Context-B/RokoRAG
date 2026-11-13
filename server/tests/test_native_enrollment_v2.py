@@ -248,7 +248,7 @@ def test_pinned_envoy_accepts_all_native_proxy_configurations(tmp_path, authorit
     template = json.loads((root / 'deployment/swarm/stack.template.json').read_text())
     image = template['services']['native-gateway']['image']
     command = json.loads(os.environ.get('ROKORAG_ENVOY_DOCKER_COMMAND', '["docker"]'))
-    mount = str(tmp_path.resolve())
+    mount = tmp_path.resolve().as_posix()
     if command[0].lower() == 'wsl.exe':
         mount = subprocess.check_output(command[:-1] + ['wslpath', '-a', mount], text=True).strip()
     for role in ('application',):
@@ -290,7 +290,8 @@ def test_deployment_orders_enrollment_before_images_and_database():
 
 
 @pytest.mark.skipif(not os.environ.get('ROKORAG_VALIDATE_ENVOY'), reason='Requires Go and Docker for the real TLS gateway test.')
-def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_path, authority):
+@pytest.mark.parametrize('audit_status', ['0', '16', '14', 'missing-route'])
+def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_path, authority, audit_status):
     import subprocess
     import time
     key, root_cert, identity, issue = authority
@@ -313,12 +314,15 @@ def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_
     (tmp_path/'native_certificate').write_text(issued['certificate'])
     (tmp_path/'native_key').write_bytes((tmp_path/'key.pem').read_bytes())
     identity['endpoint'] = 'https://native-test:7446'
-    (tmp_path/'envoy.yaml').write_bytes(native_credentials.gateway_document(identity))
+    gateway = native_credentials.gateway_document(identity)
+    if audit_status == 'missing-route':
+        gateway = gateway.replace(b'/rokorag.native.v1.Audit/Submit', b'/rokorag.native.v1.Audit/Disabled')
+    (tmp_path/'envoy.yaml').write_bytes(gateway)
     env = {**os.environ, 'GOOS':'linux', 'GOARCH':'amd64', 'CGO_ENABLED':'0'}
     for source, output in [('tests/fixtures/native_gateway_server.go','server'), ('deployment/swarm/secret-entrypoint.go','probe')]:
         subprocess.run(['go','build','-o',str(tmp_path/output),str(root/source)], env=env, check=True, timeout=60)
     command = json.loads(os.environ.get('ROKORAG_ENVOY_DOCKER_COMMAND', '["docker"]'))
-    mount = str(tmp_path.resolve())
+    mount = tmp_path.resolve().as_posix()
     if command[0].lower() == 'wsl.exe':
         mount = subprocess.check_output(command[:-1]+['wslpath','-a',mount], text=True).strip()
     gateway_service = json.loads((root/'deployment/swarm/stack.template.json').read_text())['services']['native-gateway']
@@ -329,6 +333,7 @@ def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_
     try:
         assert docker('network','create',name).returncode == 0
         assert docker('run','-d','--user','0:0','--name',name+'-native','--network',name,'--network-alias','native-test',
+            '-e','AUDIT_STATUS=' + ('0' if audit_status == 'missing-route' else audit_status),
             '--mount',f'type=bind,source={mount},target=/fixture,readonly','--entrypoint','/fixture/server',image).returncode == 0
         assert docker('run','-d','--user',gateway_service['user'],'--name',name+'-gateway','--network',name,
             '--cap-drop','ALL','--security-opt','no-new-privileges','--entrypoint',gateway_service['entrypoint'][0],
@@ -336,9 +341,16 @@ def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_
         for attempt in range(3):
             result = docker('run','--rm','--network',name,'--mount',f'type=bind,source={mount},target=/fixture,readonly',
                 '--entrypoint','/fixture/probe',image,'--probe-gateway',f'http://{name}-gateway:7445')
-            if result.returncode == 0: break
+            if result.returncode == 0 or 'Native audit check failed:' in result.stdout: break
             time.sleep(1)
-        assert result.returncode == 0, result.stdout + result.stderr + docker('logs',name+'-gateway').stderr + docker('logs',name+'-gateway').stdout + docker('logs',name+'-native').stderr
+        if audit_status == '0':
+            assert result.returncode == 0, result.stdout + result.stderr + docker('logs',name+'-gateway').stderr + docker('logs',name+'-gateway').stdout + docker('logs',name+'-native').stderr
+            assert 'audit recording confirmed:' in result.stdout
+        else:
+            assert result.returncode != 0
+            expected = {'16': 'rejected the application identity', '14': 'Windows audit recording unavailable',
+                        'missing-route': 'audit access denied'}[audit_status]
+            assert expected in result.stdout, result.stdout + result.stderr
     finally:
         docker('rm','-f',name+'-gateway',name+'-native')
         docker('network','rm',name)

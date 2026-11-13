@@ -42,12 +42,13 @@ class LocalEmbeddingSelection:
 
 
 class EmbeddingProfileService:
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, *, audit_context=None) -> None:
         self.database_url = database_url
+        self.audit_context = audit_context
 
     @classmethod
-    def from_environment(cls) -> EmbeddingProfileService:
-        return cls(os.environ["DATABASE_URL"])
+    def from_environment(cls, *, audit_context=None) -> EmbeddingProfileService:
+        return cls(os.environ["DATABASE_URL"], audit_context=audit_context)
 
     def get_cloud_selection(self) -> CloudEmbeddingSelection | None:
         query = """
@@ -205,7 +206,7 @@ class EmbeddingProfileService:
         from app.services.embedding_rebuild_service import EmbeddingRebuildError, EmbeddingRebuildService
         from app.services.embedding_preparation import resolve_preparation
 
-        rebuild = EmbeddingRebuildService(self.database_url)
+        rebuild = EmbeddingRebuildService(self.database_url, audit_context=self.audit_context)
         try:
             if self.count_indexed_documents() == 0:
                 pending = rebuild.latest()

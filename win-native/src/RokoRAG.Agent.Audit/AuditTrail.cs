@@ -16,7 +16,9 @@ public enum AuditAction
     Started = 9001, Stopped = 9002, RecordingRecovered = 9003, RecordingUnavailable = 9004, Probe = 9005
 }
 
-public sealed record AuditActor(string Kind, string? Id = null, string? Certificate = null)
+public sealed record AuditUser(string Issuer, string Subject, string Username, string SessionId, string OperationId, string Kind);
+
+public sealed record AuditActor(string Kind, string? Id = null, string? Certificate = null, AuditUser? User = null, string? WindowsSid = null)
 {
     public static readonly AuditActor System = new("system");
     public static readonly AuditActor Unauthenticated = new("unauthenticated");
@@ -71,6 +73,11 @@ public sealed class AuditTrail(IAuditSink sink)
         var op = new Operation(this, action, target, mutation, revocation, Actor);
         op.Write("attempt", "REQUESTED"); return op;
     }
+    public Operation BeginDocument(string target)
+    {
+        var op = new Operation(this, AuditAction.ApplicationAudit, target, true, false, Actor, "document.read");
+        op.Write("attempt", "REQUESTED"); return op;
+    }
     public void RecordApplication(Guid eventId, Guid operationId, AuditActor controller, string action,
         string outcome, string reason, string? target) =>
         Write(new(1, eventId, operationId, DateTimeOffset.UtcNow, InstanceId, AuditAction.ApplicationAudit,
@@ -78,7 +85,7 @@ public sealed class AuditTrail(IAuditSink sink)
 
     public bool TryRecord(AuditAction action, string? target, string outcome, string reason)
     {
-        try { Write(new(1, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, InstanceId, action, Actor,
+        try { Write(new(1, Guid.NewGuid(), Actor.User is { } user ? Guid.Parse(user.OperationId) : Guid.NewGuid(), DateTimeOffset.UtcNow, InstanceId, action, Actor,
             target, outcome, reason)); return true; }
         catch (AuditUnavailableException) { return false; }
     }
@@ -149,14 +156,15 @@ public sealed class AuditTrail(IAuditSink sink)
     }
 
     public sealed class Operation(AuditTrail trail, AuditAction action, string? target, bool mutation,
-        bool revocation, AuditActor actor) : IDisposable
+        bool revocation, AuditActor actor, string? applicationAction = null) : IDisposable
     {
-        private readonly Guid id = Guid.NewGuid();
+        private readonly Guid id = actor.User is { } user ? Guid.Parse(user.OperationId) : Guid.NewGuid();
         private bool finished;
         internal void Write(string outcome, string reason, AuditActor? verifiedActor = null)
         {
             try { trail.Write(new(1, Guid.NewGuid(), id, DateTimeOffset.UtcNow, trail.InstanceId, action,
-                verifiedActor ?? actor, target, outcome, reason)); }
+                verifiedActor ?? actor, target, outcome, reason,
+                Origin: applicationAction is null ? null : "native", ApplicationAction: applicationAction)); }
             catch (AuditUnavailableException) when (revocation) { }
         }
         public void Complete(AuditActor? verifiedActor = null)

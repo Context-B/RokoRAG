@@ -64,6 +64,9 @@ except Exception as error:
     output = docker.run('exec', consumers[0], 'python', '-c', program)
     if output.strip().splitlines()[-1:] != ['READY']:
         raise EnrollmentError('Native gateway verification failed. Check native-gateway logs for the upstream address and TLS/network failure.')
+    # The same deployed-application checks used by setup include a confirmed audit write.
+    from scripts.deployment.docker_operations import verify_native
+    verify_native(docker, config)
 
 
 def identity_directory(config):
@@ -143,6 +146,7 @@ def gateway_document(identity):
     http['name'] = http['load_assignment']['cluster_name'] = 'native_http'
     http['load_assignment']['endpoints'][0]['lb_endpoints'][0]['endpoint']['address']['socket_address']['port_value'] = urlsplit(identity['endpoint']).port or 443
     methods = {
+        'Audit': ['Submit'],
         'ProviderCredential': ['Store', 'Status', 'Resolve'],
         'AgentControl': ['GetAgentInfo', 'ListSources'],
         'StorageData': ['WatchFileChanges', 'ListDirectory', 'ScanFiles'],

@@ -8,6 +8,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from shared.ingress_client import call
 from shared.public_urls import URL_LABELS
+from shared.audit_operations import operation
 
 router = APIRouter()
 templates = Jinja2Templates(directory='console/templates')
@@ -58,7 +59,8 @@ async def https_settings(request: Request):
                             if len(data) > 2 * 1024 * 1024:
                                 raise ValueError('Each certificate upload must be at most 2 MiB.')
                             payload[name] = base64.b64encode(data).decode()
-                await asyncio.to_thread(call, action, payload)
+                async with operation(request.state.audit_context, 'https.settings', action):
+                    await asyncio.to_thread(call, action, payload)
                 message = 'Configuration saved.' if action == 'configure' else 'Operation started. Refresh status to follow progress.'
         state = await asyncio.to_thread(call, 'status')
     except (ValueError, OSError) as exception:

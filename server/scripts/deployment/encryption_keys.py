@@ -16,8 +16,10 @@ class EncryptionKeyError(ValueError):
 
 
 class EncryptionKeys:
-    def __init__(self, config, installation_id):
+    def __init__(self, config, installation_id, *, audit_context=None):
         self.config = config
+        from shared.audit_context import AuditContext
+        self.audit_context = audit_context or AuditContext.system()
         identity = UUID(str(installation_id))
         if not identity.int:
             raise ValueError('Invalid installation identity.')
@@ -54,7 +56,8 @@ class EncryptionKeys:
                 (directory / 'key.pem').read_bytes(), (directory / 'client.pem').read_bytes())
             with grpc.secure_channel(address, tls, options=(
                     ('grpc.ssl_target_name_override', identity['server_name']),)) as channel:
-                response = getattr(services.EncryptionKeyStub(channel), operation)(request, timeout=15)
+                response = getattr(services.EncryptionKeyStub(channel), operation)(request, timeout=15,
+                    metadata=self.audit_context.metadata())
             if operation == 'Resolve':
                 result = bytes(response.secret)
                 response.ClearField('secret')

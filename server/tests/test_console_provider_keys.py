@@ -12,11 +12,14 @@ from starlette.requests import Request
 from console import model_sources
 from shared.model_sources import ModelSource, ModelSourceError
 from shared.provider_credentials import ProviderCredentialError
+from shared.audit_context import AuditContext
 
 
 class ConsoleProviderKeyTests(unittest.IsolatedAsyncioTestCase):
     def request(self):
-        return Request({'type':'http', 'method':'GET', 'path':'/admin/ai/sources', 'headers':[]})
+        request = Request({'type':'http', 'method':'GET', 'path':'/admin/ai/sources', 'headers':[]})
+        request.state.audit_context = self.audit_context
+        return request
 
     def test_list_shows_add_provider_without_inline_form(self):
         body = model_sources.sources(self.request()).body.decode()
@@ -70,6 +73,10 @@ class ConsoleProviderKeyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service._request.call_args.args[2]['model'], 'selected-deployment')
 
     def setUp(self):
+        self.audit_context = AuditContext('https://identity.test', 'admin-1', 'admin', str(uuid4()), str(uuid4()))
+        audit_patch = patch('shared.audit_operations.record', new_callable=AsyncMock)
+        audit_patch.start()
+        self.addCleanup(audit_patch.stop)
         self.credential_id = str(uuid4())
         self.source = ModelSource(str(uuid4()), 'openai', 'https://provider.test/v1', credential_id=self.credential_id)
         self.store = Mock()
@@ -85,6 +92,7 @@ class ConsoleProviderKeyTests(unittest.IsolatedAsyncioTestCase):
 
     async def submit(self, **values):
         request = Request({'type':'http', 'method':'POST', 'path':'/admin/ai/sources', 'headers':[]})
+        request.state.audit_context = self.audit_context
         request.form = AsyncMock(return_value=FormData({
             'provider':'openai', 'endpoint':'https://provider.test/v1',
             'credential_id':'new', 'api_key':'fixture-secret-key', **values}))

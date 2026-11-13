@@ -11,12 +11,18 @@
   let sourceId = null;
   let locationName = '';
   let requestPending = false;
+  let failureMessage = '';
 
   document.getElementById('location-connectivity-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { sourceId = null; });
+  dialog.addEventListener('close', () => { sourceId = null; failureMessage = ''; });
 
   function showStatus() {
     if (!sourceId || requestPending) return;
+    if (failureMessage) {
+      title.textContent = 'Location request could not be confirmed';
+      message.textContent = failureMessage;
+      return;
+    }
     if (document.getElementById('credential-title')) {
       dialog.close();
       return;
@@ -46,6 +52,7 @@
     sourceId = control.dataset.sourceId;
     locationName = control.dataset.locationName;
     requestPending = true;
+    failureMessage = '';
     title.textContent = 'Checking connectivity';
     message.textContent = `The Native Agent is checking access to ${locationName}.`;
     if (!dialog.open) dialog.showModal();
@@ -54,6 +61,7 @@
   document.addEventListener('htmx:afterSwap', (event) => {
     if (!sourceId || event.detail.target?.id !== 'storage-source-list') return;
     requestPending = false;
+    failureMessage ||= document.querySelector('#storage-source-list [role="alert"]')?.textContent.trim() || '';
     showStatus();
   });
 
@@ -61,8 +69,11 @@
     document.addEventListener(eventName, (event) => {
       if (!sourceId || !event.detail.elt?.dataset.locationCheck) return;
       requestPending = false;
-      title.textContent = 'Could not confirm connectivity';
-      message.textContent = 'The request did not complete. Refresh the locations to check their current status, then retry if needed.';
+      const xhr = event.detail.xhr;
+      failureMessage = xhr?.getResponseHeader('X-RokoRAG-Audit-Error') === 'true'
+        ? xhr.responseText.trim()
+        : 'The request did not complete. Refresh the locations to check their current status, then retry if needed.';
+      showStatus();
     });
   }
 

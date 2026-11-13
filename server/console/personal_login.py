@@ -118,6 +118,16 @@ def origin_for(provider):
 
 def complete_native(grant, principal):
     # Principal is verified approval authority, never the Windows file identity.
+    from dataclasses import replace
+    from uuid import uuid4
+    from shared.audit_context import AuditContext
+    from shared.audit_operations import call
+    context = AuditContext.from_principal(replace(principal, audit_session_id=str(uuid4())))
+    return call(context, 'identity.approve', grant.provider + ':' + grant.purpose,
+                lambda: _complete_native(grant))
+
+
+def _complete_native(grant):
     service = NativeStorageService()
     if grant.purpose == 'connector':
         result = service._exchange('POST', '/chat' + provider_path(grant.provider) + '/approve', {'code': grant.pending}, limit=4096)

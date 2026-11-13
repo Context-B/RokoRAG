@@ -65,8 +65,9 @@ def failure_policy(error, attempts):
 
 
 class EmbeddingRebuildService:
-    def __init__(self, database_url=None):
+    def __init__(self, database_url=None, *, audit_context=None):
         self.database_url = database_url or settings.database_url
+        self.audit_context = audit_context
 
     def latest(self):
         with psycopg.connect(self.database_url) as conn:
@@ -124,8 +125,9 @@ class EmbeddingRebuildService:
             if not in_place:
                 conn.execute("INSERT INTO indexing.index_versions(id,role,profile) VALUES (%s,'building',%s::jsonb)",
                              (index_id,json.dumps(profile)))
-            conn.execute("INSERT INTO indexing.embedding_rebuild_jobs(id,index_id,target_profile,target_space,status,operation,in_place) "
-                "VALUES (%s,%s,%s::jsonb,%s,'queued',%s,%s)",(job_id,index_id,json.dumps(profile),embedding_space(profile),operation,in_place))
+            conn.execute("INSERT INTO indexing.embedding_rebuild_jobs(id,index_id,target_profile,target_space,status,operation,in_place,audit_context) "
+                "VALUES (%s,%s,%s::jsonb,%s,'queued',%s,%s,%s::jsonb)",(job_id,index_id,json.dumps(profile),embedding_space(profile),operation,in_place,
+                json.dumps(self.audit_context.snapshot()) if self.audit_context else None))
             # Re-embedding uses known text; full rebuild must discover the corpus first.
             conn.execute('INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id) '
                 'SELECT %s,d.id,COALESCE(m.generation_id,(SELECT t.generation_id FROM indexing.index_text_chunks t '
@@ -353,12 +355,14 @@ class EmbeddingRebuildService:
         from app.services.corpus_reconciliation import run_corpus_scan, ScanBusy
         from app.services.scan_consumer import ScanCancelled
         with psycopg.connect(self.database_url) as conn:
-            row = conn.execute("SELECT j.id,j.scan_job_id FROM indexing.embedding_rebuild_jobs j "
+            row = conn.execute("SELECT j.id,j.scan_job_id,j.audit_context FROM indexing.embedding_rebuild_jobs j "
                 'LEFT JOIN indexing.bulk_index_jobs b ON b.id=j.scan_job_id '
                 "WHERE j.operation='full' AND NOT j.activated AND j.status IN ('queued','running','review') "
                 "AND (b.status IS DISTINCT FROM 'completed') ORDER BY j.created_at DESC LIMIT 1").fetchone()
         if not row: return False
-        job_id,scan_job_id=row
+        job_id,scan_job_id,snapshot=row
+        from shared.audit_context import AuditContext
+        initiator = AuditContext(**snapshot) if snapshot else AuditContext.unavailable()
         try:
             if not scan_job_id:
                 scope=CrawlScopeService(self.database_url).get_scope()
@@ -369,7 +373,8 @@ class EmbeddingRebuildService:
                     if not current: return True
                     scan_job_id=current[0]
                     if not scan_job_id:
-                        scan_job_id=BulkIndexJobService(self.database_url,connection=conn).create(scope,force_reindex=True).job_id
+                        scan_job_id=BulkIndexJobService(self.database_url,connection=conn).create(scope,force_reindex=True,
+                            audit_context=initiator).job_id
                         conn.execute('UPDATE indexing.embedding_rebuild_jobs SET scan_job_id=%s WHERE id=%s',(scan_job_id,job_id))
             jobs=BulkIndexJobService(self.database_url)
             prepared=jobs.prepare_scan(scan_job_id)
@@ -425,7 +430,13 @@ class EmbeddingRebuildService:
                 elif activated:
                     conn.execute("UPDATE indexing.embedding_rebuild_jobs SET status='completed' WHERE id=%s",(job_id,))
                 # Commit before publishing, which opens a separate transaction.
+                activated_now = conn.execute('SELECT activated,audit_context FROM indexing.embedding_rebuild_jobs WHERE id=%s', (job_id,)).fetchone()
                 conn.commit()
+                if not activated and activated_now[0]:
+                    from shared.audit_context import AuditContext
+                    from shared.audit_operations import record_sync
+                    context = AuditContext(**activated_now[1]) if activated_now[1] else AuditContext.unavailable()
+                    record_sync(context, 'index.activate', 'succeeded', 'COMPLETED', str(job_id), required=False)
                 return self.publish_deferred()
             try:
                 with conn.transaction():

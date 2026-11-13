@@ -41,6 +41,7 @@ class BulkIndexJobService:
         job_id: UUID | None = None,
         folder_id: UUID | None = None,
         retry_incomplete: bool = False,
+        audit_context=None,
     ) -> BulkIndexJob:
         job_id = job_id or uuid4()
         mode = "force" if force_reindex else "update"
@@ -51,9 +52,9 @@ class BulkIndexJobService:
                     """
                     INSERT INTO indexing.bulk_index_jobs (
                         id, workflow_id, mode, status, roots, glob_patterns,
-                        folder_scopes, folder_id, retry_incomplete
+                        folder_scopes, folder_id, retry_incomplete, audit_context
                     )
-                    VALUES (%s, %s, %s, 'queued', %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
+                    VALUES (%s, %s, %s, 'queued', %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s::jsonb)
                     ON CONFLICT (id) DO NOTHING
                     """,
                     (
@@ -67,6 +68,7 @@ class BulkIndexJobService:
                         ),
                         folder_id,
                         retry_incomplete,
+                        json.dumps(audit_context.snapshot()) if audit_context else None,
                     ),
                 )
         return self.get(job_id)
@@ -338,7 +340,8 @@ class BulkIndexJobService:
                     (discovered, discovered, deleted, job_id, scan_id),
                 )
 
-                self._complete_ready(connection, job_id)
+                completed = self._complete_ready(connection, job_id)
+        self.record_completion(completed)
 
     def _begin_discovery(self, job_id: UUID, scan_id: UUID, run_number: int) -> bool:
         """Initialize a job run once; the scan consumer resumes its cursor."""
@@ -401,13 +404,24 @@ class BulkIndexJobService:
                      int(status == "skipped" and result.get('reason') == 'no_text'),
                      int(status == "skipped" and result.get('reason') != 'no_text'), int(status == "unsupported"),
                      int(status == "deleted"), int(status == "failed"), json.dumps(sample), job_id, scan_id))
-            if job_id:
-                self._complete_ready(connection, job_id)
+            completed = self._complete_ready(connection, job_id) if job_id else None
+        self.record_completion(completed)
         return result
 
     @staticmethod
     def _complete_ready(connection, job_id):
-        connection.execute("UPDATE indexing.bulk_index_jobs SET status=CASE WHEN failed_count>0 THEN 'failed' ELSE 'completed' END, completed_at=now(),updated_at=now() WHERE id=%s AND status='running' AND NOT provider_paused AND completed_count>=upsert_count+delete_count AND discovery_completed_at IS NOT NULL", (job_id,))
+        return connection.execute("UPDATE indexing.bulk_index_jobs SET status=CASE WHEN failed_count>0 THEN 'failed' ELSE 'completed' END, completed_at=now(),updated_at=now() WHERE id=%s AND status='running' AND NOT provider_paused AND completed_count>=upsert_count+delete_count AND discovery_completed_at IS NOT NULL RETURNING id,status,audit_context", (job_id,)).fetchone()
+
+    @staticmethod
+    def record_completion(row):
+        if row:
+            if isinstance(row, dict):
+                row = (row['id'], row['status'], row['audit_context'])
+            from shared.audit_context import AuditContext
+            from shared.audit_operations import record_sync
+            context = AuditContext(**row[2]) if row[2] else AuditContext.unavailable()
+            record_sync(context, 'index.complete', 'succeeded' if row[1] == 'completed' else 'failed',
+                        'COMPLETED' if row[1] == 'completed' else 'JOB_FAILED', str(row[0]), required=False)
 
     def pause_provider(self, job_id: UUID, run_number: int, error: str, epoch: int | None = None) -> None:
         with self._connect() as connection:
@@ -426,7 +440,8 @@ class BulkIndexJobService:
                 "AND status IN ('queued','preparing','running')", (job_id,))
             if result.rowcount != 1:
                 raise ValueError('This batch is no longer paused or backing off.')
-            self._complete_ready(connection, job_id)
+            completed = self._complete_ready(connection, job_id)
+        self.record_completion(completed)
         return self.get(job_id)
 
     def backoff(self, job_id: UUID, run_number: int, epoch: int, seconds: float) -> None:
@@ -444,13 +459,14 @@ class BulkIndexJobService:
     def fail_scan(self, job_id: UUID, run_number: int, error: str) -> None:
         """Finish the exhausted delivery without overwriting cancellation or a newer run."""
         with self._connect() as connection:
-            connection.execute(
+            completed = connection.execute(
                 "UPDATE indexing.bulk_index_jobs SET "
                 "status=CASE WHEN status='cancel_requested' THEN 'cancelled' ELSE 'failed' END, "
                 "error_message=CASE WHEN status='cancel_requested' THEN NULL ELSE %s END, "
                 "completed_at=now(), updated_at=now() "
-                "WHERE id=%s AND run_number=%s AND status IN ('queued','preparing','cancel_requested')",
-                (error[:4000], job_id, run_number))
+                "WHERE id=%s AND run_number=%s AND status IN ('queued','preparing','cancel_requested') RETURNING id,status,audit_context",
+                (error[:4000], job_id, run_number)).fetchone()
+        self.record_completion(completed)
 
     def fail(self, job_id: UUID, error: str) -> BulkIndexJob:
         with self._connect() as connection:
@@ -461,9 +477,12 @@ class BulkIndexJobService:
                     SET status = 'failed', error_message = %s,
                         completed_at = now(), updated_at = now()
                     WHERE id = %s
+                    RETURNING id,status,audit_context
                     """,
                     (error[:4000], job_id),
                 )
+                completed = cursor.fetchone()
+        self.record_completion(completed)
         return self.get(job_id)
 
     def cancel(self, job_id: UUID) -> BulkIndexJob:

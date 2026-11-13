@@ -1,3 +1,4 @@
+from shared.audit_operations import call as audit_call
 """Administrator controls for direct MCP access, separate from tunnel clients."""
 import asyncio
 from copy import deepcopy
@@ -101,7 +102,7 @@ async def direct_settings(request: Request):
                                 redirectUris=[u.strip() for u in str(form.get('callbacks', '')).splitlines() if u.strip()]))
                     else:
                         raise ValueError('Unknown action.')
-                    await asyncio.to_thread(store.save, enabled, clients, int(form.get('revision', '0')))
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'direct_settings', lambda: store.save(enabled, clients, int(form.get('revision', '0'))), recovery=not enabled or action == 'remove-client')
                     draft = None
                     message = 'Saved. Native is applying the changes; status updates automatically.'
                 operation = 'load'

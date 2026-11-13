@@ -184,6 +184,7 @@ class CorpusReconciliation:
                          (ordinal,self.scan_id))
 
     def finish(self):
+        completed = None
         with self.transaction(indexing=True) as conn:
             if self.rebuild_id:
                 conn.execute('INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id) '
@@ -193,7 +194,8 @@ class CorpusReconciliation:
             self.phase(conn,'complete' if self.rebuild_id else 'indexing')
             conn.execute('UPDATE indexing.bulk_index_jobs SET status=%s,upsert_count=discovered_count,'
                          'updated_at=now() WHERE id=%s', ('completed' if self.rebuild_id else 'running',self.job_id))
-            if not self.rebuild_id: BulkIndexJobService._complete_ready(conn,self.job_id)
+            if not self.rebuild_id: completed = BulkIndexJobService._complete_ready(conn,self.job_id)
+        BulkIndexJobService.record_completion(completed)
 
 
 async def run_corpus_scan(request, database_url, *, heartbeat=lambda:None, publisher=None, rebuild_id=None, source=None):

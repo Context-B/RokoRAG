@@ -8,8 +8,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +141,90 @@ func probeGateway(address string) error {
 	if response.StatusCode != 403 {
 		return fmt.Errorf("gateway exposed a pairing administration route")
 	}
+	if err := probeGatewayAudit(address); err != nil {
+		return fmt.Errorf("Native audit check failed: %w", err)
+	}
+	return nil
+}
+
+// Keep the scratch-image probe dependency-free. These are the six string fields
+// of SubmitAuditRequest; the sole response field is the confirmed event UUID.
+func probeGatewayAudit(address string) error {
+	newUUID := func() (string, error) {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return "", err
+		}
+		id[6] = (id[6] & 0x0f) | 0x40
+		id[8] = (id[8] & 0x3f) | 0x80
+		return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+	}
+	event, err := newUUID()
+	if err != nil {
+		return fmt.Errorf("cannot generate audit event reference")
+	}
+	operation, err := newUUID()
+	if err != nil {
+		return fmt.Errorf("cannot generate audit operation reference")
+	}
+	var payload []byte
+	for i, value := range []string{event, operation, "transport.probe", "observed", "SETUP_VERIFICATION", "setup"} {
+		payload = append(payload, byte((i+1)*8+2), byte(len(value)))
+		payload = append(payload, []byte(value)...)
+	}
+	frame := make([]byte, 5)
+	binary.BigEndian.PutUint32(frame[1:], uint32(len(payload)))
+	frame = append(frame, payload...)
+	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetUnencryptedHTTP2(true)
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	request, err := http.NewRequest("POST", address+"/rokorag.native.v1.Audit/Submit", bytes.NewReader(frame))
+	if err != nil {
+		return fmt.Errorf("invalid gateway audit address")
+	}
+	request.Header.Set("Content-Type", "application/grpc")
+	request.Header.Set("TE", "trailers")
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("audit connectivity failed; check gateway/Native availability; recording may be uncertain")
+	}
+	defer response.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if response.StatusCode != 200 {
+		return fmt.Errorf("audit endpoint returned HTTP %d; check gateway routing and authentication", response.StatusCode)
+	}
+	status := response.Trailer.Get("Grpc-Status")
+	if status == "" {
+		status = response.Header.Get("Grpc-Status")
+	}
+	if status != "0" {
+		switch status {
+		case "16":
+			return fmt.Errorf("Native rejected the application identity; verify pairing in setup")
+		case "7":
+			return fmt.Errorf("audit access denied; check gateway Audit.Submit routing and application authorization")
+		case "12":
+			return fmt.Errorf("audit endpoint not implemented; use matching Native and Docker releases")
+		case "14":
+			message := response.Trailer.Get("Grpc-Message")
+			if message == "" {
+				message = response.Header.Get("Grpc-Message")
+			}
+			decoded, _ := url.PathUnescape(message)
+			if decoded == "Windows audit recording could not be confirmed." {
+				return fmt.Errorf("Windows audit recording unavailable; check channel settings and service-account permissions")
+			}
+		}
+		return fmt.Errorf("audit confirmation unavailable (gRPC %s); inspect gateway and Native diagnostics", status)
+	}
+	expected := append([]byte{0, 0, 0, 0, 38, 10, 36}, []byte(event)...)
+	if readErr != nil || !bytes.Equal(body, expected) {
+		return fmt.Errorf("Native did not acknowledge the submitted audit event UUID")
+	}
+	fmt.Printf("Native gateway audit recording confirmed: %s\n", event)
 	return nil
 }
 

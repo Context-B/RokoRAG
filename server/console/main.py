@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import os
 import asyncio
+from shared.audit_context import AuditContext
+from shared.audit_operations import record as record_audit, call as audit_call
+from shared.native_audit import NativeAuditError
+from uuid import uuid4
 from shared.embedding_defaults import default_embedding_batch_size
 from collections.abc import Mapping
 from typing import Any
@@ -65,6 +69,11 @@ from console.model_sources import router as model_sources_router
 from console.chat_clients import router as chat_clients_router
 
 app = FastAPI(title="RokoRAG Console")
+
+@app.exception_handler(NativeAuditError)
+async def audit_failure(request: Request, error: NativeAuditError):
+    return PlainTextResponse(str(error), status_code=503,
+                             headers={'Cache-Control': 'no-store', 'X-RokoRAG-Audit-Error': 'true'})
 from console.backups import router as backups_router
 app.include_router(backups_router)
 app.include_router(personal_login_router)
@@ -83,7 +92,7 @@ templates.env.globals["supported_include_patterns"] = supported_include_patterns
 class ConsoleStaticFiles(StaticFiles):
     async def get_response(self, path, scope):
         response = await super().get_response(path, scope)
-        if path in {'chat_wizard.js', 'local_claude.js'}:
+        if path in {'chat_wizard.js', 'local_claude.js', 'location-connectivity.js'}:
             response.headers['Cache-Control'] = 'no-cache'
         return response
 
@@ -95,8 +104,8 @@ def model_service() -> LiteLlmModelService:
     return LiteLlmModelService.from_environment()
 
 
-def embedding_profile_service() -> EmbeddingProfileService:
-    return EmbeddingProfileService.from_environment()
+def embedding_profile_service(request=None) -> EmbeddingProfileService:
+    return EmbeddingProfileService.from_environment(audit_context=getattr(request.state, 'audit_context', None) if request else None)
 
 
 def pending_embedding_rebuild() -> bool:
@@ -360,7 +369,7 @@ def embedding_config_response(
     count_inputs: dict[str, str] | None = None,
 ) -> HTMLResponse:
     try:
-        rebuild_job = EmbeddingRebuildService(os.environ.get('DATABASE_URL')).latest()
+        rebuild_job = EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).latest()
     except Exception:
         rebuild_job = None
     try:
@@ -383,7 +392,7 @@ def embedding_config_response(
             pass
 
     try:
-        profiles = embedding_profile_service()
+        profiles = embedding_profile_service(request)
         saved_selection = profiles.get_cloud_selection()
         saved_local_selection = profiles.get_local_selection()
         active_route = profiles.get_active_route()
@@ -539,7 +548,7 @@ def fastembed_model_list_response(
         models = [
             model for model in fastembed_model_service().list_models() if model.downloaded
         ]
-        profiles = embedding_profile_service()
+        profiles = embedding_profile_service(request)
         usage_by_model = {
             model.model_name: profiles.get_fastembed_usage(model.model_name)
             for model in models
@@ -600,6 +609,7 @@ async def storage_request_identity(request: Request, call_next: Any) -> Any:
     token = console_storage_headers.set({
         'X-RokoRAG-Console-Session': request.cookies.get('rokorag_console_session', ''),
         'X-RokoRAG-Console-CSRF': request.headers.get('x-csrf-token', ''),
+        'X-RokoRAG-Operation': getattr(getattr(request.state, 'audit_context', None), 'operation_id', ''),
     })
     try:
         return await call_next(request)
@@ -644,12 +654,14 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
             return PlainTextResponse('', headers={'HX-Redirect': f'/auth/login?return_to={return_to}', 'Cache-Control': 'no-store'})
         return RedirectResponse(f"/auth/login?return_to={return_to}", status_code=303)
     if not principal.is_administrator and path != '/auth/logout':
+        await record_audit(AuditContext.from_principal(principal), 'access.denied', 'denied', 'ADMINISTRATOR_REQUIRED', required=False)
         return templates.TemplateResponse(request=request, name='auth/access_error.html', status_code=403,
             context=dict(title='Administrator access required', error='This account cannot manage RokoRAG. Sign in with an administrator account or ask your administrator for access.',
                          action_url='/auth/logout', action_label='Change account'),
             headers={'Cache-Control': 'no-store', 'X-RokoRAG-Console-Error': 'true'})
 
     request.state.principal = principal
+    request.state.audit_context = AuditContext.from_principal(principal)
     request.state.csrf_token = request.cookies.get("rokorag_csrf_token", "")
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and path != "/auth/logout":
         supplied_csrf = request.headers.get("x-csrf-token", "")
@@ -658,6 +670,7 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
         except OidcAuthError:
             valid_csrf = False
         if not valid_csrf:
+            await record_audit(request.state.audit_context, 'access.denied', 'denied', 'INVALID_REQUEST_TOKEN', required=False)
             return templates.TemplateResponse(request=request, name='auth/access_error.html', status_code=403,
                 context=dict(title='Reload this page to continue', error='Your Console request token is invalid or expired. Reload the page, then try again. No changes were made.',
                              action_url=path, action_label='Reload page'),
@@ -689,9 +702,10 @@ def login(request: Request, return_to: str = "/") -> RedirectResponse:
 
 
 @app.get("/auth/callback")
-def login_callback(request: Request) -> Any:
+async def login_callback(request: Request) -> Any:
     error = request.query_params.get("error")
     if error:
+        await record_audit(AuditContext("", "", "", "", str(uuid4()), "unknown"), "session.login", "failed", "LOGIN_REJECTED", required=False)
         description = request.query_params.get("error_description") or error
         return templates.TemplateResponse(
             request=request,
@@ -703,7 +717,7 @@ def login_callback(request: Request) -> Any:
     state = request.query_params.get("state", "")
     transaction = request.cookies.get("rokorag_oidc_transaction", "")
     try:
-        result = oidc_auth_service().complete_login(transaction, state, code)
+        result = await asyncio.to_thread(oidc_auth_service().complete_login, transaction, state, code)
         if not result.principal.is_administrator:
             oidc_auth_service().logout(result.session_token)
             raise OidcAuthError(
@@ -713,6 +727,7 @@ def login_callback(request: Request) -> Any:
         if bootstrap.status == "awaiting_login_verification":
             identity_bootstrap_service().complete_after_verified_administrator()
     except (OidcAuthError, IdentityBootstrapError) as exc:
+        await record_audit(AuditContext("", "", "", "", str(uuid4()), "unknown"), "session.login", "failed", "LOGIN_REJECTED", required=False)
         return templates.TemplateResponse(
             request=request,
             name="auth/error.html",
@@ -720,6 +735,7 @@ def login_callback(request: Request) -> Any:
             status_code=403,
         )
 
+    await record_audit(AuditContext.from_principal(result.principal), "session.login", "succeeded", "COMPLETED", required=False)
     response = RedirectResponse(result.return_to, status_code=303)
     secure = console_public_url().startswith("https://")
     response.set_cookie(
@@ -751,7 +767,10 @@ async def logout(request: Request) -> Any:
         auth = oidc_auth_service()
         if not auth.csrf_is_valid(session_token, csrf_token):
             return PlainTextResponse("The Console request token is invalid.", status_code=403)
+        principal = auth.authenticate(session_token)
         destination = auth.logout(session_token)
+        if principal is not None:
+            await record_audit(AuditContext.from_principal(principal), "session.logout", "succeeded", "COMPLETED", required=False)
     except OidcAuthError as exc:
         return templates.TemplateResponse(
             request=request,
@@ -841,7 +860,7 @@ async def save_docling_ocr_config(request: Request) -> HTMLResponse:
     if value not in {'true', 'false'}:
         return docling_ocr_response(request, error='Choose whether OCR is on or off.')
     try:
-        indexing_service().save_docling_ocr(value == 'true')
+        audit_call(request.state.audit_context, 'configuration.change', 'save_docling_ocr_config', lambda: indexing_service().save_docling_ocr(value == 'true'))
     except IndexingServiceError as exc:
         return docling_ocr_response(request, error=str(exc))
     return docling_ocr_response(request, message='OCR setting saved. New parsing uses this choice.')
@@ -911,7 +930,7 @@ async def save_docling_options_config(request: Request) -> HTMLResponse:
             raise IndexingServiceError('RokoRAG returned invalid Docling parsing options.')
         choices = ({name: form.get(name) == 'on' for name in _ENRICHMENT_NAMES}
                    if gpu_available else None)
-        indexing_service().save_docling_parsing_options(ocr_enabled, choices, timeout_seconds)
+        audit_call(request.state.audit_context, 'configuration.change', 'save_docling_options_config', lambda: indexing_service().save_docling_parsing_options(ocr_enabled, choices, timeout_seconds))
     except (IndexingServiceError, KeyError) as exc:
         return docling_options_response(request, error=str(exc))
     return docling_options_response(request, message='Parsing options saved. New parsing uses these choices.')
@@ -946,7 +965,7 @@ async def save_docling_enrichments_config(request: Request) -> HTMLResponse:
     form = await request.form()
     choices = {name: form.get(name) == 'on' for name in _ENRICHMENT_NAMES}
     try:
-        indexing_service().save_docling_enrichments(choices)
+        audit_call(request.state.audit_context, 'configuration.change', 'save_docling_enrichments_config', lambda: indexing_service().save_docling_enrichments(choices))
     except IndexingServiceError as exc:
         return docling_enrichments_response(request, error=str(exc))
     return docling_enrichments_response(request, message='Enrichment settings saved. New parsing uses these choices.')
@@ -1064,16 +1083,16 @@ async def native_storage_action(request: Request, source_id: UUID, action: str) 
             raise ValueError()
         if action == 'edit':
             try:
-                indexing_service().update_storage_source(str(source_id), storage_source_input(form), revision)
+                audit_call(request.state.audit_context, 'storage.settings', 'native_storage_action', lambda: indexing_service().update_storage_source(str(source_id), storage_source_input(form), revision))
             except IndexingServiceError as exc:
                 return storage_source_dialog_response(request, source_id=str(source_id), revision=revision,
                                                        values=storage_source_input(form), error=str(exc))
             response = HTMLResponse('')
             response.headers['HX-Trigger'] = 'sourcesChanged'
             return response
-        result = indexing_service().storage_action(str(source_id), action, revision)
+        result = audit_call(request.state.audit_context, 'storage.settings', 'native_storage_action', lambda: indexing_service().storage_action(str(source_id), action, revision))
         if action == 'reconnect' and result.get('credentials_required'):
-            authorization = indexing_service().create_credential_authorization(str(source_id))
+            authorization = audit_call(request.state.audit_context, 'storage.settings', 'native_storage_action', lambda: indexing_service().create_credential_authorization(str(source_id)))
             authorization.update(source_id=str(source_id), revision=int(result.get('revision', revision)))
             return storage_source_list_response(request, credential_authorization=authorization)
         message = ('Probe: ' + (result.get('probe_message') or 'No probe result reported.')) if action == 'probe' else (
@@ -1081,7 +1100,7 @@ async def native_storage_action(request: Request, source_id: UUID, action: str) 
         if action == 'probe' and result.get('probe_succeeded') is False:
             return storage_source_list_response(request, error=message)
         return storage_source_list_response(request, message=message)
-    except (IndexingServiceError, ValueError) as exc:
+    except (IndexingServiceError, NativeAuditError, ValueError) as exc:
         return storage_source_list_response(request, error=str(exc) or 'Refresh and retry with the current source revision.')
 
 
@@ -1119,7 +1138,7 @@ async def create_storage_source(request: Request) -> HTMLResponse:
     values = storage_source_input(await request.form())
     try:
         require_native_storage()
-        indexing_service().create_storage_source(values)
+        audit_call(request.state.audit_context, 'storage.settings', 'create_storage_source', lambda: indexing_service().create_storage_source(values))
     except IndexingServiceError as exc:
         return storage_source_dialog_response(request, values=values, error=str(exc))
     response = HTMLResponse("")
@@ -1249,7 +1268,7 @@ async def create_watched_folder(request: Request) -> HTMLResponse:
     values = watched_folder_input(form)
     is_dialog = form.get("presentation") == "dialog"
     try:
-        saved = watched_folder_service().create_folder(values)
+        saved = audit_call(request.state.audit_context, 'storage.settings', 'create_watched_folder', lambda: watched_folder_service().create_folder(values))
     except WatchedFolderError as exc:
         errors = {**exc.errors, "form": str(exc)}
         if is_dialog:
@@ -1275,7 +1294,7 @@ async def create_watched_folder(request: Request) -> HTMLResponse:
 async def update_watched_folder(request: Request, folder_id: UUID) -> HTMLResponse:
     values = watched_folder_input(await request.form())
     try:
-        watched_folder_service().update_folder(folder_id, values)
+        audit_call(request.state.audit_context, 'storage.settings', 'update_watched_folder', lambda: watched_folder_service().update_folder(folder_id, values))
     except WatchedFolderError as exc:
         errors = {**exc.errors, "form": str(exc)}
         return watched_folder_form_response(
@@ -1292,7 +1311,7 @@ async def update_watched_folder(request: Request, folder_id: UUID) -> HTMLRespon
 @app.post("/admin/folders/{folder_id}/delete", response_class=HTMLResponse)
 def delete_watched_folder(request: Request, folder_id: UUID) -> HTMLResponse:
     try:
-        watched_folder_service().delete_folder(folder_id)
+        audit_call(request.state.audit_context, 'storage.settings', 'delete_watched_folder', lambda: watched_folder_service().delete_folder(folder_id))
     except WatchedFolderError as exc:
         return watched_folder_form_response(
             request,
@@ -1308,7 +1327,7 @@ def delete_watched_folder(request: Request, folder_id: UUID) -> HTMLResponse:
 def list_models(request: Request) -> HTMLResponse:
     try:
         models = model_service().list_models()
-        used_model_ids = embedding_profile_service().get_used_model_ids()
+        used_model_ids = embedding_profile_service(request).get_used_model_ids()
         error = ""
     except (LiteLlmModelError, EmbeddingProfileError) as exc:
         models = []
@@ -1438,7 +1457,7 @@ def indexing_overview(request: Request, error: str = "") -> HTMLResponse:
         return response
     embedding_status_unknown = False
     try:
-        ready = embedding_profile_service().get_active_route() is not None
+        ready = embedding_profile_service(request).get_active_route() is not None
     except EmbeddingProfileError as exc:
         ready, error = False, error or str(exc)
         embedding_status_unknown = True
@@ -1614,7 +1633,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
             model = model_service().get_model(model_id)
             if not model.is_active or model.mode != "embedding":
                 raise EmbeddingProfileError("Select an active Bifrost embedding model.")
-            profiles = embedding_profile_service()
+            profiles = embedding_profile_service(request)
             profiles.validate_batch_size(embedding_batch_size)
             profiles.replace_pending = change_confirmed and form.get('replace_pending') == 'yes'
             from shared.cloud_embedding_policy import cloud_preparation
@@ -1655,7 +1674,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
                             "chunk_target_tokens": chunk_target_tokens,
                         },
                     )
-            selection = profiles.set_cloud_selection(model, vector_dimensions, embedding_batch_size, chunk_chars, chunk_target_tokens)
+            selection = audit_call(request.state.audit_context, 'configuration.change', 'apply_embedding_config', lambda: profiles.set_cloud_selection(model, vector_dimensions, embedding_batch_size, chunk_chars, chunk_target_tokens))
             return embedding_config_response(
                 request,
                 selection=selection,
@@ -1680,7 +1699,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
             EmbeddingProfileService.validate_chunk_target(chunk_target_tokens)
             EmbeddingProfileService.validate_batch_size(embedding_batch_size)
             model = fastembed_model_service().get_model(model_name)
-            profiles = embedding_profile_service()
+            profiles = embedding_profile_service(request)
             profiles.validate_batch_size(embedding_batch_size)
             profiles.replace_pending = change_confirmed and form.get('replace_pending') == 'yes'
             if not change_confirmed and embedding_selection_changed(
@@ -1711,11 +1730,11 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
                     )
             downloaded = False
             if not model.downloaded:
-                model = fastembed_model_service().download_model(model_name)
+                model = audit_call(request.state.audit_context, 'configuration.change', 'apply_embedding_config', lambda: fastembed_model_service().download_model(model_name))
                 downloaded = True
-            local_selection = profiles.set_local_selection(
+            local_selection = audit_call(request.state.audit_context, 'configuration.change', 'apply_embedding_config', lambda: profiles.set_local_selection(
                 model.model_name, model.dimensions, embedding_batch_size, chunk_target_tokens
-            )
+            ))
             response = embedding_config_response(
                 request,
                 local_selection=local_selection,
@@ -1748,7 +1767,7 @@ async def clear_cloud_embedding_selection(request: Request) -> HTMLResponse:
     try:
         if not model_id:
             raise EmbeddingProfileError('Select a saved cloud configuration to clear.')
-        embedding_profile_service().clear_cloud_selection(model_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'clear_cloud_embedding_selection', lambda: embedding_profile_service(request).clear_cloud_selection(model_id))
         response = embedding_config_response(request, message='Cloud selection cleared. Models and indexed data were retained. Select and apply an embedding configuration before using cloud embeddings.')
         response.headers['HX-Trigger'] = 'modelsChanged'
         return response
@@ -1789,13 +1808,13 @@ async def start_index_operation(request: Request):
         if not active:
             raise EmbeddingRebuildError('Configure an embedding model first.')
         target = dict(active['profile'])
-        profiles = embedding_profile_service()
+        profiles = embedding_profile_service(request)
         selection = (profiles.get_cloud_selection() if target['route_type']=='cloud_litellm'
                      else profiles.get_local_selection())
         if selection:
             target['embedding_batch_size'] = selection.embedding_batch_size
-        EmbeddingRebuildService(os.environ.get('DATABASE_URL')).schedule(target,
-            operation=operation, replace=form.get('replace_pending')=='yes')
+        audit_call(request.state.audit_context, 'configuration.change', 'start_index_operation', lambda: EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).schedule(target,
+            operation=operation, replace=form.get('replace_pending')=='yes'))
         return embedding_config_response(request,message='Operation queued. Documents remain searchable while replacements are prepared.')
     except (EmbeddingRebuildError,IndexVersionError,RuntimeError,ValueError) as error:
         return embedding_config_response(request,error=str(error))
@@ -1807,7 +1826,7 @@ async def activate_partial_index(request: Request, job_id: UUID):
     try:
         if (await request.form()).get('confirm') != 'yes':
             raise EmbeddingRebuildError('Confirm the reduced search coverage first.')
-        EmbeddingRebuildService(os.environ.get('DATABASE_URL')).activate_partial(job_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'activate_partial_index', lambda: EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).activate_partial(job_id))
         return embedding_config_response(request,message='Searches now use the chosen model. Outstanding documents remain listed.')
     except (EmbeddingRebuildError,IndexVersionError) as error:
         return embedding_config_response(request,error=str(error))
@@ -1821,9 +1840,9 @@ async def manage_prior_index(request: Request, index_id: UUID, action: str):
             raise IndexVersionError('Confirm this prior-index action first.')
         service=IndexVersionService(os.environ.get('DATABASE_URL'))
         if action=='delete':
-            service.delete_prior(index_id)
+            audit_call(request.state.audit_context, 'configuration.change', 'manage_prior_index', lambda: service.delete_prior(index_id))
         elif action=='restore':
-            service.restore(index_id)
+            audit_call(request.state.audit_context, 'configuration.change', 'manage_prior_index', lambda: service.restore(index_id))
         else:
             raise IndexVersionError('Unknown prior-index action.')
         return embedding_config_response(request,message='Prior index deleted.' if action=='delete' else 'Prior index restored; later additions and updates are not included in this snapshot.')
@@ -1836,7 +1855,7 @@ async def save_index_retention(request: Request):
     from app.services.index_version_service import IndexVersionService,IndexVersionError
     try:
         days=int(str((await request.form()).get('days','')))
-        IndexVersionService(os.environ.get('DATABASE_URL')).retention(days)
+        audit_call(request.state.audit_context, 'configuration.change', 'save_index_retention', lambda: IndexVersionService(os.environ.get('DATABASE_URL')).retention(days))
         return embedding_config_response(request,message='Prior index retention updated.')
     except (ValueError,IndexVersionError) as error:
         return embedding_config_response(request,error=str(error))
@@ -1845,7 +1864,7 @@ async def save_index_retention(request: Request):
 @app.post('/admin/ai/embedding/rebuild/{job_id}/resume', response_class=HTMLResponse)
 async def resume_embedding_rebuild(request: Request, job_id: UUID) -> HTMLResponse:
     try:
-        EmbeddingRebuildService(os.environ.get('DATABASE_URL')).resume(job_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'resume_embedding_rebuild', lambda: EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).resume(job_id))
         return embedding_config_response(request, message='Re-embedding resumed.')
     except EmbeddingRebuildError as exc:
         return embedding_config_response(request, error=str(exc))
@@ -1854,7 +1873,7 @@ async def resume_embedding_rebuild(request: Request, job_id: UUID) -> HTMLRespon
 @app.post('/admin/ai/embedding/rebuild/{job_id}/cancel', response_class=HTMLResponse)
 async def cancel_embedding_rebuild(request: Request, job_id: UUID) -> HTMLResponse:
     try:
-        EmbeddingRebuildService(os.environ.get('DATABASE_URL')).cancel(job_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'cancel_embedding_rebuild', lambda: EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).cancel(job_id), recovery=True)
         return embedding_config_response(request, message='Re-embedding cancelled; the previous index remains active.')
     except EmbeddingRebuildError as exc:
         return embedding_config_response(request, error=str(exc))
@@ -1873,7 +1892,7 @@ async def save_embedding_config(request: Request) -> HTMLResponse:
         model = model_service().get_model(model_id)
         if not model.is_active or model.mode != "embedding":
             raise EmbeddingProfileError("Select an active Bifrost embedding model.")
-        selection = embedding_profile_service().set_cloud_selection(model, vector_dimensions)
+        selection = audit_call(request.state.audit_context, 'configuration.change', 'save_embedding_config', lambda: embedding_profile_service(request).set_cloud_selection(model, vector_dimensions))
         return embedding_config_response(
             request,
             selection=selection,
@@ -1892,10 +1911,10 @@ async def save_embedding_route(request: Request) -> HTMLResponse:
     route_type = str((await request.form()).get("route_type") or "")
     try:
         if route_type == "local_fastembed":
-            local_selection = embedding_profile_service().get_local_selection()
+            local_selection = embedding_profile_service(request).get_local_selection()
             if local_selection is None or not fastembed_model_service().get_model(local_selection.model_name).downloaded:
                 raise EmbeddingProfileError("Download and select a FastEmbed model first.")
-        embedding_profile_service().set_active_route(route_type)
+        audit_call(request.state.audit_context, 'configuration.change', 'save_embedding_route', lambda: embedding_profile_service(request).set_active_route(route_type))
         label = "local FastEmbed" if route_type == "local_fastembed" else "cloud Bifrost"
         return embedding_config_response(request, message=(f"Re-embedding queued for {label}."
                                                        if pending_embedding_rebuild() else
@@ -1908,7 +1927,7 @@ async def save_embedding_route(request: Request) -> HTMLResponse:
 async def download_fastembed_model(request: Request) -> HTMLResponse:
     model_name = str((await request.form()).get("model_name") or "")
     try:
-        model = fastembed_model_service().download_model(model_name)
+        model = audit_call(request.state.audit_context, 'configuration.change', 'download_fastembed_model', lambda: fastembed_model_service().download_model(model_name))
         response = fastembed_download_form_response(
             request,
             message=f"Downloaded {model.model_name}.",
@@ -1929,10 +1948,10 @@ async def select_fastembed_model(request: Request) -> HTMLResponse:
         model = fastembed_model_service().get_model(model_name)
         if not model.downloaded:
             raise FastEmbedModelError("Download this FastEmbed model before selecting it.")
-        local_selection = embedding_profile_service().set_local_selection(
+        local_selection = audit_call(request.state.audit_context, 'configuration.change', 'select_fastembed_model', lambda: embedding_profile_service(request).set_local_selection(
             model.model_name,
             model.dimensions,
-        )
+        ))
         return embedding_config_response(
             request,
             local_selection=local_selection,
@@ -1950,12 +1969,12 @@ async def select_fastembed_model(request: Request) -> HTMLResponse:
 async def delete_fastembed_model(request: Request) -> HTMLResponse:
     model_name = str((await request.form()).get("model_name") or "")
     try:
-        usage = embedding_profile_service().get_fastembed_usage(model_name)
+        usage = embedding_profile_service(request).get_fastembed_usage(model_name)
         if usage:
             raise FastEmbedModelError(
                 f"Cannot remove this model because it is used by: {', '.join(usage)}."
             )
-        fastembed_model_service().delete_model(model_name)
+        audit_call(request.state.audit_context, 'configuration.change', 'delete_fastembed_model', lambda: fastembed_model_service().delete_model(model_name))
         response = fastembed_model_list_response(
             request,
             message=f"Removed {model_name}.",
@@ -1978,7 +1997,7 @@ def new_model(request: Request) -> HTMLResponse:
 def edit_model(request: Request, model_id: str) -> HTMLResponse:
     try:
         model = model_service().get_model(model_id)
-        usage = embedding_profile_service().get_model_usage(model_id)
+        usage = embedding_profile_service(request).get_model_usage(model_id)
         return model_form_response(
             request,
             model=model,
@@ -1996,7 +2015,7 @@ async def create_model(request: Request) -> HTMLResponse:
     if errors:
         return model_form_response(request, model=values, errors=errors)
     try:
-        saved = model_service().create_model(values)
+        saved = audit_call(request.state.audit_context, 'configuration.change', 'create_model', lambda: model_service().create_model(values))
     except LiteLlmModelError as exc:
         return model_form_response(request, model=values, errors={"form": str(exc)})
 
@@ -2018,9 +2037,9 @@ async def update_model(request: Request, model_id: str) -> HTMLResponse:
         return model_form_response(request, model=values, model_id=model_id, errors=errors)
     try:
         original = model_service().get_model(model_id)
-        profiles = embedding_profile_service()
+        profiles = embedding_profile_service(request)
         selected = profiles.get_cloud_selection()
-        rebuild = EmbeddingRebuildService(os.environ.get('DATABASE_URL')).latest()
+        rebuild = EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).latest()
         in_use = ((profiles.get_active_route() == 'cloud_litellm'
                    and selected is not None and selected.model_id == model_id
                    and profiles.count_indexed_documents() > 0)
@@ -2031,7 +2050,7 @@ async def update_model(request: Request, model_id: str) -> HTMLResponse:
                        or values.provider_model_name != original.provider_model_name
                        or not values.is_active):
             raise EmbeddingProfileError('This embedding model is in use. Create a new model deployment and apply it to start re-embedding.')
-        saved = model_service().update_model(model_id, values)
+        saved = audit_call(request.state.audit_context, 'configuration.change', 'update_model', lambda: model_service().update_model(model_id, values))
     except (LiteLlmModelError, EmbeddingProfileError) as exc:
         return model_form_response(request, model=values, model_id=model_id, errors={"form": str(exc)})
 
@@ -2049,7 +2068,7 @@ async def update_model(request: Request, model_id: str) -> HTMLResponse:
 def delete_model(request: Request, model_id: str) -> HTMLResponse:
     try:
         model = model_service().get_model(model_id)
-        usage = embedding_profile_service().get_model_usage(model_id)
+        usage = embedding_profile_service(request).get_model_usage(model_id)
         if usage:
             profiles = ", ".join(usage)
             return model_form_response(
@@ -2058,7 +2077,7 @@ def delete_model(request: Request, model_id: str) -> HTMLResponse:
                 model_id=model_id,
                 errors={"form": f"Cannot delete this model because it is used by: {profiles}."},
             )
-        model_service().delete_model(model_id)
+        audit_call(request.state.audit_context, 'configuration.change', 'delete_model', lambda: model_service().delete_model(model_id))
     except (LiteLlmModelError, EmbeddingProfileError) as exc:
         return model_form_response(request, model_id=model_id, errors={"form": str(exc)})
 

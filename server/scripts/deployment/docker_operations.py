@@ -981,38 +981,50 @@ def verify_native_configuration(docker: Docker, config: dict) -> None:
 def verify_native(docker: Docker, config: dict) -> None:
     if not config['native_agent']: return
     program = (
-        'import asyncio, json\n'
+        'import asyncio, json, os, sys\n'
         'async def check():\n'
         '    phase = "client setup"\n'
         '    try:\n'
         '        import grpc\n'
-        '        from shared.native_agent import native_agent_client_from_environment\n'
-        '        client = native_agent_client_from_environment()\n'
-        '        phase = "health"\n'
-        '        if await client.check_health() != "SERVING":\n'
-        '            print(json.dumps({"phase": phase, "status": "NOT_SERVING"})); return\n'
-        '        phase = "agent info"\n'
-        '        info = await client.get_agent_info()\n'
-        '        if not info.contract_version:\n'
-        '            print(json.dumps({"phase": phase, "status": "MISSING_CONTRACT"})); return\n'
-        '        phase = "list sources"\n'
-        '        await client.list_sources()\n'
+        '        if sys.argv[1] != "rokorag":\n'
+        '            if os.environ.get("NATIVE_AGENT_CLIENT_MODE", "disabled").strip().lower() != "grpc":\n'
+        '                print(json.dumps({"phase": phase, "status": "CLIENT_NOT_CONFIGURED"})); return\n'
+        '            from shared.native_agent import native_agent_client_from_environment\n'
+        '            client = native_agent_client_from_environment()\n'
+        '            phase = "health"\n'
+        '            if await client.check_health() != "SERVING":\n'
+        '                print(json.dumps({"phase": phase, "status": "NOT_SERVING"})); return\n'
+        '            phase = "agent info"\n'
+        '            info = await client.get_agent_info()\n'
+        '            if not info.contract_version:\n'
+        '                print(json.dumps({"phase": phase, "status": "MISSING_CONTRACT"})); return\n'
+        '            phase = "list sources"\n'
+        '            await client.list_sources()\n'
+        '        phase = "audit recording"\n'
+        '        from shared.native_audit import NativeAuditClient, NativeAuditError\n'
+        '        from shared.audit_context import AuditContext\n'
+        '        from uuid import uuid4\n'
+        '        attribution = AuditContext.system()\n'
+        '        await NativeAuditClient().submit(event_uuid=str(uuid4()), operation_uuid=attribution.operation_id,\n'
+        '            action="transport.probe", outcome="observed", reason="SETUP_VERIFICATION", target="setup", context=attribution)\n'
         '    except Exception as error:\n'
-        '        status = error.code().name if "grpc" in locals() and isinstance(error, grpc.RpcError) else "CLIENT_ERROR"\n'
+        '        status = error.category if "NativeAuditError" in locals() and isinstance(error, NativeAuditError) else (error.code().name if "grpc" in locals() and isinstance(error, grpc.RpcError) else "CLIENT_ERROR")\n'
         '        print(json.dumps({"phase": phase, "status": status})); return\n'
         '    print(json.dumps({"phase": "complete", "status": "OK"}))\n'
         'asyncio.run(check())\n'
     )
-    for name in ('console','indexing-worker','scan-worker'):
+    for name in ('console','rokorag','indexing-worker','scan-worker'):
         ids = docker.run('ps','-q','--filter','label=com.docker.swarm.service.name='+config['stack']+'_'+name).split()
         if not ids: raise DeploymentError(f'{name}: no running task for the native probe')
         for container_id in ids:
             for attempt in range(1, 4):
                 try:
-                    result = json.loads(docker.run('exec',container_id,'python','-c',program))
+                    result = json.loads(docker.run('exec',container_id,'python','-c',program,name))
                     phase, status = result['phase'], result['status']
-                    if phase not in {'client setup','health','agent info','list sources','complete'} or status not in {
-                        'OK','NOT_SERVING','MISSING_CONTRACT','CLIENT_ERROR','UNAVAILABLE','DEADLINE_EXCEEDED',
+                    if phase not in {'client setup','health','agent info','list sources','audit recording','complete'} or status not in {
+                        'AUDIT_PROTOCOL_ERROR','AUDIT_AUTHENTICATION_FAILED','AUDIT_ACCESS_DENIED',
+                        'AUDIT_RECORDING_UNAVAILABLE','AUDIT_CONNECTIVITY_FAILED',
+                        'OK','NOT_SERVING','MISSING_CONTRACT','CLIENT_ERROR','CLIENT_NOT_CONFIGURED','UNAVAILABLE','DEADLINE_EXCEEDED',
                         'UNAUTHENTICATED','PERMISSION_DENIED','UNIMPLEMENTED','UNKNOWN','INTERNAL',
                         'CANCELLED','INVALID_ARGUMENT','NOT_FOUND','ALREADY_EXISTS','RESOURCE_EXHAUSTED',
                         'FAILED_PRECONDITION','ABORTED','OUT_OF_RANGE','DATA_LOSS'}:
@@ -1021,14 +1033,26 @@ def verify_native(docker: Docker, config: dict) -> None:
                     raise DeploymentError(f'{name}: could not run the Native Agent verification command.') from None
                 if status == 'OK' and phase == 'complete':
                     break
-                if status in {'UNAVAILABLE', 'DEADLINE_EXCEEDED'} and attempt < 3:
+                if phase != 'audit recording' and status in {'UNAVAILABLE', 'DEADLINE_EXCEEDED'} and attempt < 3:
                     print(f'{name}: Native Agent {phase} returned {status}; retrying ({attempt}/3).', flush=True)
                     time.sleep(2)
                     continue
                 if status != 'OK' or phase != 'complete':
+                    if status == 'CLIENT_NOT_CONFIGURED':
+                        raise DeploymentError(f'{name}: Native client configuration is missing or disabled. '
+                                              'Expected NATIVE_AGENT_CLIENT_MODE=grpc for this service; Native health was not checked.')
+                    if phase == 'audit recording':
+                        guidance = {
+                            'AUDIT_AUTHENTICATION_FAILED': 'Native rejected the saved identity. Run setup and enter a new pairing code if credentials are rejected.',
+                            'AUDIT_ACCESS_DENIED': 'Check the gateway Audit.Submit route and application authorization; replacing valid pairing does not repair routing.',
+                            'AUDIT_RECORDING_UNAVAILABLE': 'Repair the Windows audit channel or service-account permissions, then rerun setup.',
+                            'AUDIT_CONNECTIVITY_FAILED': 'Check the Native gateway, network and running Native service.',
+                        }.get(status, 'Check matching Native/Docker versions and the audit acknowledgement.')
+                        raise DeploymentError(f'{name}: audit verification failed ({status}). {guidance} '
+                                              'Setup is incomplete. The audit write was not retried automatically.')
                     raise DeploymentError(f'{name}: Native Agent {phase} verification failed ({status}). '
                                           'Check the running Native Agent and the gateway/proxy connection and certificate trust.')
-    print('Native Agent health and control RPCs verified for Console, indexing workers, and scan workers',flush=True)
+    print('Native health and control RPCs verified for Console and workers; audit recording verified for Console, application and workers',flush=True)
 
 
 def cleanup_replaced_containers(docker: Docker, config: dict, stack: dict) -> None:

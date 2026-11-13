@@ -47,7 +47,7 @@ async def open_backups(request: Request):
                         raise ValueError('Confirm deletion of the pending local package.')
                 elif action not in {'backup', 'disable', 'test-notification'}:
                     raise ValueError('Unknown export action.')
-                await asyncio.to_thread(call, action, payload)
+                await asyncio.to_thread(call, action, payload, audit_context=request.state.audit_context)
                 submitted_policy = None
                 message = 'Backup settings saved.' if action == 'configure' else 'Request accepted. Refresh status to follow progress.'
                 if action == 'backup':
@@ -56,7 +56,7 @@ async def open_backups(request: Request):
                     message = 'Cancellation requested. Waiting for the backup worker to stop and clean up.'
         state = await asyncio.to_thread(call, 'status')
     except (ValueError, OSError):
-        error = 'Request failed. Check the export host service, provisioned storage, policy values and active jobs.'
+        error = 'The request was not confirmed and may have completed. Inspect backup settings and active jobs before retrying. Check the export host service and Native audit recording.'
         try:
             state = await asyncio.to_thread(call, 'status')
         except (ValueError, OSError):

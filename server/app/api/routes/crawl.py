@@ -10,6 +10,7 @@ from uuid import UUID
 
 from app.services.native_storage_service import NativeStorageService, NativeStorageError, native_storage_enabled
 from app.services.console_storage_authorization import require_storage_administrator
+from app.api.audited_admin_route import AuditedAdminRoute
 
 from app.schemas.crawl import (
     AvailableFolderResponse,
@@ -49,7 +50,7 @@ def is_native_source(source_id):
         raise HTTPException(error.status, str(error)) from None
 
 
-router = APIRouter(prefix="/crawl", tags=["crawl"], dependencies=[Depends(require_storage_administrator)])
+router = APIRouter(prefix="/crawl", tags=["crawl"], route_class=AuditedAdminRoute)
 logger = logging.getLogger(__name__)
 
 

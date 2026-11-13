@@ -15,7 +15,9 @@ internal static class AuditMessage
             "observed" => completed,
             _ => $"Native recorded an event concerning a request to {request}."
         });
-        lines.Add(explanation);
+        lines.Add(e.ApplicationAction == "document.read"
+            ? "Native checked the signed-in Windows account's permission before streaming the source document. A completed stream does not establish that the browser saved or opened the document."
+            : explanation);
         if (e.Outcome == "attempt") lines.Add("This records the request, not its completion. Look for a later event with the same operation reference.");
         if (e.Reason == "OPERATION_DID_NOT_COMPLETE")
             lines.Add("The operation did not finish normally. This does not establish whether any changes were made.");
@@ -27,7 +29,18 @@ internal static class AuditMessage
         if (e.Reason == "AGGREGATED_REJECTIONS") lines.Add($"This event summarizes {e.Count} rejected requests.");
         if (e.FirstOccurrence is { } first) lines.Add($"Period began (UTC): {first.UtcDateTime:O}");
         if (e.LastOccurrence is { } last) lines.Add($"Period ended (UTC): {last.UtcDateTime:O}");
+        if (e.Actor.User is { } user)
+        {
+            lines.Insert(0, user.Kind == "user" ? $"User: {user.Username}" : user.Kind == "system" ? "Initiated by: a scheduled or system operation." : "Initiating user: unavailable.");
+            if (user.Kind == "user")
+            {
+                lines.Add($"User identity issuer: {user.Issuer}");
+                lines.Add($"User identity reference: {user.Subject}");
+                lines.Add($"Session reference: {user.SessionId}");
+            }
+        }
         lines.Add(Actor(e.Actor));
+        if (e.Actor.WindowsSid is { } sid) lines.Add($"Verified Windows user SID: {sid}");
         if (e.Target is { } target) lines.Add(Target(e.Action, target));
         if (e.Action == AuditAction.ApplicationAudit) lines.Add($"Application event code: {e.ApplicationAction}");
         lines.Add($"Operation reference: {e.OperationId:D}");
@@ -93,6 +106,72 @@ internal static class AuditMessage
     {
         if (e.ApplicationAction == "transport.probe")
             return "Native received an audit transport check from the Docker application.";
+        string? operation = e.ApplicationAction switch {
+            "document.read" => "read a source document",
+            "session.login" => "sign in to the administration Console",
+            "session.logout" => "sign out of the administration Console",
+            "access.denied" => "access a protected application operation",
+            "provider.save" => "save an AI provider configuration",
+            "provider.delete" => "remove an AI provider configuration",
+            "configuration.change" => "change the application's configuration",
+            "index.start" => "start an indexing job",
+            "index.complete" => "finish processing an indexing job",
+            "index.activate" => "make a rebuilt search index available for searches",
+            "identity.settings" => "change application access or sign-in settings",
+            "identity.approve" => "approve a personal connector or document browser session",
+            "https.settings" => "change the application's HTTPS configuration",
+            "index.cancel" => "cancel an indexing job",
+            "index.resume" => "resume an indexing job",
+            "index.settings" => "change indexing settings",
+            "index.request" => "apply an indexing request (job completion is recorded separately)",
+            "storage.settings" => "change a storage source configuration",
+            "backup.configure" => "change encrypted backup settings",
+            "backup.start" => "request an encrypted backup",
+            "backup.create" => "create an encrypted backup package",
+            "backup.deliver" => "deliver and verify an encrypted backup at its configured destination",
+            "backup.restore" => "restore the application from an encrypted backup",
+            "backup.cancel" => "cancel a backup operation",
+            _ => null };
+        if (e.ApplicationAction is "configuration.change" or "index.request" or "storage.settings")
+            operation = e.Target?.Split(':')[0] switch {
+                "save_docling_ocr_config" or "set_docling_ocr" => "change whether scanned documents use optical character recognition",
+                "save_docling_options_config" or "set_docling_parsing_options" => "change document parsing options",
+                "save_docling_enrichments_config" or "set_docling_enrichments" => "change code and formula extraction options",
+                "create_watched_folder" => "add a folder for indexing",
+                "update_watched_folder" => "change a watched folder's indexing rules",
+                "delete_watched_folder" => "remove a watched folder from the indexing configuration",
+                "create_storage_source" => "add a storage source",
+                "native_storage_action" => "change a Native storage source or its access configuration",
+                "update_index" => "queue an update of the selected folder's search index",
+                "full_reindex" => "queue a full re-index of the selected folder",
+                "cancel_bulk_index_job" => "cancel the identified indexing job",
+                "resume_bulk_index_job" => "resume the identified indexing job",
+                "save_sync_schedule" => "save a watched folder's automatic indexing schedule",
+                "delete_sync_schedule" => "remove a watched folder's automatic indexing schedule",
+                "clear_completed_counters" => "clear completed indexing counters from the status display",
+                "apply_embedding_config" or "save_embedding_config" or "select_fastembed_model" => "select the model and settings used to build the search index",
+                "save_embedding_route" => "choose whether embeddings use a local or cloud model",
+                "clear_cloud_embedding_selection" => "clear the saved cloud embedding selection",
+                "start_index_operation" => "queue a search index rebuild",
+                "activate_partial_index" => "publish a rebuilt index with explicitly accepted incomplete coverage",
+                "manage_prior_index" => "manage a retained prior search index",
+                "save_index_retention" => "change how long prior search indexes are retained",
+                "resume_embedding_rebuild" => "resume a search index rebuild",
+                "cancel_embedding_rebuild" => "cancel a search index rebuild",
+                "download_fastembed_model" => "download a local embedding model",
+                "delete_fastembed_model" => "delete a downloaded local embedding model",
+                "create_model" => "add an AI model configuration",
+                "update_model" => "update an AI model configuration",
+                "delete_model" => "remove an AI model configuration",
+                "direct_settings" => "change direct MCP client access",
+                "citation_settings" => "change source document link settings",
+                _ => operation };
+        if (operation is not null) return e.Outcome switch {
+            "attempt" => $"A request was made to {operation}.",
+            "succeeded" => $"The request to {operation} completed successfully.",
+            "denied" => $"Permission to {operation} was denied.",
+            "failed" => $"The request to {operation} did not finish successfully. Inspect the result before retrying.",
+            _ => $"An event was recorded concerning a request to {operation}." };
         return e.Outcome switch {
             "attempt" => "The Docker application reported that it is attempting an operation.",
             "succeeded" => "The Docker application reported that an operation completed successfully.",

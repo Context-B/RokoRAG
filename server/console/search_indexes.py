@@ -1,3 +1,4 @@
+from shared.audit_operations import call as audit_call
 """Administrator search acceleration status and controls."""
 import os
 import psycopg
@@ -31,9 +32,9 @@ async def configure(request: Request):
         service = SearchIndexes(os.environ['DATABASE_URL'])
         try:
             if form.get('action') == 'retry':
-                await asyncio.to_thread(service.retry, str(form.get('name', '')))
+                await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'configure', lambda: service.retry(str(form.get('name', ''))))
             elif form.get('action') == 'mode':
-                await asyncio.to_thread(service.configure, form.get('exact') == 'on')
+                await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'configure', lambda: service.configure(form.get('exact') == 'on'))
             else:
                 return HTMLResponse('Unknown database action.', status_code=400)
         except psycopg.Error:

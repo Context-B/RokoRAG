@@ -8,7 +8,7 @@ import psycopg
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from psycopg.errors import UniqueViolation
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.schemas.indexing import BulkIndexFailurePage, BulkIndexJob, IndexScopeRequest
 from app.dataservices.crawl_scope_service import CrawlScopeService
@@ -21,9 +21,10 @@ from app.services.docling_ocr_settings import DoclingOcrSettings
 from app.services.docling_enrichment_settings import DoclingEnrichmentSettings
 from app.services.docling_parsing_settings import DoclingParsingSettings
 from app.core.config import settings
+from app.api.audited_admin_route import AuditedAdminRoute
 
 
-router = APIRouter(prefix="/indexing", tags=["indexing"])
+router = APIRouter(prefix="/indexing", tags=["indexing"], route_class=AuditedAdminRoute)
 
 
 class DoclingOcrChoice(BaseModel):
@@ -155,15 +156,15 @@ def delete_sync_schedule(folder_id: UUID):
 
 
 @router.post("/update-index", response_model=BulkIndexJob)
-def update_index(request: IndexScopeRequest | None = None) -> BulkIndexJob:
+def update_index(http_request: Request, request: IndexScopeRequest | None = None) -> BulkIndexJob:
     print("Starting durable index update.")
-    return _start_bulk_index(force_reindex=False, request=request)
+    return _start_bulk_index(force_reindex=False, request=request, audit_context=http_request.state.audit_context)
 
 
 @router.post("/reindex/full", response_model=BulkIndexJob)
-def full_reindex(request: IndexScopeRequest | None = None) -> BulkIndexJob:
+def full_reindex(http_request: Request, request: IndexScopeRequest | None = None) -> BulkIndexJob:
     print("Starting durable forced full re-index.")
-    return _start_bulk_index(force_reindex=True, request=request)
+    return _start_bulk_index(force_reindex=True, request=request, audit_context=http_request.state.audit_context)
 
 
 @router.get("/overview")
@@ -223,7 +224,7 @@ def resume_bulk_index_job(job_id: UUID) -> BulkIndexJob:
 
 
 def _start_bulk_index(
-    *, force_reindex: bool, request: IndexScopeRequest | None = None
+    *, force_reindex: bool, request: IndexScopeRequest | None = None, audit_context=None
 ) -> BulkIndexJob:
     if not request or not request.folder_id or request.source_id:
         raise HTTPException(status_code=422, detail="Select one watched folder to index.")
@@ -231,6 +232,7 @@ def _start_bulk_index(
     try:
         return start_index(request.folder_id, force_reindex=force_reindex,
                            retry_incomplete=request.retry_incomplete,
+                           audit_context=audit_context,
                            jobs=bulk_jobs, scopes=scope_service, profiles=embedding_profiles)
     except IndexStartError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc

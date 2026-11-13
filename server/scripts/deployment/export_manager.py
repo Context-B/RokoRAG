@@ -7,6 +7,8 @@ from pathlib import Path
 import smtplib
 import ssl
 import threading
+from shared.audit_context import AuditContext
+from scripts.deployment.host_audit import record as record_audit
 import time
 from uuid import UUID
 
@@ -203,7 +205,23 @@ class Manager:
             self.store.put('notification_error', 'Email delivery failed. Check SMTP settings and test again.')
             return False
 
-    def operation(self, action, payload):
+    def operation(self, action, payload, *, audit_context=None):
+        if action == 'status':
+            return self.status()
+        context = audit_context or AuditContext.system()
+        event = {'backup': 'backup.start', 'cancel-backup': 'backup.cancel',
+                 'cancel-delivery': 'backup.cancel'}.get(action, 'backup.configure')
+        recovery = action in {'cancel-backup', 'cancel-delivery', 'disable'}
+        record_audit(self.config, context, event, 'attempt', 'REQUESTED', action, required=not recovery)
+        try:
+            result = self._operation(action, payload, context)
+        except Exception:
+            record_audit(self.config, context, event, 'failed', 'OPERATION_DID_NOT_COMPLETE', action, required=False)
+            raise
+        record_audit(self.config, context, event, 'succeeded', 'COMPLETED', action, required=not recovery)
+        return result
+
+    def _operation(self, action, payload, audit_context):
         if action == 'status':
             return self.status()
         if action == 'cancel-backup':
@@ -242,7 +260,7 @@ class Manager:
                 self.check_storage(True)
                 if self.store.get('pending_delivery') or not self.storage_ready():
                     raise storage.ExportError('Finish pending delivery or restore storage before starting another backup.')
-                return {'id': self.store.enqueue('backup', {})}
+                return {'id': self.store.enqueue('backup', {}, audit_context=audit_context)}
             if action == 'cancel-delivery':
                 self.cancel_delivery()
                 return {'cancelled': True}
@@ -270,6 +288,7 @@ class Manager:
             self.store.put('last_attempt', timestamp())
             self.store.progress(job['id'], 'starting', 'Checking backup storage and PostgreSQL.')
             try:
+                record_audit(self.config, self.store.audit_context(job['id']), 'backup.create', 'attempt', 'REQUESTED', job['id'])
                 from shared.native_enrollment import installation_lock
                 # Serialize with setup/reset/pairing; protects source and key lifecycle.
                 with installation_lock(installation_directory(self.config['stack']) / 'identity'):
@@ -293,8 +312,10 @@ class Manager:
                     result = Engine(docker, self.config, self.root, policy, self.identity(),
                         lambda stage, message: self.store.progress(job['id'], stage, message), check_backup,
                         lambda value: self.store.put('active_work', value),
-                        lambda value: self.store.put('pending_delivery', dict(value, job_id=job['id']))).run()
+                        lambda value: self.store.put('pending_delivery', dict(value, job_id=job['id'])),
+                        audit_context=self.store.audit_context(job['id'])).run()
                 self.store.put('last_package', result)
+                record_audit(self.config, self.store.audit_context(job['id']), 'backup.create', 'succeeded', 'COMPLETED', job['id'])
                 self.deliver_pending(self.store.get('pending_delivery'))
             except Exception as error:
                 # Transport exceptions may contain credentials. Persist a safe diagnostic.
@@ -302,6 +323,7 @@ class Manager:
                     'Backup export failed. Check storage capacity, mount identity, PostgreSQL and TDE availability.')
                 self.store.put('last_failure', message)
                 self.store.progress(job['id'], self.store.latest().get('stage', 'failed'), message, 'failed')
+                record_audit(self.config, self.store.audit_context(job['id']), 'backup.create', 'failed', 'OPERATION_DID_NOT_COMPLETE', job['id'], required=False)
         finally:
             self.busy.release()
 
@@ -310,6 +332,7 @@ class Manager:
         identity = pending['job_id']
         self.store.progress(identity, 'delivery', 'Delivering encrypted package; local copy retained until verified.')
         try:
+            record_audit(self.config, self.store.audit_context(identity), 'backup.deliver', 'attempt', 'REQUESTED', identity)
             self.check_storage(True)
             if self.store.get('active_work'):
                 from shared.native_enrollment import installation_lock
@@ -330,10 +353,12 @@ class Manager:
             self.store.put('pending_delivery', None)
             self.store.put('last_failure', result.get('warning', ''))
             self.store.progress(identity, 'complete', 'Encrypted export verified and published.', 'completed')
+            record_audit(self.config, self.store.audit_context(identity), 'backup.deliver', 'succeeded', 'COMPLETED', identity, required=False)
         except Exception as error:
             message = str(error) if isinstance(error, storage.ExportError) else 'Export delivery failed; encrypted local package retained for retry.'
             self.store.put('last_failure', message)
             self.store.progress(identity, 'delivery', message, 'failed')
+            record_audit(self.config, self.store.audit_context(identity), 'backup.deliver', 'failed', 'OPERATION_DID_NOT_COMPLETE', identity, required=False)
 
     def cancel_delivery(self):
         if self.remote.running():
@@ -388,4 +413,4 @@ class Manager:
                           signature or 'Previously reported export issues have cleared.'):
                 self.store.put('alert', dict(signature=signature, sent_at=now.isoformat()))
         if policy.get('enabled') and due(policy, self.store.get('last_attempt'), now) and not self.store.active() and not self.store.get('pending_delivery'):
-            self.store.enqueue('backup', {})
+            self.store.enqueue('backup', {}, audit_context=AuditContext.system())

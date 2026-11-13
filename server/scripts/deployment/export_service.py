@@ -8,6 +8,8 @@ import sys
 import threading
 
 from scripts.deployment.export_manager import Manager
+from shared.audit_context import AuditContext
+from shared.native_audit import NativeAuditError
 from scripts.deployment.ingress_service import Server, install_unit, unit_text
 
 
@@ -25,7 +27,14 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError('Expected an object.')
-            result = self.server.manager.operation(self.path.removeprefix('/'), payload)
+            action = self.path.removeprefix('/')
+            attribution = payload.pop('_audit_context', None)
+            if action != 'status' and attribution is None:
+                raise ValueError('Audit identity is required for a management request.')
+            context = AuditContext(**attribution) if attribution is not None else None
+            result = self.server.manager.operation(action, payload, audit_context=context)
+        except NativeAuditError:
+            status, result = 503, {'error': 'Audit recording was not confirmed. The operation may have completed; inspect its state before retrying.'}
         except (ValueError, TypeError, KeyError):
             status, result = 400, {'error': 'Export request rejected. Check configuration, storage and active job status.'}
         except Exception:

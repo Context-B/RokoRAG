@@ -256,11 +256,11 @@ class SwarmTests(unittest.TestCase):
     def test_native_probe_retries_transient_failure_then_checks_both_consumers(self):
         docker = Mock()
         good = json.dumps({'phase':'complete','status':'OK'})
-        docker.run.side_effect = ['console', json.dumps({'phase':'health','status':'UNAVAILABLE'}), good, 'indexer', good, 'scanner', good]
+        docker.run.side_effect = ['console', json.dumps({'phase':'health','status':'UNAVAILABLE'}), good, 'application', good, 'indexer', good, 'scanner', good]
         with patch.object(swarm.time, 'sleep') as sleep:
             swarm.verify_native(docker, {'native_agent':True,'stack':'test'})
         sleep.assert_called_once_with(2)
-        self.assertEqual(docker.run.call_count, 7)
+        self.assertEqual(docker.run.call_count, 9)
 
     def test_native_probe_does_not_retry_authentication_failure(self):
         docker = Mock()
@@ -280,32 +280,112 @@ class SwarmTests(unittest.TestCase):
     def test_native_probe_checks_all_consumer_services(self):
         docker = Mock()
         docker.run.side_effect = ['console', json.dumps({'phase':'complete','status':'OK'}),
+                                  'application', json.dumps({'phase':'complete','status':'OK'}),
                                   'indexer', json.dumps({'phase':'complete','status':'OK'}),
                                   'scanner', json.dumps({'phase':'complete','status':'OK'})]
         swarm.verify_native(docker, {'native_agent':True,'stack':'test'})
-        self.assertEqual(docker.run.call_count, 6)
+        self.assertEqual(docker.run.call_count, 8)
+
+    def test_application_probe_executes_real_audit_client_without_control_client_mode(self):
+        import io
+        import os
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import redirect_stdout
+        import grpc
+        from rokorag.native.v1 import audit_pb2, audit_pb2_grpc
+
+        for failure, expected in [(None, None), (grpc.StatusCode.PERMISSION_DENIED, 'AUDIT_ACCESS_DENIED'),
+                                  (grpc.StatusCode.UNAVAILABLE, 'AUDIT_RECORDING_UNAVAILABLE'),
+                                  ('wrong-uuid', 'AUDIT_PROTOCOL_ERROR')]:
+            with self.subTest(failure=failure):
+                received = []
+
+                class Audit(audit_pb2_grpc.AuditServicer):
+                    def Submit(self, request, context):
+                        received.append(request)
+                        if isinstance(failure, grpc.StatusCode):
+                            context.abort(failure, 'Windows audit recording could not be confirmed.')
+                        return audit_pb2.SubmitAuditResponse(
+                            event_uuid='wrong' if failure == 'wrong-uuid' else request.event_uuid)
+
+                server = grpc.server(ThreadPoolExecutor(max_workers=1))
+                audit_pb2_grpc.add_AuditServicer_to_server(Audit(), server)
+                port = server.add_insecure_port('127.0.0.1:0')
+                server.start()
+                good = json.dumps({'phase': 'complete', 'status': 'OK'})
+
+                def run(*args):
+                    if args[0] == 'ps':
+                        return args[-1].split('test_')[-1]
+                    if args[1] != 'rokorag':
+                        return good
+                    output = io.StringIO()
+                    # Execute the exact generated program, using the real audit client
+                    # and a local gRPC server. The application has no control-client mode.
+                    with patch.dict(os.environ, {'NATIVE_AGENT_GRPC_ADDRESS': f'127.0.0.1:{port}'}, clear=True), \
+                         patch.object(sys, 'argv', ['-c', args[5]]), redirect_stdout(output):
+                        exec(compile(args[4], '<deployment-probe>', 'exec'), {})
+                    return output.getvalue()
+
+                try:
+                    docker = Mock()
+                    docker.run.side_effect = run
+                    with patch.object(swarm.time, 'sleep') as sleep:
+                        if expected:
+                            with self.assertRaisesRegex(swarm.DeploymentError, expected):
+                                swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
+                        else:
+                            swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
+                        sleep.assert_not_called()
+                    self.assertEqual(len(received), 1)
+                    self.assertEqual(received[0].action, 'transport.probe')
+                finally:
+                    server.stop(0).wait()
+
+    def test_native_probe_reports_disabled_control_client_as_configuration_error(self):
+        import io
+        import os
+        import sys
+        from contextlib import redirect_stdout
+
+        for mode in ('disabled', 'logging'):
+            with self.subTest(mode=mode):
+                def run(*args):
+                    if args[0] == 'ps':
+                        return 'console'
+                    output = io.StringIO()
+                    with patch.dict(os.environ, {'NATIVE_AGENT_CLIENT_MODE': mode}, clear=True), \
+                         patch.object(sys, 'argv', ['-c', args[5]]), redirect_stdout(output):
+                        exec(compile(args[4], '<deployment-probe>', 'exec'), {})
+                    return output.getvalue()
+
+                docker = Mock()
+                docker.run.side_effect = run
+                with self.assertRaisesRegex(swarm.DeploymentError, 'configuration.*Native health was not checked'):
+                    swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
 
     def test_native_probe_checks_every_worker_replica(self):
         good = json.dumps({'phase': 'complete', 'status': 'OK'})
         docker = Mock()
-        docker.run.side_effect = ['console', good, 'worker1 worker2 worker3 worker4',
+        docker.run.side_effect = ['console', good, 'application', good, 'worker1 worker2 worker3 worker4',
                                   good, good, good, good, 'scanner', good]
         swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
         checked = [c.args[1] for c in docker.run.call_args_list if c.args[0] == 'exec']
-        self.assertEqual(checked, ['console', 'worker1', 'worker2', 'worker3', 'worker4', 'scanner'])
+        self.assertEqual(checked, ['console', 'application', 'worker1', 'worker2', 'worker3', 'worker4', 'scanner'])
 
     def test_native_probe_rejects_failure_in_later_replica(self):
         good = json.dumps({'phase': 'complete', 'status': 'OK'})
         bad = json.dumps({'phase': 'health', 'status': 'UNAUTHENTICATED'})
         docker = Mock()
-        docker.run.side_effect = ['console', good, 'worker1 worker2', good, bad]
+        docker.run.side_effect = ['console', good, 'application', good, 'worker1 worker2', good, bad]
         with self.assertRaisesRegex(swarm.DeploymentError, 'indexing-worker:.*UNAUTHENTICATED'):
             swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
 
     def test_native_probe_rejects_missing_worker(self):
         good = json.dumps({'phase': 'complete', 'status': 'OK'})
         docker = Mock()
-        docker.run.side_effect = ['console', good, '']
+        docker.run.side_effect = ['console', good, 'application', good, '']
         with self.assertRaisesRegex(swarm.DeploymentError, 'indexing-worker: no running task'):
             swarm.verify_native(docker, {'native_agent': True, 'stack': 'test'})
 

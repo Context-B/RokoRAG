@@ -16,7 +16,9 @@ from app.services.native_storage_service import NativeStorageService, NativeStor
 from shared.chat_providers import provider_path
 from typing import Literal
 
-router = APIRouter()
+from app.api.audited_admin_route import AuditedIdentityRoute
+
+router = APIRouter(route_class=AuditedIdentityRoute, )
 
 
 class SetupActivityRequest(BaseModel):

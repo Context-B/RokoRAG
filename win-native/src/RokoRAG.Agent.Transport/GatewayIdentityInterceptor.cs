@@ -20,7 +20,8 @@ public sealed class GatewayIdentityInterceptor(
         UnaryServerMethod<TRequest, TResponse> continuation)
     {
         string? role = context.GetHttpContext().Items["rokorag.role"] as string;
-        using var actor = audit.As(context.GetHttpContext().Items[typeof(AuditActor)] as AuditActor ?? AuditActor.Unauthenticated);
+        var verifiedActor = context.GetHttpContext().Items[typeof(AuditActor)] as AuditActor ?? AuditActor.Unauthenticated;
+        using var actor = audit.As(verifiedActor);
 
         if (string.IsNullOrWhiteSpace(role) ||
             !authorizationPolicy.IsAllowed(role, context.Method))
@@ -35,6 +36,10 @@ public sealed class GatewayIdentityInterceptor(
                 "The authenticated application is not authorized for this operation."));
         }
 
+        var user = ForwardedAuditContext.Read(context);
+        verifiedActor = verifiedActor with { User = user };
+        context.GetHttpContext().Items[typeof(AuditActor)] = verifiedActor;
+        using var attributed = audit.As(verifiedActor);
         (AuditAction? action, string? target, bool mutation) = Describe(request, context.Method);
         if (action is null) return await continuation(request, context);
         bool status = context.Method.EndsWith("/Status", StringComparison.Ordinal);
@@ -91,7 +96,7 @@ public sealed class GatewayIdentityInterceptor(
     private static string Purpose(EncryptionKeyPurpose value) => value switch {
         EncryptionKeyPurpose.DatabaseTdeKeyring => "database-tde-keyring",
         EncryptionKeyPurpose.BackupRepositoryPassphrase => "backup-repository-passphrase", _ => "invalid-purpose" };
-    public override Task ServerStreamingServerHandler<TRequest, TResponse>(TRequest request,
+    public override async Task ServerStreamingServerHandler<TRequest, TResponse>(TRequest request,
         IServerStreamWriter<TResponse> responseStream, ServerCallContext context,
         ServerStreamingServerMethod<TRequest, TResponse> continuation)
     {
@@ -102,6 +107,10 @@ public sealed class GatewayIdentityInterceptor(
             audit.Denied(AuditAction.AuthorizationDenied);
             throw new RpcException(new Status(StatusCode.PermissionDenied, "Application is not authorized."));
         }
-        return continuation(request, responseStream, context);
+        var verified = context.GetHttpContext().Items[typeof(AuditActor)] as AuditActor ?? AuditActor.Unauthenticated;
+        verified = verified with { User = ForwardedAuditContext.Read(context) };
+        context.GetHttpContext().Items[typeof(AuditActor)] = verified;
+        using var attributed = audit.As(verified);
+        await continuation(request, responseStream, context);
     }
 }

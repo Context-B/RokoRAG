@@ -1,3 +1,4 @@
+from shared.audit_operations import call as audit_call
 """Guided local desktop setup, independent of Cloudflare credentials."""
 import asyncio
 import logging
@@ -47,7 +48,7 @@ async def manage(request: Request):
         if request.method == 'POST':
             async with request.form(max_fields=8) as form:
                 action = str(form.get('action', ''))
-                await asyncio.to_thread(store.manage, action, str(form.get('installation_id', '')), int(form.get('revision', '0')))
+                await asyncio.to_thread(audit_call, request.state.audit_context, 'identity.settings', 'manage', lambda: store.manage(action, str(form.get('installation_id', '')), int(form.get('revision', '0'))), recovery=action in {'revoke', 'disable', 'remove'})
             if action == 'remove':
                 return RedirectResponse('/admin/chat-clients?local_removed=' + client, status_code=303)
             message = {'revoke': 'Access revocation saved. Native is applying it; this client will need to sign in again.',
@@ -183,9 +184,9 @@ async def setup(request: Request):
                         name=('Claude' if client == 'claude' else 'ChatGPT') + ' Local', enabled=True,
                         redirectUris=[callback], allowVariableLoopbackPort=True, entraClientId=''))
                 if not state['direct']['enabled'] or clients != state['direct']['clients']:
-                    await asyncio.to_thread(DirectMcpStore().save, True, clients, int(form['revision']))
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: DirectMcpStore().save(True, clients, int(form['revision'])))
                     state = await asyncio.to_thread(snapshot, client)
-                await asyncio.to_thread(store.ensure, name, state['direct']['revision'], state['endpoint'])
+                await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.ensure(name, state['direct']['revision'], state['endpoint']))
             else:
                 row = state['row']
                 if not state['ready'] or not state['valid'] or str(row['attempt']) != form.get('attempt'):
@@ -193,19 +194,19 @@ async def setup(request: Request):
                 if action == 'verify' and row['phase'] in (1, 2):
                     from console.personal_login import authorization_service
                     await asyncio.to_thread(authorization_service, 'direct', state['server_address'])
-                    await asyncio.to_thread(store.transition, row, 3)
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.transition(row, 3))
                 elif action == 'restart':
-                    await asyncio.to_thread(store.restart, row)
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.restart(row))
                 elif action == 'confirm' and row['phase'] == 3:
                     activity = row['events'].get('activity')
                     if not activity or activity['id'] != form.get('activity') or form.get('confirm') != 'on':
                         raise ValueError('Wait for a successful local request and confirm it was your test.')
-                    await asyncio.to_thread(store.transition, row, 4, subject=activity['subject'])
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.transition(row, 4, subject=activity['subject']))
                 elif action == 'complete' and row['phase'] == 4:
                     if not row['events'].get('search') or (state['citations'] and
                             (not row['events'].get('document') or form.get('confirm') != 'on')):
                         raise ValueError('Complete the search test and, when enabled, confirm the citation opened.')
-                    await asyncio.to_thread(store.transition, row, 4, complete=True, citations_skipped=not state['citations'])
+                    await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.transition(row, 4, complete=True, citations_skipped=not state['citations']))
                 else:
                     raise ValueError('This step is not available. Reload setup and try again.')
             return RedirectResponse(base, status_code=303)

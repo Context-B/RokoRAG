@@ -22,6 +22,8 @@ public sealed class AuditGrpcService(AuditTrail audit) : RokoRAG.Native.V1.Audit
         var actor = context.GetHttpContext().Items[typeof(AuditActor)] as AuditActor;
         if (actor is not { Kind: "controller", Id: not null })
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Authenticated controller required."));
+        if (actor.User is { } user && user.OperationId != operationId.ToString("D"))
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Audit operation does not match its identity context."));
         context.CancellationToken.ThrowIfCancellationRequested();
         try
         {

@@ -177,7 +177,7 @@ class DeploymentWorkflow:
                 check(self.ops.ROOT, self.docker, self.choices.config)
             if not NativeSetup(self).run(verify):
                 return Outcome.CANCELLED
-            print('Native connection verified from Docker: HTTPS and gateway HTTP/gRPC checks passed.', flush=True)
+            print('Native connection verified from Docker: HTTPS, gateway HTTP/gRPC and confirmed audit recording passed.', flush=True)
 
     def summary_and_approval(self):
         descriptions = {'update': 'Check the existing application for changes and apply any needed updates.', 'setup': 'Prepare the Docker application using the supplied settings and credentials.', 'repair': 'Check and restore missing deployment resources using the supplied credentials.', 'plan': 'Preview the Docker service configuration without deploying it.', 'status': 'Show the current Docker services and completed setup jobs.'}

@@ -22,7 +22,9 @@ from app.services.native_storage_service import NativeStorageError
 from app.services.source_document_service import SourceDocuments, browser
 from shared.source_documents import SourceDocumentSettings
 
-router = APIRouter()
+from app.api.audited_admin_route import AuditedIdentityRoute
+
+router = APIRouter(route_class=AuditedIdentityRoute, )
 COOKIE = '__Host-rokorag_documents'
 SECURITY = {'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
             'X-Content-Type-Options': 'nosniff',

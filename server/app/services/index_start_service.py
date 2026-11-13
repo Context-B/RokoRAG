@@ -14,7 +14,10 @@ class IndexStartError(RuntimeError):
         self.status_code=status_code
 
 
-def start_index(folder_id, *, force_reindex=False, retry_incomplete=False, jobs=None, scopes=None, profiles=None):
+def start_index(folder_id, *, force_reindex=False, retry_incomplete=False, jobs=None, scopes=None, profiles=None, audit_context=None):
+    from shared.audit_context import AuditContext
+    from shared.audit_operations import record_sync
+    context = audit_context or AuditContext.system()
     jobs=jobs or BulkIndexJobService()
     scopes=scopes or CrawlScopeService()
     profiles=profiles or EmbeddingProfileService()
@@ -26,7 +29,9 @@ def start_index(folder_id, *, force_reindex=False, retry_incomplete=False, jobs=
     except RuntimeError as exc:
         raise IndexStartError('Configure and activate a default embedding profile before starting an index operation.') from exc
     try:
-        job=jobs.create(scope,force_reindex=force_reindex,folder_id=folder_id,retry_incomplete=retry_incomplete)
+        record_sync(context, 'index.start', 'attempt', 'REQUESTED', str(folder_id))
+        job=jobs.create(scope,force_reindex=force_reindex,folder_id=folder_id,retry_incomplete=retry_incomplete,
+                        audit_context=context)
     except UniqueViolation as exc:
         raise IndexStartError('This watched folder already has an active indexing job.') from exc
     try:
