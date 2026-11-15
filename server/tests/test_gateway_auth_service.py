@@ -58,7 +58,7 @@ class GatewayAuthServiceTests(unittest.TestCase):
         self.assertEqual(request.full_url, "http://oauth2-proxy/oauth2/auth")
         self.assertEqual(request.get_header("Cookie"), "session=value")
         self.assertEqual(result.status_code, 202)
-        self.assertEqual(result.headers["x-auth-request-user"], "operator")
+        self.assertNotIn("x-auth-request-user", result.headers)
 
     def test_unknown_policy_is_denied_even_in_no_auth_mode(self) -> None:
         result = self.service().authorize("unknown", {})

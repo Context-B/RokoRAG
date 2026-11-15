@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
+"""Application permissions expressed as Keycloak realm roles."""
+
+IDENTITY_ADMIN_ROLE = 'rokorag-identity-admin'
+PIPELINE_ADMIN_ROLE = 'rokorag-pipeline-admin'
+INDEXING_ADMIN_ROLE = 'rokorag-indexing-admin'
+APPLICATION_ROLES = frozenset({IDENTITY_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE})
+API_AUDIENCE = 'rokorag-api'
+AUTHORIZATION_MAX_AGE = 60
+
+
+def has_role(principal, role: str) -> bool:
+    return principal is not None and role in principal.roles
+
+
+def console_access_allowed(principal, method: str, path: str) -> bool:
+    if principal is None:
+        return False
+    if (method, path) in {('GET', '/'), ('GET', '/auth/logout'), ('POST', '/auth/logout'),
+                         ('GET', '/services/signoz'), ('GET', '/admin/native-agent'),
+                         ('POST', '/admin/native-agent/test')}:
+        return True
+    for roots, role in (
+        (('/admin/ai', '/admin/chat-clients', '/admin/https', '/services/backups', '/services/litellm'), PIPELINE_ADMIN_ROLE),
+        (('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-checker'), INDEXING_ADMIN_ROLE),
+    ):
+        if any(path == root or path.startswith(root + '/') for root in roots):
+            return has_role(principal, role)
+    return False

@@ -1,5 +1,6 @@
 """Databasus retirement: no backup controls or backend calls remain active."""
 from types import SimpleNamespace
+from console.services.oidc_auth_service import Principal
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
@@ -14,7 +15,7 @@ def test_exports_replace_retired_ui_without_calling_databasus():
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
     auth = Mock()
-    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.authenticate.return_value = Principal('test-user', 'test', None, frozenset({'rokorag-pipeline-admin'}), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     auth.csrf_is_valid.return_value = True
     with patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
          patch('console.main.oidc_auth_service', return_value=auth), \
@@ -55,12 +56,12 @@ def test_export_mutations_require_administrator_and_csrf():
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
     auth = Mock()
-    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.authenticate.return_value = Principal('test-user', 'test', None, frozenset({'rokorag-pipeline-admin'}), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     auth.csrf_is_valid.return_value = False
     with patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
          patch('console.main.oidc_auth_service', return_value=auth), \
          patch('console.backups.call') as call, TestClient(app) as client:
         assert client.post('/services/backups', data={'action': 'backup'}).status_code == 403
-        auth.authenticate.return_value = SimpleNamespace(is_administrator=False)
+        auth.authenticate.return_value = Principal('test-user', 'test', None, frozenset(), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
         assert client.get('/services/backups/status').status_code == 403
         call.assert_not_called()

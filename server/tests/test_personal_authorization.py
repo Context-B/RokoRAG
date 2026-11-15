@@ -30,7 +30,7 @@ def test_authority_can_approve_another_persons_client_without_a_console_session(
     oidc.complete_login.assert_not_called()
 
 
-@pytest.mark.parametrize('roles', [frozenset(), frozenset({'rokorag-admin'})])
+@pytest.mark.parametrize('roles', [frozenset(), frozenset({'rokorag-pipeline-admin'})])
 def test_only_designated_approval_authority_can_complete_a_grant(roles):
     oidc = Mock(repository=SimpleNamespace(grant=PersonalGrant('connector', 'direct', 'pending', '/')))
     oidc.verify_login.return_value = VerifiedLogin(Principal('user', 'user', None, roles), '/')

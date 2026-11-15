@@ -3,7 +3,7 @@
 
 import os
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, AsyncMock
 
 import httpx
 from fastapi import FastAPI
@@ -54,14 +54,14 @@ class OAuthForwardingTests(unittest.TestCase):
             result.fetchone.return_value = None if 'identity_bootstrap' in statement else admin_row
             return result
         connection.execute.side_effect = execute
-        with TestClient(app) as client, patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
+        with patch('app.api.audited_admin_route.record', new_callable=AsyncMock), TestClient(app) as client, patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
                 patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
             connect.return_value.__enter__.return_value = connection
             result = client.post('/api/v1/chat/approve', json={'code': 'A'*32})
             self.assertEqual(result.status_code, 403)
             exchange.assert_not_called()
             import hashlib
-            admin_row = (['rokorag-admin'], hashlib.sha256(b'csrf').hexdigest())
+            admin_row = (['rokorag-pipeline-admin'], hashlib.sha256(b'csrf').hexdigest(), 'https://identity.test', 'user', 'user', '12345678-1234-1234-1234-123456789abc')
             result = client.post('/api/v1/chat/approve', json={'code': 'A'*32}, headers={'x-rokorag-console-session': 'session'})
             self.assertEqual(result.status_code, 403)
             exchange.assert_not_called()
@@ -81,7 +81,7 @@ class OAuthForwardingTests(unittest.TestCase):
         app.include_router(router)
         connection = Mock()
         connection.execute.return_value.fetchone.return_value = (True,)
-        with TestClient(app) as client, patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
+        with patch('app.api.audited_admin_route.record', new_callable=AsyncMock), TestClient(app) as client, patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
                 patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
             connect.return_value.__enter__.return_value = connection
             exchange.return_value = {'approved': True}

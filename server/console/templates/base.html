@@ -14,6 +14,20 @@
   </head>
   <body class="bg-slate-100 text-slate-900">
     <div class="min-h-screen">
+      {% if request is defined and request.state.principal %}
+      <nav aria-label="Application navigation" class="flex flex-wrap gap-4 px-6 py-3 bg-white border-b">
+        <a href="/">Dashboard</a>
+        {% if request.state.principal.is_indexing_administrator %}
+        <a href="/admin/folders">Folders</a><a href="/admin/indexing">Indexing</a>
+        {% endif %}
+        {% if request.state.principal.is_pipeline_administrator %}
+        <a href="/admin/ai">Pipeline</a><a href="/services/backups">Backups</a>
+        <a href="/admin/chat-clients">Connections</a>
+        {% endif %}
+        <a href="/services/signoz">Logs</a><a href="/admin/native-agent">Diagnostics</a>
+        <a href="/auth/logout">Sign out</a>
+      </nav>
+      {% endif %}
       <main class="mx-auto max-w-7xl px-6 py-6">
         {% block content %}{% endblock %}
       </main>

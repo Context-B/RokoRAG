@@ -47,31 +47,31 @@
       <p class="mt-1 text-sm text-slate-600">Configuration and index visibility provided by the Console.</p>
     </div>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <a href="/services/backups" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/services/backups" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <p class="text-sm font-semibold text-blue-700">Backup exports</p>
         <p class="mt-2 text-sm text-slate-600">Optional local encrypted exports, rollover and email alerts.</p>
         <p id="backup-export-status" class="mt-2 text-sm" role="status">Checking export status...</p>
-      </a>
-      <a href="/admin/folders" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      </a>{% endif %}
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/folders" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Watched folders</p>
         <p class="mt-2 text-sm text-slate-600">Manage file locations, watched folders, and indexing rules.</p>
-      </a>
-      <a href="/admin/indexing" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      </a>{% endif %}
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/indexing" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Indexing</p>
         <p class="mt-2 text-sm text-slate-600">Start, monitor, and cancel indexing jobs for each watched folder.</p>
-      </a>
-      <a href="/admin/ai" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      </a>{% endif %}
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/ai" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Pipeline Config</p>
         <p class="mt-2 text-sm text-slate-600">Configure model deployments and embedding routes.</p>
-      </a>
-      <a href="/admin/chat-clients" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      </a>{% endif %}
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/chat-clients" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <p class="text-sm font-semibold text-blue-700">Chat clients</p>
         <p class="mt-2 text-sm text-slate-600">Manage ChatGPT tunnels, credentials, and connection status.</p>
-      </a>
-      <a href="/admin/index-checker" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      </a>{% endif %}
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/index-checker" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Index checker</p>
         <p class="mt-2 text-sm text-slate-600">Find indexed documents by filename or full source path.</p>
-      </a>
+      </a>{% endif %}
       <a href="/admin/native-agent" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Native Agent diagnostics</p>
         <p class="mt-2 text-sm text-slate-600">Test the authenticated Agent boundary and inspect published storage-source health.</p>
@@ -80,14 +80,14 @@
   </section>
 
   <section aria-labelledby="services-heading">
-    <p class="mb-4"><a href="/admin/https" class="underline">HTTPS and certificates</a> - manage the web address, certificates, and automatic renewal.</p>
+    {% if request.state.principal.is_pipeline_administrator %}<p class="mb-4"><a href="/admin/https" class="underline">HTTPS and certificates</a> - manage the web address, certificates, and automatic renewal.</p>{% endif %}
     <div class="mb-4">
       <h3 id="services-heading" class="text-lg font-semibold">Platform services</h3>
       <p class="mt-1 text-sm text-slate-600">These tools open in a new tab because they provide their own application interface.</p>
     </div>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {% for service in service_links %}
-      <a href="{{ service.url }}" target="_blank" rel="noopener noreferrer" class="group rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      <a href="{{ service.url }}" class="group rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <div class="flex items-start justify-between gap-4">
           <div>
             <p class="text-sm font-semibold text-slate-900 group-hover:text-blue-700">{{ service.name }}</p>

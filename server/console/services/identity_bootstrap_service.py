@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+from uuid import uuid4
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
@@ -23,9 +24,8 @@ CONSOLE_CLIENT_ID = "rokorag-console"
 GATEWAY_CLIENT_ID = "rokorag-gateway"
 LITELLM_CLIENT_ID = "rokorag-litellm"
 ADMIN_GROUP = "rokorag-administrators"
-ADMIN_ROLE = "rokorag-admin"
-OPERATOR_ROLE = "rokorag-operator"
-VIEWER_ROLE = "rokorag-viewer"
+from shared.permissions import (IDENTITY_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE,
+                                APPLICATION_ROLES, API_AUDIENCE)
 IDENTITY_CONFIG_VERSION = 1
 _CONFIGURE_LOCK = threading.Lock()
 
@@ -44,6 +44,10 @@ class IdentityBootstrapState:
     administrator_claim_value: str | None = None
     last_error: str | None = None
     completed_at: datetime | None = None
+    initial_identity_subject: str | None = None
+    identity_admin_granted_at: datetime | None = None
+    identity_admin_auto_assign: bool = False
+    local_recovery_account: dict | None = None
 
     @property
     def setup_required(self) -> bool:
@@ -75,7 +79,8 @@ class IdentityBootstrapRepository:
         query = """
             SELECT status, identity_mode, issuer_url, provider_alias,
                    administrator_claim, administrator_claim_value,
-                   last_error, completed_at
+                   last_error, completed_at, initial_identity_subject,
+                   identity_admin_granted_at, identity_admin_auto_assign, local_recovery_account
             FROM admin.identity_bootstrap
             WHERE singleton = true
         """
@@ -97,6 +102,10 @@ class IdentityBootstrapRepository:
             administrator_claim_value=str(row[5]) if row[5] else None,
             last_error=str(row[6]) if row[6] else None,
             completed_at=row[7],
+            initial_identity_subject=row[8],
+            identity_admin_granted_at=row[9],
+            identity_admin_auto_assign=bool(row[10]),
+            local_recovery_account=row[11],
         )
 
     def save(
@@ -115,10 +124,10 @@ class IdentityBootstrapRepository:
             INSERT INTO admin.identity_bootstrap (
                 singleton, status, identity_mode, issuer_url, provider_alias,
                 administrator_claim, administrator_claim_value, config_version,
-                last_error, completed_at
+                last_error, completed_at, identity_admin_auto_assign
             )
             VALUES (true, %s, %s, %s, %s, %s, %s, %s, %s,
-                    CASE WHEN %s THEN now() ELSE NULL END)
+                    CASE WHEN %s THEN now() ELSE NULL END, true)
             ON CONFLICT (singleton) DO UPDATE SET
                 status = EXCLUDED.status,
                 identity_mode = EXCLUDED.identity_mode,
@@ -151,6 +160,36 @@ class IdentityBootstrapRepository:
         except psycopg.Error as error:
             raise IdentityBootstrapError("Unable to save identity setup state.") from error
         return self.get()
+
+    def begin_local_recovery(self, username: str, marker: str) -> None:
+        # Persist the account's unique marker before contacting Keycloak, so a lost create
+        # response can be resumed without asking for or replacing its password.
+        with psycopg.connect(self.database_url) as connection:
+            connection.execute("UPDATE admin.identity_bootstrap SET status='configuring', "
+                               "initial_identity_subject=NULL, identity_admin_granted_at=NULL, "
+                               "local_recovery_account=%s::jsonb, "
+                               "completed_at=NULL, last_error=NULL, updated_at=now() "
+                               "WHERE singleton=true", (json.dumps({'username': username, 'marker': marker}),))
+
+    def grant_initial_identity_administrator(self, keycloak, subject: str) -> None:
+        # Serialize browser completion and installer retries. Persist the selected
+        # subject before the external grant, then resume that same grant on retry.
+        try:
+            with psycopg.connect(self.database_url, autocommit=True) as connection:
+                connection.execute('SELECT pg_advisory_lock(8675309002)')
+                state = self.get()
+                if state.identity_admin_granted_at:
+                    return  # Never restore a deliberately removed role.
+                if state.initial_identity_subject and state.initial_identity_subject != subject:
+                    raise IdentityBootstrapError('Another account was already selected for Identity administration.')
+                keycloak.identity_administrator_candidate(subject=subject)
+                connection.execute('UPDATE admin.identity_bootstrap SET initial_identity_subject=%s '
+                                   'WHERE singleton=true', (subject,))
+                keycloak.grant_identity_administrator(subject)
+                connection.execute('UPDATE admin.identity_bootstrap SET identity_admin_granted_at=now(), local_recovery_account=NULL, '
+                                   'updated_at=now() WHERE singleton=true')
+        except psycopg.Error as error:
+            raise IdentityBootstrapError('Unable to record the initial Identity administrator grant; rerun setup.') from error
 
     def complete_after_verified_administrator(self) -> IdentityBootstrapState:
         try:
@@ -226,15 +265,12 @@ class KeycloakAdminClient:
             "attributes": {"adminEventsExpiration": str(RETENTION_SECONDS)},
             "roles": {
                 "realm": [
-                    {"name": ADMIN_ROLE, "description": "Full RokoRAG administration"},
-                    {"name": OPERATOR_ROLE, "description": "RokoRAG operational control"},
-                    {"name": VIEWER_ROLE, "description": "Read-only RokoRAG access"},
+                    {"name": PIPELINE_ADMIN_ROLE, "description": "Manage pipelines, backups and shared configuration"},
+                    {"name": INDEXING_ADMIN_ROLE, "description": "Manage folders and indexing"},
                 ]
             },
             "groups": [
-                {"name": ADMIN_GROUP, "realmRoles": [ADMIN_ROLE]},
-                {"name": "rokorag-operators", "realmRoles": [OPERATOR_ROLE]},
-                {"name": "rokorag-viewers", "realmRoles": [VIEWER_ROLE]},
+                {"name": ADMIN_GROUP, "realmRoles": [PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE]},
             ],
         }
         status, existing = self._request("GET", f"/admin/realms/{REALM_NAME}", expected={200, 404})
@@ -245,6 +281,7 @@ class KeycloakAdminClient:
             attributes.pop('frontendUrl')
             self._request('PUT', f'/admin/realms/{REALM_NAME}', {'attributes': attributes}, expected={204})
         self.configure_audit_history()
+        self.configure_identity_administration()
         self._ensure_console_client(console_public_url, console_client_secret)
         if gateway_public_url and gateway_client_secret:
             self._ensure_gateway_client(gateway_public_url, gateway_client_secret)
@@ -277,23 +314,130 @@ class KeycloakAdminClient:
                     or (actual_realm.get('attributes') or {}).get('adminEventsExpiration') != str(RETENTION_SECONDS)):
                 raise IdentityBootstrapError('Keycloak audit settings could not be verified.')
 
-    def provision_local_administrator(self, local: LocalIdentityInput) -> None:
+    def configure_identity_administration(self) -> None:
+        path = f'/admin/realms/{REALM_NAME}'
+        status, _ = self._request('GET', path, expected={200, 404})
+        if status == 404:
+            return  # Initial realm provisioning has not run yet.
+        for name in (PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE):
+            status, _ = self._request('GET', path + '/roles/' + name, expected={200, 404})
+            if status == 404:
+                self._request('POST', path + '/roles', {'name': name}, expected={201})
+        role_path = path + '/roles/' + IDENTITY_ADMIN_ROLE
+        status, _ = self._request('GET', role_path, expected={200, 404})
+        if status == 404:
+            self._request('POST', path + '/roles', {'name': IDENTITY_ADMIN_ROLE,
+                'description': 'Manage RokoRAG identity, users and authentication settings'}, expected={201})
+        _, clients = self._request('GET', path + '/clients?clientId=realm-management', expected={200})
+        if len(clients) != 1:
+            raise IdentityBootstrapError('Keycloak realm management client is unavailable.')
+        _, permission = self._request('GET', path + '/clients/' + quote(clients[0]['id'], safe='') +
+                                      '/roles/realm-admin', expected={200})
+        _, composites = self._request('GET', role_path + '/composites', expected={200})
+        if permission['id'] not in {role['id'] for role in composites}:
+            self._request('POST', role_path + '/composites', [permission], expected={204})
+        _, actual = self._request('GET', role_path + '/composites', expected={200})
+        if permission['id'] not in {role['id'] for role in actual}:
+            raise IdentityBootstrapError('Identity administration permissions could not be verified.')
+
+    def identity_administrator_candidate(self, *, username=None, subject=None) -> dict:
+        path = f'/admin/realms/{REALM_NAME}/users'
+        if subject is None:
+            _, users = self._request('GET', path + '?' + urlencode({'username': username, 'exact': 'true'}), expected={200})
+            if len(users) != 1:
+                raise IdentityBootstrapError('Select one existing RokoRAG administrator account.')
+            subject = users[0]['id']
+        _, user = self._request('GET', path + '/' + quote(subject, safe=''), expected={200})
+        if not user.get('enabled') or user.get('serviceAccountClientId'):
+            raise IdentityBootstrapError('Select an enabled human account for initial administration.')
+        return {key: user.get(key, '') for key in ('id', 'username', 'email')}
+
+    def grant_identity_administrator(self, subject: str) -> None:
+        self.configure_identity_administration()
+        path = f'/admin/realms/{REALM_NAME}'
+        desired = []
+        for name in sorted(APPLICATION_ROLES):
+            _, role = self._request('GET', path + '/roles/' + name, expected={200})
+            desired.append(role)
+        mapping = path + '/users/' + quote(subject, safe='') + '/role-mappings/realm'
+        _, roles = self._request('GET', mapping, expected={200})
+        missing = [role for role in desired if role['id'] not in {r['id'] for r in roles}]
+        if missing:
+            self._request('POST', mapping, missing, expected={204})
+        _, actual = self._request('GET', mapping, expected={200})
+        if not APPLICATION_ROLES.issubset({r['name'] for r in actual}):
+            raise IdentityBootstrapError('The initial administrator roles could not be verified.')
+
+
+    def local_recovery_inventory(self) -> str:
+        realm = f'/admin/realms/{REALM_NAME}'
+        status, _ = self._request('GET', realm, expected={200, 404})
+        if status == 404:
+            return 'empty'
+        federated = False
+        for path in ('/identity-provider/instances',
+                     '/components?' + urlencode({'type': 'org.keycloak.storage.UserStorageProvider'})):
+            _, providers = self._request('GET', realm + path, expected={200})
+            if not isinstance(providers, list):
+                raise IdentityBootstrapError('Unable to check federation configuration.')
+            if providers:
+                federated = True
+        first = 0
+        while True:
+            _, users = self._request('GET', realm + '/users?' + urlencode({'first': first, 'max': 100}), expected={200})
+            if not isinstance(users, list):
+                raise IdentityBootstrapError('Unable to check existing accounts.')
+            if any(not user.get('serviceAccountClientId') for user in users):
+                return 'federated' if federated else 'existing'
+            if len(users) < 100:
+                return 'federated_empty' if federated else 'empty'
+            first += len(users)
+
+    def recovery_account_subject(self, recovery: dict) -> str | None:
+        query = urlencode({'username': recovery['username'], 'exact': 'true'})
+        _, users = self._request('GET', f'/admin/realms/{REALM_NAME}/users?{query}', expected={200})
+        if not users:
+            return None
+        if len(users) != 1 or users[0].get('attributes', {}).get('rokorag-setup-recovery') != [recovery['marker']]:
+            raise IdentityBootstrapError('The recovery username belongs to another account; no roles were granted.')
+        return str(users[0]['id'])
+
+    def configure_recovery_marker(self) -> None:
+        # Keycloak discards undeclared attributes. Keep this marker admin-only;
+        # ordinary users must not be able to claim a pending recovery account.
+        path = f'/admin/realms/{REALM_NAME}/users/profile'
+        _, profile = self._request('GET', path, expected={200})
+        attribute = {'name': 'rokorag-setup-recovery', 'multivalued': False,
+                     'permissions': {'view': ['admin'], 'edit': ['admin']}}
+        attributes = profile.setdefault('attributes', [])
+        existing = next((item for item in attributes if item['name'] == attribute['name']), None)
+        if existing == attribute:
+            return
+        if existing:
+            attributes.remove(existing)
+        attributes.append(attribute)
+        self._request('PUT', path, profile, expected={200})
+
+    def provision_local_administrator(self, local: LocalIdentityInput, *, recovery_marker: str | None = None) -> str:
         users_path = f"/admin/realms/{REALM_NAME}/users"
         query = urlencode({"username": local.username, "exact": "true"})
         _, users = self._request("GET", f"{users_path}?{query}", expected={200})
         if users:
             user_id = str(users[0]["id"])
+            if recovery_marker and users[0].get('attributes', {}).get('rokorag-setup-recovery') != [recovery_marker]:
+                raise IdentityBootstrapError('Another account now exists. Rerun setup to select it.')
             _, groups = self._request('GET', f"{users_path}/{quote(user_id, safe='')}/groups", expected={200})
             if not any(group.get('path') == '/' + ADMIN_GROUP for group in groups):
                 raise IdentityBootstrapError('That username already exists and is not the initial administrator. Choose another username.')
             # A previous create may have succeeded before setup lost its response.
             # Never reset credentials, re-enable an account, or replace MFA on retry.
-            return
+            return user_id
         else:
             _, _, headers = self._request_with_headers(
                 "POST",
                 users_path,
                 {
+                    **({'attributes': {'rokorag-setup-recovery': [recovery_marker]}} if recovery_marker else {}),
                     "username": local.username,
                     "email": local.email,
                     "enabled": True,
@@ -307,6 +451,7 @@ class KeycloakAdminClient:
             user_id = headers.get("Location", "").rstrip("/").rsplit("/", 1)[-1]
             if not user_id:
                 raise IdentityBootstrapError("Keycloak did not identify the created administrator.")
+            return user_id
 
 
     def provision_enterprise_oidc(self, enterprise: EnterpriseOidcInput) -> str:
@@ -397,6 +542,7 @@ class KeycloakAdminClient:
             "attributes": {
                 "post.logout.redirect.uris": f"{origin}/*",
                 "pkce.code.challenge.method": "S256",
+                "access.token.lifespan": "60",
             },
             "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "basic", "email"],
         }
@@ -412,6 +558,7 @@ class KeycloakAdminClient:
                 )
             client_id = quote(str(clients[0]["id"]), safe="")
         self._ensure_console_role_mapper(client_id)
+        self._ensure_api_audience(client_id)
 
     def provision_personal_client(self, provider: str, origin: str, client_secret: str) -> str:
         """A distinct OIDC client for Personal grants, with one exact callback."""
@@ -474,7 +621,7 @@ class KeycloakAdminClient:
                 "jsonType.label": "String",
                 "multivalued": "true",
                 "id.token.claim": "true",
-                "access.token.claim": "false",
+                "access.token.claim": "true",
                 "userinfo.token.claim": "false",
                 "introspection.token.claim": "false",
             },
@@ -490,6 +637,20 @@ class KeycloakAdminClient:
             self._request("PUT", f"{path}/{mapper_id}", representation, expected={204})
         else:
             self._request("POST", path, representation, expected={201})
+
+    def _ensure_api_audience(self, client_id: str) -> None:
+        path = f'/admin/realms/{REALM_NAME}/clients/{client_id}/protocol-mappers/models'
+        _, existing = self._request('GET', path, expected={200})
+        mapper = {'name': 'RokoRAG API audience', 'protocol': 'openid-connect',
+                  'protocolMapper': 'oidc-audience-mapper',
+                  'config': {'included.custom.audience': API_AUDIENCE,
+                             'access.token.claim': 'true', 'id.token.claim': 'false'}}
+        current = next((m for m in existing if m.get('name') == mapper['name']), None)
+        if current:
+            self._request('PUT', path + '/' + quote(current['id'], safe=''),
+                          {**mapper, 'id': current['id']}, expected={204})
+        else:
+            self._request('POST', path, mapper, expected={201})
 
     def _ensure_gateway_client(self, gateway_public_url: str, client_secret: str) -> None:
         origin = gateway_public_url.rstrip("/")
@@ -511,6 +672,7 @@ class KeycloakAdminClient:
             "attributes": {
                 "post.logout.redirect.uris": f"{origin}/*",
                 "pkce.code.challenge.method": "S256",
+                "access.token.lifespan": "60",
             },
             "defaultClientScopes": [
                 "web-origins",
@@ -608,6 +770,7 @@ class KeycloakAdminClient:
             "attributes": {
                 "post.logout.redirect.uris": f"{origin}/*",
                 "pkce.code.challenge.method": "S256",
+                "access.token.lifespan": "60",
             },
             "defaultClientScopes": [
                 "web-origins",
@@ -809,8 +972,24 @@ class IdentityBootstrapService:
     def get_state(self) -> IdentityBootstrapState:
         return self.repository.get()
 
-    def complete_after_verified_administrator(self) -> IdentityBootstrapState:
+    def complete_after_verified_administrator(self, subject: str) -> IdentityBootstrapState:
+        state = self.get_state()
+        if state.status == 'awaiting_login_verification' and state.identity_admin_auto_assign:
+            self.repository.grant_initial_identity_administrator(self.keycloak, subject)
         return self.repository.complete_after_verified_administrator()
+
+    def recover_empty_local(self, values: LocalIdentityInput) -> IdentityBootstrapState:
+        self._validate_local(values)
+        with _CONFIGURE_LOCK:
+            if self.get_state().identity_mode != 'local' or self.keycloak.local_recovery_inventory() != 'empty':
+                raise IdentityBootstrapError('Local account recovery is no longer eligible. Rerun setup.')
+            self.keycloak.configure_identity_administration()
+            self.keycloak.configure_recovery_marker()
+            marker = str(uuid4())
+            self.repository.begin_local_recovery(values.username, marker)
+            subject = self.keycloak.provision_local_administrator(values, recovery_marker=marker)
+            self.repository.grant_initial_identity_administrator(self.keycloak, subject)
+            return self.repository.save(status='awaiting_login_verification', identity_mode='local')
 
     def configure_local(self, values: LocalIdentityInput) -> IdentityBootstrapState:
         self._validate_local(values)
@@ -826,7 +1005,8 @@ class IdentityBootstrapService:
                     self.litellm_public_url,
                     self.litellm_client_secret,
                 )
-                self.keycloak.provision_local_administrator(values)
+                subject = self.keycloak.provision_local_administrator(values)
+                self.repository.grant_initial_identity_administrator(self.keycloak, subject)
             except IdentityBootstrapError as error:
                 self.repository.save(
                     status="failed", identity_mode="local", last_error=str(error)

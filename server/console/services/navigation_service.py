@@ -23,15 +23,15 @@ class NavigationService:
     def from_environment(cls) -> NavigationService:
         return cls()
 
-    def links(self, *, no_auth: bool = False) -> tuple[ServiceLink, ...]:
+    def links(self, *, no_auth: bool = False, identity_administrator: bool = False, pipeline_administrator: bool = False) -> tuple[ServiceLink, ...]:
         keycloak = from_environment("KEYCLOAK_PUBLIC_URL")
-        return (
+        links = (
             ServiceLink(
                 key="backups",
                 name="Backups",
-                description="Configure database backups, storage, schedules, and restores in Databasus.",
+                description="Configure encrypted backup exports, schedules, and restores.",
                 url="/services/backups",
-                authentication="RokoRAG administrator session and Databasus sign-in",
+                authentication="Pipeline administration permission",
                 authentication_ready=True,
             ),
             ServiceLink(
@@ -40,7 +40,7 @@ class NavigationService:
                 description="Search operational logs and service telemetry.",
                 url=("/services/signoz" if os.environ.get("ROKORAG_OBSERVABILITY_ENABLED", "true").lower() == "false"
                      else from_environment("SIGNOZ_PUBLIC_URL")),
-                authentication="Development no-auth; native SigNoz login" if no_auth else "Administrator-only shared Keycloak SSO",
+                authentication="Development no-auth; native SigNoz login" if no_auth else "Shared sign-in; read-only logs and telemetry",
                 authentication_ready=True,
             ),
             ServiceLink(
@@ -53,10 +53,10 @@ class NavigationService:
             ),
             ServiceLink(
                 key="keycloak",
-                name="Keycloak",
-                description="Manage identity providers, users, roles, and sessions.",
+                name="Identity",
+                description="Manage RokoRAG identity providers, users, roles, and sessions in Keycloak.",
                 url=child_url(keycloak, IDENTITY_ADMIN_PATH),
-                authentication="Native Keycloak authentication",
+                authentication="Shared sign-in; Identity administration role required",
                 authentication_ready=True,
             ),
             ServiceLink(
@@ -68,3 +68,6 @@ class NavigationService:
                 authentication_ready=True,
             ),
         )
+        return tuple(link for link in links
+                     if (link.key != 'keycloak' or identity_administrator)
+                     and (link.key not in {'backups', 'litellm'} or pipeline_administrator))

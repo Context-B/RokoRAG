@@ -11,7 +11,7 @@ templates = Jinja2Templates(directory='console/templates')
 
 
 def administrator(request):
-    return bool(getattr(getattr(request.state, 'principal', None), 'is_administrator', False))
+    return bool(getattr(getattr(request.state, 'principal', None), 'is_pipeline_administrator', False))
 
 
 @router.get('/services/backups')

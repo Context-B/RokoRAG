@@ -4,6 +4,8 @@ import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from console.services.oidc_auth_service import Principal
+from shared.audit_context import AuditContext
 from unittest.mock import AsyncMock, Mock, MagicMock, patch
 from contextlib import nullcontext
 from uuid import uuid4
@@ -170,11 +172,12 @@ def test_console_saves_explicit_callback_policy(monkeypatch):
     administrator = False
     @app.middleware('http')
     async def identity(request, call_next):
-        request.state.principal = SimpleNamespace(is_administrator=administrator)
+        request.state.principal = SimpleNamespace(is_pipeline_administrator=administrator)
+        request.state.audit_context = AuditContext.unavailable()
         return await call_next(request)
     store = Mock()
     store.get.return_value = dict(enabled=False, ready=False, clients=[], revision=1)
-    with patch('console.direct_mcp.DirectMcpStore', return_value=store), TestClient(app) as client:
+    with patch('shared.audit_operations.record_sync'), patch('console.direct_mcp.DirectMcpStore', return_value=store), TestClient(app) as client:
         administrator = True
         response = client.get('/admin/chat-clients/direct')
         assert response.status_code == 200
@@ -201,9 +204,9 @@ def direct_console(monkeypatch):
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(identity_mode='local', setup_required=False)
     auth = Mock()
-    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.authenticate.return_value = Principal('test', 'test', None, frozenset({'rokorag-pipeline-admin'}), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     auth.csrf_is_valid.return_value = True
-    with patch('console.direct_mcp.DirectMcpStore', return_value=store), \
+    with patch('shared.audit_operations.record_sync'), patch('console.direct_mcp.DirectMcpStore', return_value=store), \
             patch('console.main.identity_bootstrap_service', return_value=bootstrap), \
             patch('console.main.oidc_auth_service', return_value=auth), \
             patch('console.chat_clients._post_chat', return_value=(200, {'connections': [], 'legacyApproval': False})), TestClient(app) as client:
@@ -228,13 +231,13 @@ def test_authenticated_console_preserves_login_role_and_csrf_rules(direct_consol
     assert response.headers['location'].startswith('/auth/login')
     response = client.post('/admin/chat-clients/direct', headers={'HX-Request': 'true'})
     assert response.headers['hx-redirect'].startswith('/auth/login')
-    auth.authenticate.return_value = SimpleNamespace(is_administrator=False)
+    auth.authenticate.return_value = Principal('test', 'test', None, frozenset(), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     response = client.get('/admin/chat-clients/direct')
     assert response.status_code == 403
     assert 'text/html' in response.headers['content-type']
     assert 'Change account' in response.text
     assert response.headers['x-rokorag-console-error'] == 'true'
-    auth.authenticate.return_value = SimpleNamespace(is_administrator=True)
+    auth.authenticate.return_value = Principal('test', 'test', None, frozenset({'rokorag-pipeline-admin'}), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     auth.csrf_is_valid.return_value = False
     response = client.post('/admin/chat-clients/direct', data={'action': 'toggle', 'revision': '1'}, headers={'HX-Request': 'true'})
     assert response.status_code == 403
@@ -334,7 +337,8 @@ def test_direct_status_distinguishes_pending_failure_and_stale_heartbeat(direct_
     assert client.get('/admin/chat-clients/direct/status').json()['title'] == 'Disabled'
 
 
-def test_connection_api_requires_console_authorization_and_filters_native_response():
+def test_connection_api_requires_console_authorization_and_filters_native_response(request):
+    request.addfinalizer(patch.stopall)
     from app.api.routes.chat_oauth import router, require_chat_administrator
     app = FastAPI()
     app.include_router(router)
@@ -344,6 +348,11 @@ def test_connection_api_requires_console_authorization_and_filters_native_respon
         assert client.post('/api/v1/chat/direct/connections', json={'operation': 'list'}).status_code == 403
         exchange.assert_not_called()
         app.dependency_overrides[require_chat_administrator] = lambda: None
+        from shared.audit_context import AuditContext
+        authorize_patch = patch('app.api.audited_admin_route.require_chat_administrator', return_value=AuditContext.unavailable())
+        audit_patch = patch('app.api.audited_admin_route.record', new_callable=AsyncMock)
+        authorize_patch.start()
+        audit_patch.start()
         identifier = uuid4().hex
         exchange.return_value = dict(connections=[dict(id=identifier, name='Laptop', authorizedAt='2026-10-27T12:00:00Z', clientId='private')], legacyApproval=True)
         response = client.post('/api/v1/chat/direct/connections', json={'operation': 'list'})

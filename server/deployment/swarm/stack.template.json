@@ -265,7 +265,6 @@
         "OAUTH2_PROXY_READY_PATH": "/oauth2/ready",
         "OAUTH2_PROXY_UPSTREAMS": "static://202",
         "OAUTH2_PROXY_EMAIL_DOMAINS": "*",
-        "OAUTH2_PROXY_ALLOWED_ROLES": "rokorag-admin,rokorag-operator,rokorag-viewer",
         "OAUTH2_PROXY_SCOPE": "openid profile email",
         "OAUTH2_PROXY_CODE_CHALLENGE_METHOD": "S256",
         "OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS": "RS256",
@@ -327,13 +326,13 @@
           "traefik.http.routers.oauth2-proxy.priority": "1000",
           "traefik.http.services.oauth2-proxy.loadbalancer.server.port": "4180",
           "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.address": "http://rokorag:8000/gateway-auth/shared",
-          "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.trustForwardHeader": "true",
+          "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.trustForwardHeader": "false",
           "traefik.http.middlewares.rokorag-oidc-auth.forwardauth.authResponseHeaders": "X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username",
           "traefik.http.middlewares.rokorag-oidc-errors.errors.status": "401",
           "traefik.http.middlewares.rokorag-oidc-errors.errors.statusRewrites.401": "302",
           "traefik.http.middlewares.rokorag-oidc-errors.errors.service": "oauth2-proxy",
           "traefik.http.middlewares.rokorag-oidc-errors.errors.query": "/oauth2/sign_in?rd={url}",
-          "traefik.http.middlewares.rokorag-oidc.chain.middlewares": "rokorag-oidc-errors,rokorag-oidc-auth"
+          "traefik.http.middlewares.rokorag-oidc.chain.middlewares": "rokorag-tool-headers@file,rokorag-oidc-auth"
         }
       },
       "secrets": [
@@ -361,7 +360,6 @@
         "OAUTH2_PROXY_HTTP_ADDRESS": "0.0.0.0:4180",
         "OAUTH2_PROXY_UPSTREAMS": "static://202",
         "OAUTH2_PROXY_EMAIL_DOMAINS": "*",
-        "OAUTH2_PROXY_ALLOWED_ROLES": "rokorag-admin",
         "OAUTH2_PROXY_SCOPE": "openid profile email",
         "OAUTH2_PROXY_CODE_CHALLENGE_METHOD": "S256",
         "OAUTH2_PROXY_OIDC_ENABLED_SIGNING_ALGS": "RS256",
@@ -418,9 +416,9 @@
         "labels": {
           "traefik.enable": "true",
           "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.address": "http://rokorag:8000/gateway-auth/administrator",
-          "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.trustForwardHeader": "true",
+          "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.trustForwardHeader": "false",
           "traefik.http.middlewares.rokorag-signoz-auth.forwardauth.authResponseHeaders": "X-Auth-Request-User,X-Auth-Request-Email,X-Auth-Request-Preferred-Username",
-          "traefik.http.middlewares.rokorag-signoz-oidc.chain.middlewares": "rokorag-oidc-errors,rokorag-signoz-auth",
+          "traefik.http.middlewares.rokorag-signoz-oidc.chain.middlewares": "rokorag-tool-headers@file,rokorag-signoz-auth",
           "traefik.http.services.signoz-authz.loadbalancer.server.port": "4180"
         }
       },
@@ -594,8 +592,8 @@
         "SIGNOZ_URL": "http://signoz:8080",
         "LITELLM_URL": "http://litellm:4000",
         "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
-        "OAUTH2_PROXY_AUTH_URL": "http://oauth2-proxy:4180/oauth2/auth",
-        "SIGNOZ_AUTH_PROXY_URL": "http://signoz-authz:4180/oauth2/auth",
+        "OAUTH2_PROXY_AUTH_URL": "http://console:8010/internal/tool-auth/shared",
+        "SIGNOZ_AUTH_PROXY_URL": "http://console:8010/internal/tool-auth/administrator",
         "PYCHARM_DEBUG_HOST": "host.docker.internal",
         "PYCHARM_DEBUG_PORT": "${APP_DEBUG_PORT:-5678}",
         "PYCHARM_DEBUG_WAIT_FOR_SERVER": "${APP_DEBUG_WAIT_FOR_SERVER:-false}",

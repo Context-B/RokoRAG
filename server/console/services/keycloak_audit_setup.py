@@ -29,6 +29,8 @@ def verify(*, require_delivery=True, timeout=120):
         admin._token()
         stage = 'policy'
         admin.configure_audit_history()
+        stage = 'identity_permissions'
+        admin.configure_identity_administration()
         if not require_delivery:
             return
         stage = 'history'

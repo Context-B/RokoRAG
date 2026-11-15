@@ -981,6 +981,7 @@ def verify_keycloak_audit(docker: Docker, config: dict) -> None:
         'configuration': 'Required setup configuration or mounted secrets are unavailable.',
         'authentication': 'Cannot authenticate to Keycloak with the setup administrator.',
         'policy': 'Cannot configure or verify Keycloak audit history settings.',
+        'identity_permissions': 'Cannot configure or verify the separate Identity administration role.',
         'history': 'Cannot access Keycloak audit history or delivery receipts in PostgreSQL.',
         'probe': 'Cannot create or recover the Keycloak audit verification event.',
         'delivery': 'The audit forwarding worker did not confirm delivery to Native. Check Native diagnostics.',

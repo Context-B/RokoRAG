@@ -274,13 +274,13 @@ class ClaudeConsoleTests(unittest.TestCase):
             self.assertEqual(client.post('/api/v1/chat/revoke', json={'provider': 'claude'}).status_code, 403)
             exchange.assert_not_called()
             headers = {'X-RokoRAG-Console-Session': 'session', 'X-RokoRAG-Console-CSRF': 'csrf'}
-            for roles, csrf in [(['reader'], 'csrf'), (['rokorag-admin'], 'wrong'), (['rokorag-admin'], '')]:
+            for roles, csrf in [(['reader'], 'csrf'), (['rokorag-pipeline-admin'], 'wrong'), (['rokorag-pipeline-admin'], '')]:
                 connection.execute.return_value.fetchone.return_value = (roles, hashlib.sha256(b'csrf').hexdigest())
                 denied = client.post('/api/v1/chat/revoke', json={'provider': 'claude'},
                                      headers={**headers, 'X-RokoRAG-Console-CSRF': csrf})
                 self.assertEqual(denied.status_code, 403)
                 exchange.assert_not_called()
-            connection.execute.return_value.fetchone.return_value = (['rokorag-admin'], hashlib.sha256(b'csrf').hexdigest())
+            connection.execute.return_value.fetchone.return_value = (['rokorag-pipeline-admin'], hashlib.sha256(b'csrf').hexdigest())
             exchange.return_value = {'revoked': True}
             self.assertEqual(client.post('/api/v1/chat/revoke', json={'provider': 'claude'}, headers=headers).status_code, 200)
             exchange.assert_called_once_with('POST', '/chat/claude/revoke', {}, limit=4096)

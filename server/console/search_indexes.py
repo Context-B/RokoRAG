@@ -26,7 +26,7 @@ def status(request: Request):
 async def configure(request: Request):
     import asyncio
     principal = getattr(request.state, 'principal', None)
-    if not principal or not principal.is_administrator:
+    if not principal or not principal.is_indexing_administrator:
         return HTMLResponse('Administrator sign-in is required.', status_code=403)
     async with request.form() as form:
         service = SearchIndexes(os.environ['DATABASE_URL'])

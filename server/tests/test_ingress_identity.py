@@ -77,7 +77,8 @@ class IngressIdentityTests(unittest.TestCase):
             flow.stack = {'services': {}}
             flow.docker = Mock()
             flow.facts.changes_required = True
-            with patch('scripts.deployment.ingress_manager.Manager', return_value=manager):
+            with patch('scripts.deployment.ingress_manager.Manager', return_value=manager), \
+                    patch('scripts.deployment.tde.verify_database'):
                 with self.assertRaisesRegex(ValueError, 'verification failed'):
                     flow.verification()
                 self.assertEqual(manager.document('setup-identity'), {'pending': True})

@@ -6,6 +6,7 @@ import hashlib
 import hmac
 
 import psycopg
+from shared.permissions import PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE
 from fastapi import HTTPException, Request
 
 from app.core.config import settings
@@ -15,28 +16,26 @@ from shared.audit_operations import record_sync
 
 
 def require_storage_administrator(request: Request) -> AuditContext:
-    return _require_administrator(request)
+    return _require_administrator(request, INDEXING_ADMIN_ROLE)
 
 
 def require_chat_administrator(request: Request) -> AuditContext:
-    return _require_administrator(request)
+    return _require_administrator(request, PIPELINE_ADMIN_ROLE)
 
 
-def _require_administrator(request: Request) -> AuditContext:
-    if hasattr(request.state, 'audit_context'):
-        return request.state.audit_context
+def _require_administrator(request: Request, role: str) -> AuditContext:
     session = request.headers.get('x-rokorag-console-session', '')
     csrf = request.headers.get('x-rokorag-console-csrf', '')
     try:
         with psycopg.connect(settings.database_url, connect_timeout=5, options='-c statement_timeout=5000') as connection:
             row = connection.execute('SELECT roles, csrf_hash, identity_issuer, subject, username, audit_session_id FROM admin.console_sessions '
-                "WHERE session_hash = %s AND expires_at > now() AND last_seen_at > now()-interval '30 minutes'",
+                "WHERE session_hash = %s AND expires_at > now() AND last_seen_at > now()-interval '30 minutes' AND authorization_expires_at > now()",
                 (hashlib.sha256(session.encode()).hexdigest(),)).fetchone() if session else None
     except psycopg.Error:
         raise HTTPException(503, 'Administrator session verification is unavailable.') from None
-    if not row or 'rokorag-admin' not in row[0]:
+    if not row or role not in row[0]:
         record_sync(AuditContext.unavailable(), 'access.denied', 'denied', 'ADMINISTRATOR_REQUIRED', required=False)
-        raise HTTPException(403, 'A current RokoRAG administrator session is required.')
+        raise HTTPException(403, 'A current session with the required application role is required.')
     if request.method not in {'GET', 'HEAD'} and (not csrf or not hmac.compare_digest(row[1], hashlib.sha256(csrf.encode()).hexdigest())):
         context = AuditContext(str(row[2]), str(row[3]), str(row[4]), str(row[5]), str(uuid4()))
         record_sync(context, 'access.denied', 'denied', 'INVALID_REQUEST_TOKEN', required=False)

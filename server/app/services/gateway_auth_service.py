@@ -7,19 +7,27 @@ import os
 from dataclasses import dataclass
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request, HTTPRedirectHandler, build_opener
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def urlopen(request, timeout):
+    return build_opener(_NoRedirect).open(request, timeout=timeout)
 
 
 from app.core.config import settings
 
 
 AUTH_RESPONSE_HEADERS = (
-    "x-auth-request-user",
-    "x-auth-request-email",
-    "x-auth-request-preferred-username",
+    "Location",
+    "Cache-Control",
 )
 FORWARDED_REQUEST_HEADERS = (
-    "authorization",
+    "origin",
     "cookie",
     "x-forwarded-for",
     "x-forwarded-host",
@@ -63,10 +71,10 @@ class GatewayAuthService:
             settings.database_url,
             environment=settings.environment,
             shared_verifier_url=os.environ.get(
-                "OAUTH2_PROXY_AUTH_URL", "http://oauth2-proxy:4180/oauth2/auth"
+                "OAUTH2_PROXY_AUTH_URL", "http://console:8010/internal/tool-auth/shared"
             ),
             administrator_verifier_url=os.environ.get(
-                "SIGNOZ_AUTH_PROXY_URL", "http://signoz-authz:4180/oauth2/auth"
+                "SIGNOZ_AUTH_PROXY_URL", "http://console:8010/internal/tool-auth/administrator"
             ),
         )
 

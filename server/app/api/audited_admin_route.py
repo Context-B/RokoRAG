@@ -13,7 +13,9 @@ class AuditedAdminRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def handle(request: Request):
-            context = await run_in_threadpool(require_storage_administrator, request)
+            authorize = (require_chat_administrator if isinstance(self, AuditedIdentityRoute)
+                         or self.path.startswith('/indexing/docling/') else require_storage_administrator)
+            context = await run_in_threadpool(authorize, request)
             if request.method in {'GET', 'HEAD', 'OPTIONS'}:
                 return await handler(request)
             action = ('index.request' if self.path.startswith('/indexing') else

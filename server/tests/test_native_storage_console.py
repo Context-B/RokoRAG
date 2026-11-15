@@ -272,12 +272,12 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
             authorization.require_storage_administrator(request)
 
     def test_admin_and_csrf_required_for_mutations(self):
-        for roles, csrf in [(None, 'csrf'), (['reader'], 'csrf'), (['rokorag-admin'], 'wrong')]:
+        for roles, csrf in [(None, 'csrf'), (['reader'], 'csrf'), (['rokorag-indexing-admin'], 'wrong')]:
             with self.subTest(roles=roles, csrf=csrf), self.assertRaises(HTTPException) as error:
                 self.authorize(roles, csrf)
             self.assertEqual(error.exception.status_code, 403)
-        self.authorize(['rokorag-admin'])
-        self.authorize(['rokorag-admin'], '', method='GET')
+        self.authorize(['rokorag-indexing-admin'])
+        self.authorize(['rokorag-indexing-admin'], '', method='GET')
 
     def test_request_identity_is_forwarded_to_protected_apis(self):
         context = console_storage_headers.set({'X-RokoRAG-Console-Session': 'session'})

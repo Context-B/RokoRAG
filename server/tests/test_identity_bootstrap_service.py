@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -26,6 +28,10 @@ class _Repository:
 
     def get(self) -> IdentityBootstrapState:
         return self.state
+
+    def grant_initial_identity_administrator(self, keycloak, subject):
+        self.state = replace(self.state, initial_identity_subject=subject,
+                             identity_admin_granted_at=datetime.now(timezone.utc))
 
     def complete_after_verified_administrator(self) -> IdentityBootstrapState:
         if self.state.status not in {"awaiting_login_verification", "complete"}:
@@ -55,6 +61,9 @@ class _Repository:
                 else None
             ),
             last_error=str(values["last_error"]) if values.get("last_error") else None,
+            initial_identity_subject=self.state.initial_identity_subject,
+            identity_admin_granted_at=self.state.identity_admin_granted_at,
+            identity_admin_auto_assign=True,
         )
         return self.state
 
@@ -79,8 +88,9 @@ class _Keycloak:
         if self.failure:
             raise IdentityBootstrapError(self.failure)
 
-    def provision_local_administrator(self, values: LocalIdentityInput) -> None:
+    def provision_local_administrator(self, values: LocalIdentityInput) -> str:
         self.local_calls.append(values)
+        return 'initial-user-id'
 
     def provision_enterprise_oidc(self, values: EnterpriseOidcInput) -> str:
         self.enterprise_calls.append(values)
@@ -163,7 +173,7 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
             status="awaiting_login_verification", identity_mode="local"
         )
 
-        state = service.complete_after_verified_administrator()
+        state = service.complete_after_verified_administrator('initial-user-id')
 
         self.assertEqual(state.status, "complete")
         self.assertEqual(state.identity_mode, "local")
@@ -251,12 +261,14 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
                 (204, None),
                 (200, []),
                 (201, None),
+                (200, []),
+                (201, None),
             ]
         )
 
         client._ensure_console_client("https://console.example.test", "secret")
 
-        mapper_call = client._request.call_args_list[-1]
+        mapper_call = client._request.call_args_list[3]
         self.assertEqual(mapper_call.args[0], "POST")
         self.assertIn("/protocol-mappers/models", mapper_call.args[1])
         self.assertEqual(

@@ -52,11 +52,11 @@ class _Repository:
         if left != right:
             raise AssertionError(f"{left!r} != {right!r}")
 
-    def create_session(self, principal: Principal) -> tuple[str, str]:
+    def create_session(self, principal: Principal, refresh_token, authorization_expires_at) -> tuple[str, str]:
         self.session_principal = principal
         return "opaque-session", "csrf-token"
 
-    def get_principal(self, _session_token: str) -> Principal | None:
+    def get_principal(self, _session_token: str, refresh) -> Principal | None:
         return self.session_principal
 
     def csrf_is_valid(self, _session_token: str, csrf_token: str) -> bool:
@@ -106,7 +106,10 @@ class OidcAuthServiceTests(unittest.TestCase):
         if url.endswith("/certs"):
             return _Response(self.jwks)
         if url.endswith("/token"):
-            return _Response({"id_token": self.id_token})
+            claims = jwt.decode(self.id_token, options={'verify_signature': False})
+            claims.update(aud='rokorag-api', typ='Bearer', azp='rokorag-console', exp=claims['iat'] + 60)
+            access = jwt.encode(claims, self.private_key, algorithm='RS256', headers={'kid': 'test-key'})
+            return _Response({'id_token': self.id_token, 'access_token': access, 'refresh_token': 'server-only'})
         raise AssertionError(f"Unexpected URL: {url}")
 
     def signed_token(self, nonce: str, *, algorithm: str = "RS256", auth_time=None) -> str:
@@ -121,7 +124,7 @@ class OidcAuthServiceTests(unittest.TestCase):
                 "nonce": nonce,
                 "iat": now,
                 "exp": now + 300,
-                "realm_access": {"roles": ["rokorag-admin"]},
+                "realm_access": {"roles": ["rokorag-pipeline-admin"]},
                 **({'auth_time': auth_time} if auth_time is not None else {}),
             },
             self.private_key,
@@ -151,13 +154,13 @@ class OidcAuthServiceTests(unittest.TestCase):
             start.transaction_token, self.repository.login[1], "authorization-code"
         )
 
-        self.assertTrue(result.principal.is_administrator)
+        self.assertTrue(result.principal.is_pipeline_administrator)
         self.assertEqual(result.principal.username, "local.admin")
         self.assertEqual(result.session_token, "opaque-session")
         self.assertEqual(result.return_to, "/admin/ai")
 
     def test_verified_identity_does_not_create_a_console_session(self):
-        start = self.service.begin_login('/d/document', required_role='rokorag-admin')
+        start = self.service.begin_login('/d/document', required_role='rokorag-pipeline-admin')
         self.id_token = self.signed_token(self.repository.login[2])
         verified = self.service.verify_login(start.transaction_token, self.repository.login[1], 'code')
         self.assertEqual(verified.principal.subject, 'administrator-id')
@@ -226,10 +229,10 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.session_principal)
 
     def test_fresh_login_accepts_recent_authentication(self):
-        start = self.service.begin_login(require_fresh=True, required_role='rokorag-admin')
+        start = self.service.begin_login(require_fresh=True, required_role='rokorag-pipeline-admin')
         self.id_token = self.signed_token(self.repository.login[2], auth_time=int(time.time()))
         result = self.service.complete_login(start.transaction_token, self.repository.login[1], 'code')
-        self.assertTrue(result.principal.is_administrator)
+        self.assertTrue(result.principal.is_pipeline_administrator)
         self.assertIsNone(self.repository.login)
 
     def test_redirects_cannot_escape_to_another_host(self):

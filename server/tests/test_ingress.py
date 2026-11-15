@@ -100,6 +100,8 @@ class IngressTests(unittest.TestCase):
         console = stack['services']['console']
         self.assertEqual(console['environment']['KEYCLOAK_PUBLIC_URL'], 'https://rokorag.example.com/identity')
         self.assertIn('https-management@file', console['deploy']['labels']['traefik.http.routers.console-ui.middlewares'])
+        self.assertEqual(stack['services']['keycloak']['deploy']['labels']['traefik.http.routers.identity.middlewares'],
+                         'identity-prefix@file,identity-origin@file,rokorag-navigation@file')
         signoz = stack['services']['signoz']
         self.assertEqual(signoz['environment']['SIGNOZ_GLOBAL_EXTERNAL__URL'], 'https://rokorag.example.com/logs/')
         self.assertIn('rokorag-signoz-oidc@swarm', signoz['deploy']['labels']['traefik.http.routers.signoz-ui.middlewares'])
@@ -151,7 +153,7 @@ class IngressTests(unittest.TestCase):
         app.include_router(router)
         @app.middleware('http')
         async def principal(request, next):
-            request.state.principal = Mock(is_administrator=True)
+            request.state.principal = Mock(is_pipeline_administrator=True)
             return await next(request)
         client = TestClient(app)
         with patch('console.ingress.Path.read_text', return_value='private-proof'), patch('console.ingress.call', return_value={}) as call:

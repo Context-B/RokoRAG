@@ -13,6 +13,66 @@ from scripts.setup.administrator import ensure_administrator
 CONFIG = {'stack': 'customer', 'settings': {'CONSOLE_PUBLIC_URL': 'https://rag.example.test'}}
 
 
+@pytest.mark.parametrize('providers,users,expected', [
+    ([], [], 'empty'),
+    ([], [{'id': 'disabled', 'enabled': False}], 'existing'),
+    ([{'providerId': 'ldap'}], [], 'federated_empty'),
+])
+def test_recovery_inventory_counts_disabled_accounts_and_federation(providers, users, expected):
+    keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
+    keycloak._request = Mock(side_effect=[(200, {}), (200, []), (200, providers), (200, users)])
+    assert keycloak.local_recovery_inventory() == expected
+
+
+def test_empty_completed_local_install_offers_recovery_without_mutation():
+    service = Mock()
+    service.get_state.return_value = IdentityBootstrapState(status='complete', identity_mode='local')
+    service.keycloak.local_recovery_inventory.return_value = 'empty'
+    assert provision(service, 'status')['status'] == 'local_recovery_required'
+    service.recover_empty_local.assert_not_called()
+    service.repository.begin_local_recovery.assert_not_called()
+
+
+def test_failed_inventory_is_not_an_empty_realm():
+    service = Mock()
+    service.keycloak.local_recovery_inventory.side_effect = RuntimeError('private response')
+    assert provision(service, 'status') == {'status': 'identity_lookup_failed'}
+    service.recover_empty_local.assert_not_called()
+
+
+def test_recovery_does_not_adopt_an_unrelated_account_with_the_same_username():
+    keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
+    keycloak._request = Mock(return_value=(200, [{'id': 'unrelated', 'username': 'admin'}]))
+    with pytest.raises(IdentityBootstrapError, match='another account'):
+        keycloak.recovery_account_subject({'username': 'admin', 'marker': 'pending-recovery'})
+
+
+def test_recovery_rechecks_eligibility_before_changing_the_grant_record():
+    from console.services.identity_bootstrap_service import IdentityBootstrapService
+    repository, keycloak = Mock(), Mock()
+    repository.get.return_value = IdentityBootstrapState(status='complete', identity_mode='local')
+    keycloak.local_recovery_inventory.return_value = 'existing'
+    service = IdentityBootstrapService(repository, keycloak, environment='development',
+                                       console_public_url='http://localhost:9999', console_client_secret='test')
+    with pytest.raises(IdentityBootstrapError, match='no longer eligible'):
+        service.recover_empty_local(LocalIdentityInput('admin', 'admin@example.test', 'long-test-password'))
+    repository.begin_local_recovery.assert_not_called()
+
+
+def test_recovery_requires_interactive_credentials():
+    with pytest.raises(ValueError, match='interactively'):
+        ensure_administrator(engine('local_recovery_required', 'local'), CONFIG, unattended=True)
+
+
+@pytest.mark.parametrize('mode,inventory', [('enterprise_oidc', 'empty'), ('local', 'federated')])
+def test_saved_or_live_federation_blocks_recovery(mode, inventory):
+    service = Mock()
+    service.get_state.return_value = IdentityBootstrapState(status='complete', identity_mode=mode)
+    service.keycloak.local_recovery_inventory.return_value = inventory
+    assert provision(service, 'create', {})['status'] == 'federation_repair_required'
+    service.recover_empty_local.assert_not_called()
+
+
 def engine(status='required', mode=None):
     docker = Mock()
     docker.run.side_effect = ['abc123\n', json.dumps({'status': status, 'identity_mode': mode}),
@@ -62,7 +122,8 @@ def test_unattended_new_install_requires_interactive_setup():
 
 def test_server_side_recheck_preserves_account_if_another_setup_finished():
     service = Mock()
-    service.get_state.return_value = IdentityBootstrapState(status='awaiting_login_verification', identity_mode='local')
+    service.get_state.return_value = IdentityBootstrapState(status='awaiting_login_verification', identity_mode='local',
+                                                          identity_admin_auto_assign=True)
     result = provision(service, 'create', {'username': 'new', 'email': 'new@example.test', 'password': 'different'})
     assert result['status'] == 'awaiting_login_verification'
     service.configure_local.assert_not_called()

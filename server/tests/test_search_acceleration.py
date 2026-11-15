@@ -209,7 +209,7 @@ def test_console_controls_require_administrator():
     app=FastAPI()
     @app.middleware('http')
     async def identity(request: Request, call_next):
-        request.state.principal=SimpleNamespace(is_administrator=request.headers.get('X-Test-Admin')=='true')
+        request.state.principal=SimpleNamespace(is_pipeline_administrator=request.headers.get('X-Test-Admin')=='true')
         return await call_next(request)
     app.include_router(router)
     with patch.dict(os.environ,{'DATABASE_URL':'test'}), patch('console.search_indexes.SearchIndexes') as service:

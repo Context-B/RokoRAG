@@ -617,11 +617,17 @@ async def storage_request_identity(request: Request, call_next: Any) -> Any:
         console_storage_headers.reset(token)
 
 
+from shared.permissions import console_access_allowed
+from console.services.oidc_auth_service import OidcUnavailableError
+
+
 @app.middleware("http")
 async def require_identity_setup(request: Request, call_next: Any) -> Any:
     request.state.principal = None
     request.state.csrf_token = ""
     path = request.url.path
+    if path.startswith('/internal/tool-auth/'):
+        return await asyncio.to_thread(authorize_tool, request, path.rsplit('/', 1)[-1])
     if path == '/internal/backups-auth':
         from console.backups import authorize
         return authorize(request)
@@ -645,7 +651,9 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
     session_token = request.cookies.get("rokorag_console_session", "")
     try:
         auth = oidc_auth_service()
-        principal = auth.authenticate(session_token)
+        principal = await asyncio.to_thread(auth.authenticate, session_token)
+    except OidcUnavailableError:
+        return PlainTextResponse('Sign-in verification is temporarily unavailable. Please try again.', status_code=503)
     except OidcAuthError:
         principal = None
     if principal is None:
@@ -653,10 +661,10 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
         if request.headers.get('hx-request') == 'true':
             return PlainTextResponse('', headers={'HX-Redirect': f'/auth/login?return_to={return_to}', 'Cache-Control': 'no-store'})
         return RedirectResponse(f"/auth/login?return_to={return_to}", status_code=303)
-    if not principal.is_administrator and path != '/auth/logout':
-        await record_audit(AuditContext.from_principal(principal), 'access.denied', 'denied', 'ADMINISTRATOR_REQUIRED', required=False)
+    if not console_access_allowed(principal, request.method, path) and path != '/auth/logout':
+        await record_audit(AuditContext.from_principal(principal), 'access.denied', 'denied', 'ROLE_REQUIRED', required=False)
         return templates.TemplateResponse(request=request, name='auth/access_error.html', status_code=403,
-            context=dict(title='Administrator access required', error='This account cannot manage RokoRAG. Sign in with an administrator account or ask your administrator for access.',
+            context=dict(title='Permission required', error='This account does not have the role required for this operation. Ask your Identity administrator for access.',
                          action_url='/auth/logout', action_label='Change account'),
             headers={'Cache-Control': 'no-store', 'X-RokoRAG-Console-Error': 'true'})
 
@@ -718,14 +726,15 @@ async def login_callback(request: Request) -> Any:
     transaction = request.cookies.get("rokorag_oidc_transaction", "")
     try:
         result = await asyncio.to_thread(oidc_auth_service().complete_login, transaction, state, code)
-        if not result.principal.is_administrator:
-            oidc_auth_service().logout(result.session_token)
-            raise OidcAuthError(
-                "The signed-in account does not have the RokoRAG administrator role."
-            )
         bootstrap = identity_bootstrap_service().get_state()
         if bootstrap.status == "awaiting_login_verification":
-            identity_bootstrap_service().complete_after_verified_administrator()
+            if not result.principal.is_pipeline_administrator:
+                oidc_auth_service().logout(result.session_token)
+                raise OidcAuthError("Sign in with the selected initial administrator to finish setup.")
+            completed = identity_bootstrap_service().complete_after_verified_administrator(result.principal.subject)
+            if (completed.identity_admin_granted_at and completed.initial_identity_subject == result.principal.subject
+                    and not bootstrap.identity_admin_granted_at):
+                oidc_auth_service().repository.record_initial_identity_grant(result.session_token, result.principal.subject)
     except (OidcAuthError, IdentityBootstrapError) as exc:
         await record_audit(AuditContext("", "", "", "", str(uuid4()), "unknown"), "session.login", "failed", "LOGIN_REJECTED", required=False)
         return templates.TemplateResponse(
@@ -767,7 +776,7 @@ async def logout(request: Request) -> Any:
         auth = oidc_auth_service()
         if not auth.csrf_is_valid(session_token, csrf_token):
             return PlainTextResponse("The Console request token is invalid.", status_code=403)
-        principal = auth.authenticate(session_token)
+        principal = await asyncio.to_thread(auth.authenticate, session_token)
         destination = auth.logout(session_token)
         if principal is not None:
             await record_audit(AuditContext.from_principal(principal), "session.logout", "succeeded", "COMPLETED", required=False)
@@ -795,12 +804,15 @@ def confirm_logout(request: Request) -> HTMLResponse:
 def index(request: Request) -> HTMLResponse:
     try:
         setup_steps, setup_error = setup_checklist_service().remaining_steps(), ''
+        setup_steps = [step for step in setup_steps if console_access_allowed(request.state.principal, 'GET', step.href.split('?')[0])]
     except SetupChecklistError as error:
         setup_steps, setup_error = [], str(error)
     return templates.TemplateResponse(
         request=request,
         name="admin/dashboard.html",
         context={"service_links": NavigationService.from_environment().links(
+            identity_administrator=bool(request.state.principal and request.state.principal.is_identity_administrator),
+            pipeline_administrator=bool(request.state.principal and request.state.principal.is_pipeline_administrator),
             no_auth=identity_bootstrap_service().get_state().identity_mode == "no_auth"),
                  "setup_steps": setup_steps, "setup_error": setup_error},
     )
@@ -2092,3 +2104,46 @@ def delete_model(request: Request, model_id: str) -> HTMLResponse:
     )
     response.headers["HX-Trigger"] = "modelsChanged"
     return response
+
+
+def authorize_tool(request: Request, policy: str):
+    from urllib.parse import urlsplit
+    from shared.tool_permissions import request_path, signoz_read_allowed, signoz_write_allowed
+    from shared.public_urls import from_environment
+    if policy not in {'shared', 'administrator'}:
+        return PlainTextResponse('Unknown tool policy.', status_code=403)
+    auth = oidc_auth_service()
+    try:
+        principal = auth.authenticate(request.cookies.get('rokorag_console_session', ''))
+    except OidcUnavailableError:
+        return PlainTextResponse('Sign-in verification is temporarily unavailable.', status_code=503)
+    except OidcAuthError:
+        principal = None
+    if principal is None:
+        return RedirectResponse(console_public_url().rstrip('/') + '/auth/login', status_code=303)
+    path = request_path(request.headers.get('x-forwarded-uri', ''))
+    method = request.headers.get('x-forwarded-method', '')
+    if path is None:
+        return PlainTextResponse('Invalid tool request.', status_code=403)
+    if policy == 'administrator':
+        public = urlsplit(from_environment('SIGNOZ_PUBLIC_URL'))
+        # Public HTTPS routing preserves the /logs prefix in forwarded headers.
+        prefix = public.path.rstrip('/')
+        if prefix:
+            if path != prefix and not path.startswith(prefix + '/'):
+                return PlainTextResponse('Invalid tool path.', status_code=403)
+            path = path[len(prefix):] or '/'
+        allowed = signoz_read_allowed(method, path)
+        if not allowed and principal.is_pipeline_administrator and signoz_write_allowed(method, path):
+            expected_origin = public.scheme + '://' + public.netloc
+            allowed = request.headers.get('origin') == expected_origin
+    else:
+        if path.startswith('/gateway/'):
+            path = path[len('/gateway'):]
+        allowed = method in {'GET', 'HEAD'} and (path == '/dashboard/' or path.startswith('/dashboard/')
+            or path in {'/api/overview', '/api/rawdata', '/api/version', '/api/entrypoints',
+                        '/api/http/routers', '/api/http/services', '/api/http/middlewares',
+                        '/api/tcp/routers', '/api/tcp/services', '/api/udp/routers', '/api/udp/services'})
+    if not allowed:
+        return PlainTextResponse('This account cannot perform this tool operation.', status_code=403)
+    return PlainTextResponse('', status_code=200, headers={'Cache-Control': 'no-store'})

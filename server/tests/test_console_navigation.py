@@ -31,7 +31,7 @@ class NavigationServiceTests(unittest.TestCase):
                 **PUBLIC_URLS, 'SIGNOZ_PUBLIC_URL': 'https://rokorag.example.com' + suffix,
                 'ROKORAG_OBSERVABILITY_ENABLED': 'true',
             }, clear=True):
-                links = {link.key:link for link in NavigationService().links()}
+                links = {link.key:link for link in NavigationService().links(pipeline_administrator=True)}
                 expected = 'https://rokorag.example.com/logs/'
                 self.assertEqual(links['signoz'].url, expected)
                 response = signoz_ui(MagicMock())
@@ -40,7 +40,7 @@ class NavigationServiceTests(unittest.TestCase):
 
     def test_no_auth_link_uses_development_session_entry(self):
         with patch.dict('os.environ', PUBLIC_URLS, clear=True):
-            links = {link.key:link for link in NavigationService().links(no_auth=True)}
+            links = {link.key:link for link in NavigationService().links(no_auth=True, pipeline_administrator=True)}
         self.assertEqual(links['litellm'].url, '/admin/ai?tab=models')
         self.assertNotIn('Keycloak', links['traefik'].authentication)
 
@@ -55,7 +55,7 @@ class NavigationServiceTests(unittest.TestCase):
             },
             clear=True,
         ):
-            links = NavigationService.from_environment().links()
+            links = NavigationService.from_environment().links(identity_administrator=True, pipeline_administrator=True)
 
         by_key = {link.key: link for link in links}
         self.assertEqual(
@@ -63,13 +63,13 @@ class NavigationServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             by_key["keycloak"].url,
-            "https://identity.example.test/admin/master/console/",
+            "https://identity.example.test/admin/rokorag/console/",
         )
         self.assertTrue(by_key["keycloak"].authentication_ready)
         self.assertTrue(by_key["signoz"].authentication_ready)
         self.assertEqual(
             by_key["signoz"].authentication,
-            "Administrator-only shared Keycloak SSO",
+            "Shared sign-in; read-only logs and telemetry",
         )
         self.assertTrue(by_key["litellm"].authentication_ready)
         self.assertTrue(by_key["traefik"].authentication_ready)
@@ -82,12 +82,12 @@ class NavigationServiceTests(unittest.TestCase):
             with self.subTest(variable=variable), patch.dict(
                 'os.environ', {**PUBLIC_URLS, variable: 'javascript:alert(1)'}, clear=True
             ), self.assertRaises(ValueError):
-                NavigationService().links()
+                NavigationService().links(pipeline_administrator=True)
 
     def test_litellm_links_to_the_administrative_ui(self) -> None:
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
             by_key = {
-                link.key: link for link in NavigationService.from_environment().links()
+                link.key: link for link in NavigationService.from_environment().links(pipeline_administrator=True)
             }
 
         self.assertEqual(
@@ -104,6 +104,10 @@ class DashboardTemplateTests(unittest.TestCase):
             autoescape=select_autoescape(("html",)),
         )
 
+        from types import SimpleNamespace
+        self.environment.globals['request'] = SimpleNamespace(state=SimpleNamespace(csrf_token='',
+            principal=SimpleNamespace(is_pipeline_administrator=True, is_indexing_administrator=True)))
+
     def test_watched_folders_opens_without_contacting_native(self):
         with patch('console.main.watched_folder_guidance', side_effect=AssertionError('Source discovery blocks on Native')), \
                 patch('console.main.storage_connection_context', side_effect=AssertionError('Native unavailable')), \
@@ -118,7 +122,7 @@ class DashboardTemplateTests(unittest.TestCase):
 
     def test_dashboard_links_every_human_facing_service(self) -> None:
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
-            links = NavigationService().links()
+            links = NavigationService().links(pipeline_administrator=True, identity_administrator=True)
         self.environment.globals["service_links"] = links
 
         rendered = self.environment.get_template("admin/dashboard.html").render(
@@ -135,7 +139,7 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn(">Planned</span>", rendered)
         self.assertIn("Platform services", rendered)
         self.assertLess(rendered.index("Watched folders"), rendered.index("Pipeline Config"))
-        self.assertEqual(rendered.count('target="_blank"'), len(links))
+        self.assertNotIn('target="_blank"', rendered)
         for link in links:
             self.assertIn(link.name, rendered)
             self.assertIn(link.url, rendered)
@@ -153,7 +157,7 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertIn('id="setup-checklist-dialog"', rendered)
         for step in steps:
             self.assertIn(f'href="{step.href}"', rendered)
-        self.assertEqual(rendered.count('Optional'), 1)
+        self.assertEqual(rendered.count('Optional</span>'), 1)
 
         completed = self.environment.get_template('admin/dashboard.html').render(
             service_links=[], setup_steps=[], setup_error='')
@@ -193,43 +197,8 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn('position:relative;z-index:2147483647', dynamic_config)
         self.assertIn('<a href="{{ env "CONSOLE_PUBLIC_URL" }}/"', dynamic_config)
         self.assertIn('>RokoRAG Console</a>', dynamic_config)
-        self.assertIn('>Dashboard</a>', dynamic_config)
-        self.assertIn('>Pipeline Config</a>', dynamic_config)
-        self.assertIn('>Watched Folders</a>', dynamic_config)
-        self.assertIn('>Index Checker</a>', dynamic_config)
-        self.assertLess(
-            dynamic_config.index('>Dashboard</a>'),
-            dynamic_config.index('>Watched Folders</a>'),
-        )
-        self.assertLess(
-            dynamic_config.index('>Watched Folders</a>'),
-            dynamic_config.index('>Index Checker</a>'),
-        )
-        self.assertLess(
-            dynamic_config.index('>Index Checker</a>'),
-            dynamic_config.index('>Pipeline Config</a>'),
-        )
-        self.assertNotIn('>Temporal</a>', dynamic_config)
-        self.assertIn('>Logs</a>', dynamic_config)
-        self.assertIn('>Bifrost models</a>', dynamic_config)
-        self.assertIn('{{ env "CONSOLE_PUBLIC_URL" }}/services/litellm', dynamic_config)
-        self.assertNotIn('/sso/key/generate', dynamic_config)
-        self.assertIn('>Identity</a>', dynamic_config)
-        self.assertIn('>Gateway</a>', dynamic_config)
-        self.assertIn("--rokorag-gateway-display-true:inline", dynamic_config)
-        self.assertIn(
-            'display:var(--rokorag-gateway-display-{{ env "TRAEFIK_DASHBOARD_ENABLED" }},none)',
-            dynamic_config,
-        )
-        self.assertIn('>Sign out</a>', dynamic_config)
-        self.assertLess(
-            dynamic_config.index('>Gateway</a>'),
-            dynamic_config.index('>Identity</a>'),
-        )
-        self.assertLess(
-            dynamic_config.index('>Identity</a>'),
-            dynamic_config.index('>Sign out</a>'),
-        )
+        self.assertNotIn('>Pipeline Config</a>', dynamic_config)
+        self.assertNotIn('>Identity</a>', dynamic_config)
         self.assertNotIn("<script", dynamic_config.casefold())
 
 
@@ -253,9 +222,9 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertIn('SIGNOZ_IDENTN_APIKEY_ENABLED: "false"', signoz_compose)
         self.assertIn('SIGNOZ_USER_ROOT_ENABLED: "true"', signoz_compose)
         self.assertIn("  signoz-authz:", app_compose)
-        self.assertIn("OAUTH2_PROXY_ALLOWED_ROLES: rokorag-admin", app_compose)
+        self.assertNotIn("OAUTH2_PROXY_ALLOWED_ROLES", app_compose)
         self.assertIn(
-            "rokorag-signoz-oidc.chain.middlewares=rokorag-oidc-errors,rokorag-signoz-auth",
+            "rokorag-signoz-oidc.chain.middlewares=rokorag-tool-headers@file,rokorag-signoz-auth",
             app_compose,
         )
         self.assertIn(

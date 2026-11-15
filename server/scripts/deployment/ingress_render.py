@@ -114,7 +114,7 @@ def configure(config, stack, assets):
     # Keycloak keeps its internal paths. Its public hostname includes the context
     # path; the proxy strips only that prefix and supplies the public scheme.
     labels = services['keycloak']['deploy']['labels']
-    labels['traefik.http.routers.identity.middlewares'] = 'identity-prefix@file,identity-origin@file'
+    labels['traefik.http.routers.identity.middlewares'] = 'identity-prefix@file,identity-origin@file,rokorag-navigation@file'
     services['keycloak']['environment']['KC_PROXY_HEADERS'] = 'xforwarded'
     services['keycloak']['environment']['KC_HTTP_ENABLED'] = 'true'
     labels = services['console']['deploy']['labels']

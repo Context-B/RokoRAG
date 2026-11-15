@@ -136,7 +136,7 @@ and revocation fail visibly rather than returning a misleading empty source list
 
 The Console forwards its session and CSRF token in request-local backend headers.
 Before using the controller identity, the backend verifies the unexpired session
-and `rokorag-admin` role in `admin.console_sessions`; mutations also require the
+and `rokorag-indexing-admin` role in `admin.console_sessions`; mutations also require the
 stored CSRF verifier to match. Development and test deployments cannot bypass
 these checks with `no_auth`. Credentials are not forwarded
 to unrelated backend operations. Session-validation failures fail closed.

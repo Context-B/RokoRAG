@@ -28,7 +28,7 @@ def secure_management(request):
 @router.post('/admin/https')
 async def https_settings(request: Request):
     principal = getattr(request.state, 'principal', None)
-    if not principal or not principal.is_administrator:
+    if not principal or not principal.is_pipeline_administrator:
         return PlainTextResponse('Administrator sign-in is required. Use the host CLI before identity setup.', status_code=403)
     error, message, state = '', '', {}
     try:

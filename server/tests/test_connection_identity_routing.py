@@ -76,7 +76,8 @@ def test_keycloak_reconciliation_removes_only_fixed_frontend_attribute():
     client = KeycloakAdminClient('http://keycloak:8080', 'admin', 'secret')
     with patch.object(client, '_request', side_effect=[
         (200, {'attributes': {'frontendUrl': 'https://old.example.test/identity', 'other': 'retained'}}),
-        (204, None)]) as request, patch.object(client, '_ensure_console_client'), patch.object(client, 'configure_audit_history'):
+        (204, None)]) as request, patch.object(client, '_ensure_console_client'), patch.object(client, 'configure_audit_history'), \
+            patch.object(client, 'configure_identity_administration'):
         client.provision_base_realm('https://server.example.test', 'client-secret')
     assert request.call_args.args[2] == {'attributes': {'other': 'retained'}}
 
