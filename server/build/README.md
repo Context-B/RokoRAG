@@ -31,6 +31,11 @@ ignored by Git.
 Both artifacts include matching compatibility/source metadata and independent
 file/archive checksums. Embedded images go only in the Docker artifact.
 
+Builds print elapsed seconds for each major stage and a final timing summary,
+including on failure. Image export, archive verification, and archive checksumming
+are measured separately. Total elapsed time also includes preparation and temporary
+file cleanup, so it may exceed the sum of the listed stages. Plan output is unchanged.
+
 ## Build locally
 
 List all options with one short description per line without starting a build:

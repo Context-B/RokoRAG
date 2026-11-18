@@ -1,5 +1,6 @@
 """Coordinate both repositories into one release. Never called by installation."""
 import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
 import io
 import json
@@ -23,6 +24,32 @@ from scripts.deployment.release_artifacts import catalog, fingerprint, PLATFORM,
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_registry import start_registry
 from image_archive import validate_archive
+
+
+class BuildTimings:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.stages = []
+
+    @contextmanager
+    def stage(self, name):
+        print(f'Build stage: {name}', file=sys.stderr, flush=True)
+        started = time.monotonic()
+        status = 'FAILED'
+        try:
+            yield
+            status = 'done'
+        finally:
+            elapsed = time.monotonic() - started
+            self.stages.append((name, elapsed, status))
+            print(f'Build stage: {name} — {elapsed:.1f}s ({status})', file=sys.stderr, flush=True)
+
+    def summary(self):
+        print('\nBuild timing summary:', file=sys.stderr)
+        for name, elapsed, status in self.stages:
+            print(f'  {elapsed:8.1f}s  {name} ({status})', file=sys.stderr)
+        print(f'  {time.monotonic() - self.started:8.1f}s  Total elapsed (including preparation and cleanup)',
+              file=sys.stderr, flush=True)
 
 
 def run(command, *, cwd=None, capture=False, env=None, input=None):
@@ -277,7 +304,8 @@ def build_images(tree, recipes, docker, namespace, version, launcher, *, bundle_
     return images
 
 
-def bundle_local_images(payload, images, docker):
+def bundle_local_images(payload, images, docker, timings=None):
+    stage = timings.stage if timings else lambda name: nullcontext()
     references = sorted({item['reference'] for variants in images.values()
                          for item in variants.values() if 'imageId' in item})
     if not references:
@@ -288,7 +316,8 @@ def bundle_local_images(payload, images, docker):
     for reference in references:
         verify_image(docker, reference)
     try:
-        docker('image', 'save', '--platform', PLATFORM, '--output', docker.path(archive), *references)
+        with stage('Export Docker images'):
+            docker('image', 'save', '--platform', PLATFORM, '--output', docker.path(archive), *references)
     except subprocess.CalledProcessError as error:
         sources = ', '.join(f'{name}/{choice}: {item.get("sourceReference", item["reference"])}'
                             for name, variants in images.items() for choice, item in variants.items())
@@ -298,15 +327,18 @@ def bundle_local_images(payload, images, docker):
     print('Verifying exported image configurations and layers (SHA-256); this reads the archive once...', flush=True)
     # The archive is authoritative for the identity installed by `docker load`.
     # Older inspectors can report the parent index even for a platform export.
-    validate_archive(archive, images, resolve_identities=True)
+    with stage('Verify Docker image archive'):
+        validate_archive(archive, images, resolve_identities=True)
     gateway = images.get('native-gateway', {}).get('default')
-    metadata = {'path': 'images/local-images.tar', 'sha256': file_checksum(archive), 'references': references}
+    with stage('Checksum Docker image archive'):
+        metadata = {'path': 'images/local-images.tar', 'sha256': file_checksum(archive), 'references': references}
     if gateway and gateway['reference'] in references:
         # The small bootstrap gateway must be testable without importing every image.
         bootstrap = payload / 'images/native-gateway.tar'
-        docker('image', 'save', '--platform', PLATFORM, '--output', docker.path(bootstrap), gateway['reference'])
-        validate_archive(bootstrap, {'native-gateway': {'default': gateway}})
-        metadata['gateway'] = {'path': 'images/native-gateway.tar', 'sha256': file_checksum(bootstrap)}
+        with stage('Export and verify bootstrap gateway'):
+            docker('image', 'save', '--platform', PLATFORM, '--output', docker.path(bootstrap), gateway['reference'])
+            validate_archive(bootstrap, {'native-gateway': {'default': gateway}})
+            metadata['gateway'] = {'path': 'images/native-gateway.tar', 'sha256': file_checksum(bootstrap)}
     return metadata
 
 
@@ -484,6 +516,16 @@ def validate_migration_markers(tree):
 
 
 def build_release(args):
+    timings = BuildTimings() if args.publish and not args.plan else None
+    try:
+        return _build_release(args, timings)
+    finally:
+        if timings:
+            timings.summary()
+
+
+def _build_release(args, timings):
+    stage = timings.stage if timings else lambda name: nullcontext()
     output_directory = getattr(args, 'output_directory', None) or ROOT / 'build/dist'
     native_only = getattr(args, 'native_only', False)
     prepare_release = getattr(args, 'prepare_release', False)
@@ -509,14 +551,15 @@ def build_release(args):
         work = Path(temporary)
         tree, native = work / 'app', work / 'native-source'
         snapshots = None
-        if getattr(args, 'working_tree', False):
-            print('Development build: using current files from both repositories, including uncommitted changes. '
-                  'Git-ignored files are excluded. Use -committed for a commit-only build.', file=sys.stderr)
-            snapshots = {'application': working_tree_snapshot(ROOT, tree),
-                         'native': working_tree_snapshot(native_repo, native)}
-        else:
-            checkout(ROOT, app_revision, tree)
-            checkout(native_repo, native_revision, native)
+        with stage('Snapshot application and Native sources'):
+            if getattr(args, 'working_tree', False):
+                print('Development build: using current files from both repositories, including uncommitted changes. '
+                      'Git-ignored files are excluded. Use -committed for a commit-only build.', file=sys.stderr)
+                snapshots = {'application': working_tree_snapshot(ROOT, tree),
+                             'native': working_tree_snapshot(native_repo, native)}
+            else:
+                checkout(ROOT, app_revision, tree)
+                checkout(native_repo, native_revision, native)
         if not native_only:
             validate_migration_markers(tree)
         recipes = {} if native_only else catalog(tree)
@@ -556,13 +599,16 @@ def build_release(args):
         elif namespace is None and not native_only:
             if not (tree / 'scripts/deployment/registry_trust.py').is_file():
                 raise ValueError('Commit development registry trust support before packaging this application revision.')
-            namespace, development_registry = start_registry(docker, config)
-        run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release'], cwd=native)
+            with stage('Prepare development registry'):
+                namespace, development_registry = start_registry(docker, config)
+        with stage('Native build and tests'):
+            run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release'], cwd=native)
         native_output = work / 'native-publish'
-        run(['dotnet', 'publish', 'src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj', '-c', 'Release',
-             '-r', 'win-x64', '--self-contained', 'false', '-p:PublishSingleFile=false',
-             '-p:PublishTrimmed=false', '-p:DebugType=None',
-             '-o', native_output], cwd=native)
+        with stage('Publish Native'):
+            run(['dotnet', 'publish', 'src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj', '-c', 'Release',
+                 '-r', 'win-x64', '--self-contained', 'false', '-p:PublishSingleFile=false',
+                 '-p:PublishTrimmed=false', '-p:DebugType=None',
+                 '-o', native_output], cwd=native)
         if any(not (native_output / name).is_file() for name in (
                 'RokoRAG.Agent.Host.exe', 'RokoRAG.Agent.Host.dll',
                 'RokoRAG.Agent.Host.deps.json', 'RokoRAG.Agent.Host.runtimeconfig.json')):
@@ -574,15 +620,20 @@ def build_release(args):
                 snapshots['desktop'] = working_tree_snapshot(ROOT.parent / 'clients/claude-desktop', desktop)
             else:
                 checkout(ROOT.parent / 'clients/claude-desktop', app_revision, desktop)
-            build_desktop_extension(desktop, tree)
-            launcher = build_launcher(tree)
-            test_launcher(tree, docker, recipes)
-            images = build_images(tree, recipes, docker, namespace, args.version, launcher,
-                                  bundle_images=bundled, bundle_own_images=own_images or prepare_release)
+            with stage('Build desktop extensions'):
+                build_desktop_extension(desktop, tree)
+            with stage('Build secret launcher'):
+                launcher = build_launcher(tree)
+            with stage('Test secret launcher'):
+                test_launcher(tree, docker, recipes)
+            with stage('Build, pull and publish Docker images'):
+                images = build_images(tree, recipes, docker, namespace, args.version, launcher,
+                                      bundle_images=bundled, bundle_own_images=own_images or prepare_release)
         if set(images) != set(recipes) or any(set(images[name]) != set(variants) for name, variants in recipes.items()):
             raise ValueError('Release image catalog is incomplete.')
         payload = work / 'payload'
-        stage_payload(tree, native_output, payload)
+        with stage('Stage installer payload'):
+            stage_payload(tree, native_output, payload)
         shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')
         shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
         native_payload = work / 'native-payload'
@@ -601,7 +652,7 @@ def build_release(args):
         if development_registry:
             manifest['developmentRegistry'] = development_registry
         if bundled or own_images:
-            manifest['imageArchive'] = bundle_local_images(payload, images, docker)
+            manifest['imageArchive'] = bundle_local_images(payload, images, docker, timings)
         manifest['sourceMode'] = 'working-tree' if snapshots else 'committed'
         if snapshots:
             manifest['sourceSnapshots'] = snapshots
@@ -609,9 +660,11 @@ def build_release(args):
                            if key not in {'imageArchive', 'developmentRegistry', 'images'}}
         native_manifest.update(artifact='native', images={})
         manifest['artifact'] = 'docker'
-        print(package(native_payload, output_directory, args.version, native_manifest))
+        with stage('Package and checksum Native ZIP'):
+            print(package(native_payload, output_directory, args.version, native_manifest))
         if not native_only:
-            print(package(payload, output_directory, args.version, manifest))
+            with stage('Package and checksum Docker TAR'):
+                print(package(payload, output_directory, args.version, manifest))
 
 
 def main():
