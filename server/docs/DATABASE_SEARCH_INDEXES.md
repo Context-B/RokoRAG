@@ -44,7 +44,7 @@ version, embedding space and dimension count:
 Original vectors remain unchanged. Candidates are ranked using those original
 vectors before results are returned. HNSW uses `m=16`, `ef_construction=64`,
 `ef_search=200`, strict iterative scanning and a 20,000-tuple scan limit. It is
-approximate: it can miss a closer result. **Use exact search** is an administrator
+approximate: it can miss a closer result. **Use exact k-NN search** is an administrator
 diagnostic override, saved with **Save search mode**.
 
 Both paths filter to the current document generation, active folders and nonempty

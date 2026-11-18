@@ -5,7 +5,7 @@
 {% if database %}
 <form hx-post="/admin/indexing/database-indexes" hx-target="#database-indexes" onchange="this.dataset.dirty='true'">
   <input type="hidden" name="action" value="mode">
-  <label><input type="checkbox" name="exact" {% if database.exact_only %}checked{% endif %}> Use exact search (diagnostic override)</label>
+  <label><input type="checkbox" name="exact" {% if database.exact_only %}checked{% endif %}> Use exact k-NN search (diagnostic override)</label>
   <button class="rounded border px-3 py-1">Save search mode</button>
 </form>
 <table class="w-full text-sm"><thead><tr><th>Purpose / model</th><th>State</th><th>Size</th><th>Build progress</th></tr></thead><tbody>
