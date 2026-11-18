@@ -13,6 +13,61 @@ from scripts.setup.administrator import ensure_administrator
 CONFIG = {'stack': 'customer', 'settings': {'CONSOLE_PUBLIC_URL': 'https://rag.example.test'}}
 
 
+@pytest.mark.parametrize('offline,fail_job', [(False, False), (True, False), (True, True)])
+def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkeypatch, offline, fail_job):
+    from scripts.setup.administrator import recovery_command
+    from scripts.deployment import docker_operations as ops
+    calls = []
+    def run(*args, **kwargs):
+        calls.append((args, kwargs))
+        if args[:2] == ('service', 'inspect'):
+            return json.dumps([{'Spec': {'Mode': {'Replicated': {'Replicas': 1}}, 'TaskTemplate': {
+                'ContainerSpec': {'Image': 'test/keycloak', 'Env': ['KC_DB=postgres'], 'Secrets': []},
+                'Networks': [{'Target': 'private-network'}]}}}])
+        if args[:2] == ('service', 'ps'):
+            return 'Shutdown' if args[2] == 'customer_keycloak' else ('Failed' if fail_job else 'Complete')
+        if args[:2] == ('service', 'rm') and fail_job:
+            raise RuntimeError('Simulated removal failure')
+        if args[0] == 'ps':
+            return 'console-container'
+        if args[0] == 'exec':
+            return json.dumps({'status': 'advanced_repaired'})
+        return ''
+    monkeypatch.setattr('builtins.input', lambda _: 'yes')
+    monkeypatch.setattr(ops, 'load_configuration', lambda _: CONFIG)
+    monkeypatch.setattr(ops, 'Docker', lambda _: type('Docker', (), {'run': staticmethod(run)})())
+    monkeypatch.setattr(ops, 'wait_services', lambda *args: None)
+    if fail_job:
+        with pytest.raises(RuntimeError, match='removal failure'):
+            recovery_command(['--offline'])
+        assert any(args[:3] == ('service', 'scale', 'customer_keycloak=1') for args, _ in calls)
+        assert any(args[:2] == ('secret', 'rm') for args, _ in calls)
+        assert not any(args[0] == 'exec' for args, _ in calls)
+        return
+    assert recovery_command(['--offline'] if offline else []) == 0
+    invocation, options = next(c for c in calls if c[0][0] == 'exec')
+    assert invocation[-1] == 'recover-advanced'
+    values = json.loads(options['input'])
+    if offline:
+        assert values['client_secret'] not in ' '.join(invocation)
+        assert any(args[:2] == ('secret', 'rm') for args, _ in calls)
+        assert any(args[:3] == ('service', 'scale', 'customer_keycloak=1') for args, _ in calls)
+    else:
+        assert values == {}
+        assert not any(args[0] == 'service' for args, _ in calls)
+
+
+def test_advanced_host_recovery_cancel_is_non_mutating(monkeypatch):
+    from scripts.setup.administrator import recovery_command
+    from scripts.deployment import docker_operations as ops
+    docker = Mock()
+    monkeypatch.setattr('builtins.input', lambda _: 'no')
+    monkeypatch.setattr(ops, 'load_configuration', lambda _: CONFIG)
+    monkeypatch.setattr(ops, 'Docker', lambda _: docker)
+    assert recovery_command([]) == 1
+    docker.run.assert_not_called()
+
+
 @pytest.mark.parametrize('providers,users,expected', [
     ([], [], 'empty'),
     ([], [{'id': 'disabled', 'enabled': False}], 'existing'),

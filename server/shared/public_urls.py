@@ -16,7 +16,7 @@ URL_LABELS = {
     'SIGNOZ_PUBLIC_URL': 'Logs',
     'TRAEFIK_DASHBOARD_PUBLIC_URL': 'Gateway dashboard (if enabled)',
 }
-IDENTITY_ADMIN_PATH = 'admin/rokorag/console/'
+IDENTITY_ADMIN_PATH = 'admin/master/console/'
 
 
 def normalize(name, value):

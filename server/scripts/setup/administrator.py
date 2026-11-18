@@ -8,6 +8,112 @@ import sys
 from email.utils import parseaddr
 
 
+def recovery_command(argv=None):
+    """Host-authorized repair; offline fallback uses a disposable Swarm job."""
+    import argparse
+    import secrets
+    import time
+    from pathlib import Path
+    from scripts.deployment import docker_operations as ops
+    parser = argparse.ArgumentParser(description='Repair Advanced identity sign-in without a browser login.')
+    parser.add_argument('--config', type=Path, default=ops.WSL_CONFIG if ops.WSL_CONFIG.exists() else ops.DEFAULT_CONFIG)
+    parser.add_argument('--offline', action='store_true', help='Stop Keycloak temporarily and bootstrap temporary recovery access.')
+    args = parser.parse_args(argv)
+    config = ops.load_configuration(args.config)
+    docker = ops.Docker(config)
+    if input('Repair Advanced identity sign-in' + (' with temporary sign-in downtime' if args.offline else '') + '? Type yes: ').strip() != 'yes':
+        return 1
+    service_name = config['stack'] + '_keycloak'
+    recovery_id = 'rokorag-recovery-' + secrets.token_hex(8)
+    recovery_secret = secrets.token_urlsafe(40)
+    job = recovery_id + '-job'
+    secret_name = recovery_id + '-secret'
+    values = {}
+    stopped = secret_created = job_created = False
+    replicas = 1
+    try:
+        if args.offline:
+            spec = json.loads(docker.run('service', 'inspect', service_name))[0]['Spec']
+            replicas = spec['Mode']['Replicated']['Replicas']
+            if replicas != 1:
+                raise ValueError('Offline recovery supports the single-node, one-replica installation only.')
+            task = spec['TaskTemplate']
+            container = task['ContainerSpec']
+            docker.run('service', 'scale', service_name + '=0')
+            stopped = True
+            for _ in range(90):
+                tasks = docker.run('service', 'ps', service_name, '--format', '{{.CurrentState}}').splitlines()
+                if not any(s.startswith(('Running', 'Starting')) for s in tasks):
+                    break
+                time.sleep(1)
+            else:
+                raise ValueError('Keycloak did not stop; recovery was not started.')
+            docker.run('secret', 'create', secret_name, '-', input=recovery_secret)
+            secret_created = True
+            env = dict(item.split('=', 1) for item in container.get('Env', []))
+            mapping = json.loads(env.get('ROKORAG_SECRET_ENV', '{}'))
+            mapping['ROKORAG_RECOVERY_SECRET'] = '@@SECRET:' + secret_name + '@@'
+            env['ROKORAG_SECRET_ENV'] = json.dumps(mapping)
+            command = ['service', 'create', '--name', job, '--restart-condition', 'none',
+                       '--entrypoint', '/usr/local/bin/rokorag-secret-entrypoint']
+            for key, value in env.items():
+                command += ['--env', key + '=' + value]
+            for network in task.get('Networks', []):
+                command += ['--network', network['Target']]
+            for secret in container.get('Secrets', []):
+                file = secret['File']
+                command += ['--secret', f"source={secret['SecretName']},target={file['Name']},uid={file['UID']},gid={file['GID']},mode={file['Mode']:o}"]
+            command += ['--secret', secret_name, container['Image'], '/opt/keycloak/bin/kc.sh',
+                        'bootstrap-admin', 'service', '--optimized', '--client-id', recovery_id,
+                        '--client-secret:env', 'ROKORAG_RECOVERY_SECRET']
+            docker.run(*command)
+            job_created = True
+            for _ in range(120):
+                states = docker.run('service', 'ps', job, '--format', '{{.CurrentState}}').splitlines()
+                if states and all(s.startswith('Complete') for s in states):
+                    break
+                if any(s.startswith(('Failed', 'Rejected')) for s in states):
+                    raise ValueError('Temporary identity recovery job failed; no credentials were printed.')
+                time.sleep(1)
+            else:
+                raise ValueError('Temporary identity recovery job timed out.')
+            values = {'client_id': recovery_id, 'client_secret': recovery_secret}
+            docker.run('service', 'scale', service_name + '=' + str(replicas))
+            stopped = False
+            ops.wait_services(docker, [service_name], 180)
+        containers = docker.run('ps', '--filter', 'label=com.docker.swarm.service.name=' + config['stack'] + '_console',
+                                '--filter', 'status=running', '--format', '{{.ID}}').split()
+        if len(containers) != 1:
+            raise ValueError('Run recovery on the Docker node with the Console container.')
+        result = json.loads(docker.run('exec', '-i', containers[0], '/usr/local/bin/rokorag-secret-entrypoint',
+            '/app/.venv/bin/python', '-m', 'console.services.identity_install', 'recover-advanced', input=json.dumps(values)))
+        if result != {'status': 'advanced_repaired'}:
+            raise ValueError('Identity repair failed. If setup credentials are unavailable, retry with --offline. '
+                             'A failed offline repair may leave temporary client ' + recovery_id + '; remove it after restoring access.')
+        print('Advanced identity sign-in repaired. Existing human passwords and roles were preserved.')
+        return 0
+    finally:
+        try:
+            if job_created:
+                docker.run('service', 'rm', job)
+        finally:
+            try:
+                if stopped:
+                    docker.run('service', 'scale', service_name + '=' + str(replicas))
+            finally:
+                if secret_created:
+                    # Swarm service removal is asynchronous; its secret reference
+                    # can briefly remain after the remove command returns.
+                    for attempt in range(10):
+                        try:
+                            docker.run('secret', 'rm', secret_name)
+                            break
+                        except Exception:
+                            if attempt == 9:
+                                raise
+                            time.sleep(1)
+
+
 def ensure_administrator(docker, config, *, unattended=False, read=None, password=None):
     read = read or input
     password = password or getpass.getpass

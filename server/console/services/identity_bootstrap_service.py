@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import time
 from uuid import uuid4
 from dataclasses import dataclass
 from datetime import datetime
@@ -236,6 +237,7 @@ class KeycloakAdminClient:
         self.opener = opener
         self.timeout_seconds = timeout_seconds
         self._access_token: str | None = None
+        self._token_expires_at = float('inf')
 
     def provision_base_realm(
         self,
@@ -339,6 +341,106 @@ class KeycloakAdminClient:
         _, actual = self._request('GET', role_path + '/composites', expected={200})
         if permission['id'] not in {role['id'] for role in actual}:
             raise IdentityBootstrapError('Identity administration permissions could not be verified.')
+        if public := os.environ.get('KEYCLOAK_PUBLIC_URL'):
+            self.configure_advanced_administration(public)
+
+    def configure_advanced_administration(self, public_url: str, *, backchannel_url: str | None = None) -> None:
+        """Own only our broker resources; never copy human credentials or link by email."""
+        from shared.public_urls import normalize
+        public = normalize('KEYCLOAK_PUBLIC_URL', public_url).rstrip('/')
+        internal = (backchannel_url or self.base_url).rstrip('/')
+        source = '/admin/realms/rokorag'
+        master = '/admin/realms/master'
+        alias = 'rokorag-administrators'
+        client_name = 'rokorag-master-administration'
+        callback = public + '/realms/master/broker/' + alias + '/endpoint'
+        lookup = source + '/clients?' + urlencode({'clientId': client_name})
+        _, clients = self._request('GET', lookup, expected={200})
+        desired = {'clientId': client_name, 'name': 'RokoRAG Advanced identity settings',
+            'enabled': True, 'protocol': 'openid-connect', 'publicClient': False,
+            'standardFlowEnabled': True, 'directAccessGrantsEnabled': False,
+            'serviceAccountsEnabled': False, 'implicitFlowEnabled': False,
+            'redirectUris': [callback], 'webOrigins': [], 'fullScopeAllowed': True}
+        if not clients:
+            self._request('POST', source + '/clients', desired, expected={201})
+            _, clients = self._request('GET', lookup, expected={200})
+        if len(clients) != 1:
+            raise IdentityBootstrapError('Advanced administration client is ambiguous.')
+        client_path = source + '/clients/' + quote(clients[0]['id'], safe='')
+        self._request('PUT', client_path, desired, expected={204})
+        self._ensure_console_role_mapper(quote(clients[0]['id'], safe=''))
+        _, credential = self._request('GET', client_path + '/client-secret', expected={200})
+        if not credential or not credential.get('value'):
+            raise IdentityBootstrapError('Advanced administration client credential is unavailable.')
+
+        # A create-only first-login flow refuses collisions instead of offering
+        # account linking/re-authentication against an existing master account.
+        flow_alias = 'rokorag-advanced-first-login'
+        _, flows = self._request('GET', master + '/authentication/flows', expected={200})
+        if not any(f['alias'] == flow_alias for f in flows):
+            self._request('POST', master + '/authentication/flows', {
+                'alias': flow_alias, 'providerId': 'basic-flow', 'topLevel': True,
+                'builtIn': False, 'description': 'Create subject-bound RokoRAG administrators; never link by email'}, expected={201})
+        flow_path = master + '/authentication/flows/' + flow_alias + '/executions'
+        _, executions = self._request('GET', flow_path, expected={200})
+        if not executions:
+            self._request('POST', flow_path + '/execution', {'provider': 'idp-create-user-if-unique'}, expected={201})
+            _, executions = self._request('GET', flow_path, expected={200})
+        if len(executions) != 1 or executions[0].get('providerId') != 'idp-create-user-if-unique':
+            raise IdentityBootstrapError('Advanced first-login flow has conflicting customizations.')
+        self._request('PUT', flow_path, {'id': executions[0]['id'], 'requirement': 'REQUIRED'}, expected={204})
+        provider_path = master + '/identity-provider/instances/' + alias
+        provider = {'alias': alias, 'displayName': 'RokoRAG', 'providerId': 'keycloak-oidc',
+            'enabled': True, 'trustEmail': False, 'storeToken': False,
+            'firstBrokerLoginFlowAlias': flow_alias,
+            'config': {'clientId': client_name, 'clientSecret': credential['value'],
+                'authorizationUrl': public + '/realms/rokorag/protocol/openid-connect/auth',
+                'tokenUrl': internal + '/realms/rokorag/protocol/openid-connect/token',
+                'jwksUrl': internal + '/realms/rokorag/protocol/openid-connect/certs',
+                'issuer': public + '/realms/rokorag', 'validateSignature': 'true',
+                'useJwksUrl': 'true', 'syncMode': 'FORCE', 'defaultScope': 'openid profile email'}}
+        status, _ = self._request('GET', provider_path, expected={200, 404})
+        self._request('POST' if status == 404 else 'PUT',
+            master + '/identity-provider/instances' if status == 404 else provider_path,
+            provider, expected={201} if status == 404 else {204})
+        for mapper in [
+            {'name': 'RokoRAG stable subject', 'identityProviderMapper': 'oidc-username-idp-mapper',
+             'config': {'template': 'rokorag.${CLAIM.sub}', 'target': 'LOCAL', 'syncMode': 'IMPORT'}},
+            {'name': 'RokoRAG Identity administrator', 'identityProviderMapper': 'keycloak-oidc-role-to-role-idp-mapper',
+             'config': {'external.role': IDENTITY_ADMIN_ROLE, 'role': 'admin', 'syncMode': 'FORCE'}}]:
+            mapper['identityProviderAlias'] = alias
+            _, mappers = self._request('GET', provider_path + '/mappers', expected={200})
+            existing = [m for m in mappers if m['name'] == mapper['name']]
+            if len(existing) > 1:
+                raise IdentityBootstrapError('Advanced administration mapper is ambiguous.')
+            self._request('PUT' if existing else 'POST', provider_path + '/mappers' +
+                ('/' + quote(existing[0]['id'], safe='') if existing else ''),
+                {**mapper, **({'id': existing[0]['id']} if existing else {})}, expected={204} if existing else {201})
+
+        # Override only the admin-console client's browser flow. Other master
+        # clients, including host recovery via admin-cli, remain independent.
+        browser_alias = 'rokorag-advanced-browser'
+        _, flows = self._request('GET', master + '/authentication/flows', expected={200})
+        if not any(f['alias'] == browser_alias for f in flows):
+            self._request('POST', master + '/authentication/flows/browser/copy',
+                          {'newName': browser_alias}, expected={201})
+        _, flows = self._request('GET', master + '/authentication/flows', expected={200})
+        flow = next(f for f in flows if f['alias'] == browser_alias)
+        executions_path = master + '/authentication/flows/' + browser_alias + '/executions'
+        _, executions = self._request('GET', executions_path, expected={200})
+        redirector = next((e for e in executions if e.get('providerId') == 'identity-provider-redirector'), None)
+        if redirector is None:
+            raise IdentityBootstrapError('Advanced administration redirector is missing.')
+        config = {'alias': 'rokorag-advanced-redirect', 'config': {'defaultProvider': alias}}
+        if redirector.get('authenticationConfig'):
+            self._request('PUT', master + '/authentication/config/' + redirector['authenticationConfig'], config, expected={204})
+        else:
+            self._request('POST', master + '/authentication/executions/' + redirector['id'] + '/config', config, expected={201})
+        _, admin_clients = self._request('GET', master + '/clients?clientId=security-admin-console', expected={200})
+        if len(admin_clients) != 1:
+            raise IdentityBootstrapError('Master administration console is unavailable.')
+        self._request('PUT', master + '/clients/' + admin_clients[0]['id'],
+            {'authenticationFlowBindingOverrides': {'browser': flow['id']}}, expected={204})
 
     def identity_administrator_candidate(self, *, username=None, subject=None) -> dict:
         path = f'/admin/realms/{REALM_NAME}/users'
@@ -838,7 +940,7 @@ class KeycloakAdminClient:
         raise IdentityBootstrapError(f"The required Keycloak group {group_name!r} is missing.")
 
     def _token(self) -> str:
-        if self._access_token:
+        if self._access_token and time.monotonic() < self._token_expires_at:
             return self._access_token
         body = urlencode(
             {
@@ -859,6 +961,7 @@ class KeycloakAdminClient:
         if not token:
             raise IdentityBootstrapError("Keycloak did not return a setup access token.")
         self._access_token = token
+        self._token_expires_at = time.monotonic() + max(0, int(payload.get('expires_in', 60)) - 10)
         return token
 
     def _request(

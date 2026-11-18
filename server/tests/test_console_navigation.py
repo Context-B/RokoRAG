@@ -59,12 +59,18 @@ class NavigationServiceTests(unittest.TestCase):
 
         by_key = {link.key: link for link in links}
         self.assertEqual(
-            set(by_key), {"backups", "signoz", "litellm", "keycloak", "traefik"}
+            set(by_key), {"backups", "signoz", "litellm", "keycloak", "keycloak-advanced", "traefik"}
         )
         self.assertEqual(
             by_key["keycloak"].url,
-            "https://identity.example.test/admin/rokorag/console/",
+            "https://identity.example.test/admin/master/console/#/rokorag/users",
         )
+        self.assertEqual(by_key['keycloak'].name, 'Identity management')
+        self.assertEqual(by_key['keycloak-advanced'].name, 'Advanced Identity Settings')
+        self.assertEqual(by_key['keycloak-advanced'].url,
+                         'https://identity.example.test/admin/master/console/#/master')
+        keys = [link.key for link in links]
+        self.assertEqual(keys.index('keycloak-advanced'), keys.index('keycloak') + 1)
         self.assertTrue(by_key["keycloak"].authentication_ready)
         self.assertTrue(by_key["signoz"].authentication_ready)
         self.assertEqual(

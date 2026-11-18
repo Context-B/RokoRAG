@@ -53,9 +53,17 @@ class NavigationService:
             ),
             ServiceLink(
                 key="keycloak",
-                name="Identity",
-                description="Manage RokoRAG identity providers, users, roles, and sessions in Keycloak.",
-                url=child_url(keycloak, IDENTITY_ADMIN_PATH),
+                name="Identity management",
+                description="Manage RokoRAG users, groups, roles, and identity providers.",
+                url=child_url(keycloak, IDENTITY_ADMIN_PATH) + "#/rokorag/users",
+                authentication="Shared sign-in; Identity administration role required",
+                authentication_ready=True,
+            ),
+            ServiceLink(
+                key="keycloak-advanced",
+                name="Advanced Identity Settings",
+                description="Manage installation-wide identity configuration.",
+                url=child_url(keycloak, IDENTITY_ADMIN_PATH) + "#/master",
                 authentication="Shared sign-in; Identity administration role required",
                 authentication_ready=True,
             ),
@@ -69,5 +77,5 @@ class NavigationService:
             ),
         )
         return tuple(link for link in links
-                     if (link.key != 'keycloak' or identity_administrator)
+                     if (link.key not in {'keycloak', 'keycloak-advanced'} or identity_administrator)
                      and (link.key not in {'backups', 'litellm'} or pipeline_administrator))

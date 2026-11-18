@@ -75,11 +75,36 @@ def main():
     try:
         action = sys.argv[1]
         values = None
-        if action in {'create', 'select-identity-administrator', 'grant-identity-administrator'}:
+        if action in {'create', 'select-identity-administrator', 'grant-identity-administrator', 'recover-advanced'}:
             raw = sys.stdin.buffer.read(16385)
             if len(raw) > 16384:
                 raise ValueError('Oversized input')
             values = json.loads(raw)
+        if action == 'recover-advanced':
+            from shared.public_urls import from_environment
+            service = IdentityBootstrapService.from_environment()
+            admin = service.keycloak
+            if values and values.get('client_id'):
+                # Temporary host-recovery service credentials arrive only on stdin.
+                from urllib.parse import urlencode
+                from urllib.request import Request
+                response = admin._open_json(Request(admin.base_url + '/realms/master/protocol/openid-connect/token',
+                    data=urlencode({'grant_type': 'client_credentials', 'client_id': values['client_id'],
+                                    'client_secret': values['client_secret']}).encode(), method='POST'),
+                    'Temporary identity recovery authentication failed.')
+                admin._access_token = response['access_token']
+            try:
+                admin.configure_advanced_administration(from_environment('KEYCLOAK_PUBLIC_URL'))
+                admin.configure_audit_history()
+            finally:
+                if values and values.get('client_id'):
+                    from urllib.parse import urlencode
+                    _, clients = admin._request('GET', '/admin/realms/master/clients?' +
+                        urlencode({'clientId': values['client_id']}), expected={200})
+                    for client in clients:
+                        admin._request('DELETE', '/admin/realms/master/clients/' + client['id'], expected={204})
+            print(json.dumps({'status': 'advanced_repaired'}))
+            return 0
         # Serialize separate setup processes, including attempts on other Swarm nodes.
         with psycopg.connect(os.environ['DATABASE_URL']) as connection:
             connection.execute('SELECT pg_advisory_xact_lock(8675309001)')

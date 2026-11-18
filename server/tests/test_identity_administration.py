@@ -130,14 +130,17 @@ def test_roles_are_independent_and_identity_link_is_not_public(monkeypatch):
     for name in ('SIGNOZ_PUBLIC_URL', 'KEYCLOAK_PUBLIC_URL', 'TRAEFIK_DASHBOARD_PUBLIC_URL'):
         monkeypatch.setenv(name, 'https://example.test/identity')
     for roles, rag, identity in (([], False, False), ([PIPELINE_ADMIN_ROLE], True, False),
+            (['rokorag-indexing-admin'], False, False),
             ([IDENTITY_ADMIN_ROLE], False, True), ([PIPELINE_ADMIN_ROLE, IDENTITY_ADMIN_ROLE], True, True)):
         principal = Principal('subject', 'person', None, frozenset(roles))
         assert principal.is_pipeline_administrator == rag
         assert principal.is_identity_administrator == identity
         links = {link.key: link for link in NavigationService().links(identity_administrator=identity)}
         assert ('keycloak' in links) == identity
+        assert ('keycloak-advanced' in links) == identity
         if identity:
-            assert links['keycloak'].url == 'https://example.test/identity/admin/rokorag/console/'
+            assert links['keycloak'].url == 'https://example.test/identity/admin/master/console/#/rokorag/users'
+            assert links['keycloak-advanced'].url == 'https://example.test/identity/admin/master/console/#/master'
 
 
 def test_upgrade_selects_verified_subject_without_password(capsys):

@@ -75,7 +75,7 @@ Keycloak owns users and role assignments. Roles are independent and additive:
 
 | Role | Access |
 | --- | --- |
-| `rokorag-identity-admin` | Manage users, roles, federation and authentication in the `rokorag` realm, not `master` or other realms. |
+| `rokorag-identity-admin` | Full identity-system administration, including the RokoRAG and master realms through Advanced identity settings. |
 | `rokorag-pipeline-admin` | Pipeline/models/providers, backups and restore, HTTPS and shared connector configuration. |
 | `rokorag-indexing-admin` | File locations, indexing configuration and indexing operations. |
 | Any authenticated application user | Dashboard, read-only logs and diagnostics. |
@@ -89,9 +89,54 @@ Console navigation reflects these permissions. The application APIs enforce them
 independently. Audit context records the actor but never grants permission. Native
 controller authentication and file permissions still apply.
 
-Open **Dashboard → Identity** to use Keycloak's administration console with the
-same SSO session. Keycloak enforces its Admin API permissions independently of the
-navigation. No second login account or password forwarding is introduced.
+The Dashboard shows two adjacent buttons for Identity administrators:
+**Identity management** opens the RokoRAG **Users** list directly, skipping the
+realm welcome page. Groups, roles, and identity providers remain accessible from
+the navigation;
+**Advanced Identity Settings** opens installation-wide configuration in master.
+Both use Keycloak's master administration console, selecting different starting
+realms rather than separate permission boundaries.
+Master delegates authentication to RokoRAG, normally
+reusing its SSO session. If another prompt is required, use the same RokoRAG
+credentials/MFA or enterprise sign-in. Master stores a subject-linked user record,
+not a second password. Keycloak enforces API permissions independently of the
+button. Pipeline and Indexing roles do not grant this access.
+
+Setup owns the `rokorag-master-administration` client, the
+`rokorag-administrators` broker and its two mappers, and the
+`rokorag-advanced-*` authentication flows. It reconciles them on updates without
+resetting passwords. Conflicting identities are not linked by email. Browser
+administration remains on the LAN-facing origin; master/admin paths are not
+allowed through the MCP/Cloudflare tunnel. The broker uses the internal Keycloak
+endpoint for token/key retrieval, with the configured LAN issuer validated.
+
+Identity administrators are trusted to control the entire identity system: they
+can change authentication and create other administrators. Source-role removal
+does not immediately revoke an existing master session. For explicit revocation,
+remove the source Identity role (including inherited grants), remove `admin` from
+the linked master user, and log out that user's master sessions. Master usernames
+are `rokorag.<source subject UUID>`; verify the broker link before changing them.
+Independent grants created by that administrator are not automatically removed.
+
+### Host-side Advanced sign-in recovery
+
+On the deployment host, run `scripts/deploy.py identity-recovery --config PATH`
+using the normal deployment Python environment. Confirm the interactive prompt.
+This repairs the broker with the existing setup credentials and preserves human
+accounts, passwords, roles, and federation settings.
+
+If setup credentials are unavailable, add `--offline`. This is a single-node
+recovery operation: it stops Keycloak, creates a temporary service administrator
+using a disposable Swarm job and secret, restarts Keycloak, repairs the broker,
+and deletes temporary access. Sign-in is unavailable during the stop/start.
+Run it on the Docker node hosting Console. It requires a working database,
+Console container, deployment image, and Docker manager access. It is not a
+database-disaster-recovery command or a reset of a user's password/MFA.
+
+If an offline repair fails after creating temporary access, the command identifies
+the temporary client to remove after recovery. Do not leave recovery clients in
+master. The broker is not needed for host recovery. Runtime use of the existing
+bootstrap credential remains separate IDP-2 work.
 
 Access tokens contain the application API audience and realm roles. Console retains
 an opaque secure browser cookie and stores refresh credentials server-side in the
@@ -99,7 +144,7 @@ existing protected database. These credentials are sensitive; session storage is
 no longer hash-only. They must never enter logs, exports of diagnostics or browser
 storage. Concurrent requests serialize refresh for each session.
 
-Authorization expires after at most 60 seconds and is refreshed before further
+Console authorization expires after at most 60 seconds and is refreshed before further
 requests. Role removal, disabled accounts and session revocation known to Keycloak
 therefore take effect within that window. When refresh is due and Keycloak cannot
 be reached, access fails closed with a temporary verification error. Existing

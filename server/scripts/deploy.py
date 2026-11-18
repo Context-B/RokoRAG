@@ -86,11 +86,14 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] == 'backups':
         from scripts.deployment.backups import main as backups_command
         return backups_command(argv[1:])
+    if argv[0] == 'identity-recovery':
+        from scripts.setup.administrator import recovery_command
+        return recovery_command(argv[1:])
     if argv[0] in {'setup', 'update', 'plan', 'status', 'repair', 'explain', 'gpu', 'engine'}:
         return deployment_command(argv)
     if argv[0] in {'--help', '-h'}:
         print('RokoRAG deployment\n\n'
-              'Usage: deploy.py [install|setup|update|repair|plan|status|explain|gpu|engine|https|backups] [options]\n\n'
+              'Usage: deploy.py [install|setup|update|repair|plan|status|explain|gpu|engine|https|backups|identity-recovery] [options]\n\n'
               'No command starts installation. Use <command> --help for its options.\n'
               'Existing deployment settings and state are reused for updates.')
         return 0
