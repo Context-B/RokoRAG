@@ -26,11 +26,14 @@ def require_chat_administrator(request: Request) -> AuditContext:
 def _require_administrator(request: Request, role: str) -> AuditContext:
     session = request.headers.get('x-rokorag-console-session', '')
     csrf = request.headers.get('x-rokorag-console-csrf', '')
+    if not session:
+        record_sync(AuditContext.unavailable(), 'access.denied', 'denied', 'ADMINISTRATOR_REQUIRED', required=False)
+        raise HTTPException(403, 'A current session with the required application role is required.')
     try:
         with psycopg.connect(settings.database_url, connect_timeout=5, options='-c statement_timeout=5000') as connection:
             row = connection.execute('SELECT roles, csrf_hash, identity_issuer, subject, username, audit_session_id FROM admin.console_sessions '
                 "WHERE session_hash = %s AND expires_at > now() AND last_seen_at > now()-interval '30 minutes' AND authorization_expires_at > now()",
-                (hashlib.sha256(session.encode()).hexdigest(),)).fetchone() if session else None
+                (hashlib.sha256(session.encode()).hexdigest(),)).fetchone()
     except psycopg.Error:
         raise HTTPException(503, 'Administrator session verification is unavailable.') from None
     if not row or role not in row[0]:
