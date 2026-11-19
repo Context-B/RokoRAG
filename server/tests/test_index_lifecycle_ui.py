@@ -28,11 +28,17 @@ def test_partial_switch_requires_confirmation():
 
 
 def test_confirmed_partial_switch_uses_requested_operation():
+    from shared.audit_context import AuditContext
+    from tests.console_auth_fixtures import administrator_principal, confirmed_native_audit
+
+    context = AuditContext.from_principal(administrator_principal())
     request = Mock(form=AsyncMock(return_value={'confirm': 'yes'}))
+    request.state.audit_context = context
     job = uuid4()
-    with patch.object(main, 'EmbeddingRebuildService') as service, \
+    with confirmed_native_audit(), patch.object(main, 'EmbeddingRebuildService') as service, \
          patch.object(main, 'embedding_config_response'):
         asyncio.run(main.activate_partial_index(request, job))
+    assert service.call_args.kwargs['audit_context'] == context
     service.return_value.activate_partial.assert_called_once_with(job)
 
 
