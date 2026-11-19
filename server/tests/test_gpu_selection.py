@@ -149,7 +149,8 @@ class GpuSelectionTests(unittest.TestCase):
         self.assertIn('--gpus', run.call_args_list[0].args[0])
         self.assertEqual(run.call_args_list[1].args[0][3:5], ['rm', '-f'])
 
-    def test_update_cpu_opt_out_and_unattended_gpu_fallback(self):
+    @patch('scripts.deployment.export_manager.Manager', **{'return_value.provision_storage.return_value': True})
+    def test_update_cpu_opt_out_and_unattended_gpu_fallback(self, _storage):
         for mode in ('decline', 'saved_cpu', 'missing_runtime', 'missing_gpu'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'settings.json'
