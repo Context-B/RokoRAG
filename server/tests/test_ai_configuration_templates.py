@@ -11,6 +11,9 @@ from unittest.mock import MagicMock, patch
 
 from jinja2 import Environment, FileSystemLoader
 
+from shared.audit_context import AuditContext
+from tests.console_auth_fixtures import administrator_principal, confirmed_native_audit
+
 from console.main import (
     apply_embedding_config,
     clear_cloud_embedding_selection,
@@ -24,6 +27,7 @@ from console.services.fastembed_model_service import FastEmbedModelError, FastEm
 class _FormRequest:
     def __init__(self, values: dict[str, str]) -> None:
         self.values = values
+        self.state = SimpleNamespace(audit_context=AuditContext.from_principal(administrator_principal()))
 
     async def form(self) -> dict[str, str]:
         return self.values
@@ -375,6 +379,7 @@ class EmbeddingModelFilterTests(unittest.TestCase):
 
 class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(confirmed_native_audit())
         pending = patch("console.main.EmbeddingRebuildService.latest", return_value=None)
         pending.start()
         self.addCleanup(pending.stop)

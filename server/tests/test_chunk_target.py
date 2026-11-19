@@ -11,6 +11,8 @@ from shared.cloud_embedding_policy import cloud_preparation
 from app.services.embedding_preparation import prepare_chunks, resolve_preparation
 from console.services.embedding_profile_service import CloudEmbeddingSelection, LocalEmbeddingSelection, EmbeddingProfileService
 from console.services.litellm_model_service import LiteLlmModel
+from shared.audit_context import AuditContext
+from tests.console_auth_fixtures import administrator_principal, confirmed_native_audit
 from tests.test_embedding_config_display import render_config
 
 
@@ -81,10 +83,11 @@ def test_target_change_requires_confirmation_and_preserves_form(route):
     profiles.set_cloud_selection.assert_not_called()
     profiles.set_local_selection.assert_not_called()
 
+    request.state = SimpleNamespace(audit_context=AuditContext.from_principal(administrator_principal()))
     request.form.return_value['confirm_change'] = 'yes'
     with patch('console.main.embedding_profile_service', return_value=profiles), \
          patch('console.main.model_service') as cloud, patch('console.main.fastembed_model_service') as local, \
-         patch('console.main.pending_embedding_rebuild', return_value=True), \
+         confirmed_native_audit(), patch('console.main.pending_embedding_rebuild', return_value=True), \
          patch('console.main.embedding_config_response'):
         cloud.return_value.get_model.return_value = model
         local.return_value.get_model.return_value = SimpleNamespace(model_name='local', dimensions=384, downloaded=True)
