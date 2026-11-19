@@ -33,7 +33,7 @@ try {
     Assert ((Invoke-PrePush $temporary 'All') -eq 1) 'All must fail when any category fails'
     Assert (($script:seen -join ',') -eq 'Python,Postgres,Native,Desktop,Launcher,Backups') 'Must continue independent categories'
     Assert ($env:PIPELINE_TEST_DATABASE_URL -eq 'do-not-use') 'Environment not restored'
-    $summary = Get-ChildItem -LiteralPath $temporary -Filter summary.json -Recurse | Select-Object -First 1
+    $summary = Get-ChildItem -LiteralPath $temporary -Filter summary.json -Recurse -Force | Select-Object -First 1
     $data = Get-Content $summary.FullName -Raw | ConvertFrom-Json
     Assert ($data.Results[1].ExitCode -eq 7) 'Underlying exit code lost'
     Assert ((Invoke-PrePush $temporary 'Python') -eq 0) 'Individual category should succeed'
