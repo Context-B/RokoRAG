@@ -57,7 +57,7 @@ class SetupHttpsTests(unittest.TestCase):
         stack = ops.render(saved)[0]
         for name in ('console', 'keycloak', 'rokorag', 'oauth2-proxy', 'litellm'):
             self.assertNotIn('ports', stack['services'][name])
-        self.assertEqual([p['published'] for p in stack['services']['traefik']['ports']], [443, 8445])
+        self.assertEqual([p['published'] for p in stack['services']['traefik']['ports']], [443])
 
     def test_ca_reused_and_replacement_requires_confirmation(self):
         self.run_setup(['ubrr', '3', '30'])
