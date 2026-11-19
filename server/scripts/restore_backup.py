@@ -190,6 +190,9 @@ def wait_stopped(docker, config, volume):
 def restore(settings, package, staging, progress=print, *, identity_file=None, yes=False):
     from shared.audit_context import AuditContext
     from scripts.deployment.host_audit import record
+    from scripts.deployment.restore_inputs import backup_file
+
+    package = backup_file(package)
     config = ops.load_configuration(settings)
     context = AuditContext('local-host', str(os.geteuid()), 'host recovery command', '', str(uuid4()), 'system')
     target = 'host-uid:' + str(os.geteuid())
