@@ -206,13 +206,18 @@ def test_console_controls_require_administrator():
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
     from console.search_indexes import router
+    from shared.audit_context import AuditContext
+    from tests.console_auth_fixtures import administrator_principal, confirmed_native_audit
     app=FastAPI()
     @app.middleware('http')
     async def identity(request: Request, call_next):
-        request.state.principal=SimpleNamespace(is_pipeline_administrator=request.headers.get('X-Test-Admin')=='true')
+        principal = administrator_principal()
+        principal.is_indexing_administrator = request.headers.get('X-Test-Admin') == 'true'
+        request.state.principal = principal
+        request.state.audit_context = AuditContext.from_principal(principal)
         return await call_next(request)
     app.include_router(router)
-    with patch.dict(os.environ,{'DATABASE_URL':'test'}), patch('console.search_indexes.SearchIndexes') as service:
+    with patch.dict(os.environ,{'DATABASE_URL':'test'}), patch('console.search_indexes.SearchIndexes') as service, confirmed_native_audit():
         service.return_value.overview.return_value={'jobs':[], 'timings':[], 'sample_count':0,'succeeded_count':0,
             'exact_only':True,'summaries':{key:{'median':None,'p95':None} for key in ('embedding_ms','database_ms','authorization_ms','total_ms')}}
         client=TestClient(app)
