@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 from starlette.responses import PlainTextResponse
 from shared.chat_clients import ChatClientStore
 from shared.model_sources import ModelSourceError
@@ -203,7 +204,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn('Test search and document links', text)
 
     def setUp(self):
-        app=FastAPI();app.include_router(ui.router);self.client=TestClient(app)
+        app=FastAPI(); add_audit_context(app); app.include_router(ui.router); self.client=TestClient(app)
         self.store=Mock();self.store.clients.return_value=[];self.store.list_sources.return_value=[]
         self.store.validate.side_effect=ChatClientStore.validate
         self.patch=patch.object(ui,'ChatClientStore',return_value=self.store);self.patch.start();self.addCleanup(self.patch.stop)

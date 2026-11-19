@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 from mcp.server.auth.provider import AccessToken
 from mcp_service.config import Settings
 from mcp_service.client import SearchClient
@@ -274,6 +275,7 @@ class ConsoleTests(unittest.TestCase):
     def test_console_default_toggle_and_separate_browser_approval(self):
         from console import chat_clients
         app = FastAPI()
+        add_audit_context(app)
         app.include_router(chat_clients.router)
         with patch('shared.source_documents.SourceDocumentSettings') as store, \
                 patch('console.chat_clients._post_chat', return_value=(200, {'supported': True, 'approved': True})) as native, TestClient(app) as client:

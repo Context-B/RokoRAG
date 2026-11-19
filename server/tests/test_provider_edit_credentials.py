@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 import pytest
 
 from console.model_sources import router, templates
@@ -62,6 +63,7 @@ def test_edit_masks_only_native_confirmed_key(available):
     else:
         native.call.return_value = SimpleNamespace(available=available)
     app = FastAPI()
+    add_audit_context(app)
     app.include_router(router)
     with TestClient(app) as client, patch('console.model_sources.ModelSourceStore', return_value=store), \
             patch('console.model_sources.ProviderCredentialClient', return_value=native):
@@ -82,6 +84,7 @@ def test_api_version_edit_with_blank_key_keeps_native_credential():
     store.usage_counts.return_value = {}
     native.call.return_value = SimpleNamespace(available=True)
     app = FastAPI()
+    add_audit_context(app)
     app.include_router(router)
     with TestClient(app) as client, patch('console.model_sources.ModelSourceStore', return_value=store), \
             patch('console.model_sources.ProviderCredentialClient', return_value=native):

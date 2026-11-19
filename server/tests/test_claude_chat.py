@@ -13,6 +13,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI
 from starlette.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 
 from app.api.routes.chat_oauth import router
 from app.services.native_configuration import configure_chat
@@ -239,6 +240,7 @@ class ClaudeConsoleTests(unittest.TestCase):
     def test_form_renders_provider_and_never_returns_submitted_secret(self):
         from console import chat_clients as ui
         app = FastAPI()
+        add_audit_context(app)
         app.include_router(ui.router)
         store = Mock()
         store.clients.return_value = []

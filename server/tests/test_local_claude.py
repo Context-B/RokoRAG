@@ -8,6 +8,7 @@ from unittest.mock import Mock, AsyncMock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 from shared.desktop_bundle import ExtensionAssetsError, bundle, chatgpt_bundle, chatgpt_archive_folder, validate_assets
 from shared.local_claude import LocalClaudeStore, LocalChatgptStore, fingerprint
 from console import local_claude
@@ -179,7 +180,7 @@ def state(row):
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
-    app = FastAPI(); app.include_router(local_claude.router)
+    app = FastAPI(); add_audit_context(app); app.include_router(local_claude.router)
     return TestClient(app)
 
 

@@ -7,6 +7,7 @@ import json
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import add_audit_context
 
 from console import local_claude
 from shared.local_claude import LocalClaudeStore, LocalChatgptStore
@@ -63,6 +64,7 @@ def test_stale_page_cannot_remove_recreated_connection(stale_id, revision):
 def test_remove_redirects_only_after_success_and_manage_explains_installation(monkeypatch, client, base):
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
     app = FastAPI()
+    add_audit_context(app)
     app.include_router(local_claude.router)
     http = TestClient(app)
     row = dict(installation_id=str(uuid4()), name='My desktop', complete=False)
