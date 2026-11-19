@@ -356,7 +356,9 @@ class EmbeddingModelFilterTests(unittest.TestCase):
         self.assertEqual(context['error'], 'Local service unavailable')
         self.assertEqual(context['message'], 'Local selection saved.')
         self.assertIn('saved cloud selection', context['cloud_selection_warning'])
-        rendered = AiConfigurationTemplateTests.environment.get_template('admin/partials/embedding_config.html').render(**context)
+        from console.main import templates
+
+        rendered = templates.env.get_template('admin/partials/embedding_config.html').render(**context)
         self.assertIn('hx-post="/admin/ai/embedding/cloud/clear"', rendered)
         self.assertIn('name="model_id" value="missing"', rendered)
 
@@ -608,7 +610,9 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending["cloud_model_id"], replacement.model_id)
 
     def test_embedding_change_confirmation_defaults_to_no(self) -> None:
-        rendered = AiConfigurationTemplateTests.environment.get_template(
+        from console.main import templates
+
+        rendered = templates.env.get_template(
             "admin/partials/embedding_config.html"
         ).render(
             models=[],
