@@ -6,6 +6,8 @@ from unittest.mock import Mock, patch
 import pytest
 from psycopg.errors import UniqueViolation
 from app.services.index_start_service import IndexStartError, start_index
+from shared.audit_context import AuditContext
+from tests.console_auth_fixtures import confirmed_native_audit
 
 
 @pytest.fixture
@@ -13,7 +15,7 @@ def services():
     jobs, scopes, profiles = Mock(), Mock(), Mock()
     scopes.get_scope.return_value = SimpleNamespace(roots=['root'])
     jobs.create.return_value = SimpleNamespace(job_id='job-id')
-    with patch('app.services.index_start_service.TaskService') as tasks:
+    with patch('app.services.index_start_service.TaskService') as tasks, confirmed_native_audit():
         yield jobs, scopes, profiles, tasks.return_value
 
 
@@ -73,11 +75,13 @@ def test_start_index_task_publishing_fails(services):
 def test_start_index_dispatches_and_returns_current_job(services, force, retry, roots):
     jobs, scopes, profiles, tasks = services
     scopes.get_scope.return_value.roots = roots
-    assert start(services, force_reindex=force, retry_incomplete=retry) is jobs.get.return_value
+    context = AuditContext.system()
+    assert start(services, force_reindex=force, retry_incomplete=retry,
+                 audit_context=context) is jobs.get.return_value
     scopes.get_scope.assert_called_once_with(folder_id='folder-id')
     profiles.get_active_profile.assert_called_once_with()
     jobs.create.assert_called_once_with(scopes.get_scope.return_value, force_reindex=force,
-                                       folder_id='folder-id', retry_incomplete=retry)
+                                       folder_id='folder-id', retry_incomplete=retry, audit_context=context)
     tasks.start_bulk_index.assert_called_once_with(jobs.create.return_value)
     jobs.get.assert_called_once_with('job-id')
     jobs.fail.assert_not_called()
