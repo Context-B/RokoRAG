@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Context B LLC
 
 import base64
-import hashlib
 import json
 import os
 import unittest
@@ -13,7 +12,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI
 from starlette.testclient import TestClient
-from tests.console_auth_fixtures import add_audit_context
+from tests.console_auth_fixtures import add_audit_context, administrator_session_row, confirmed_native_audit
 
 from app.api.routes.chat_oauth import router
 from app.services.native_configuration import configure_chat
@@ -270,19 +269,19 @@ class ClaudeConsoleTests(unittest.TestCase):
         app.include_router(router)
         connection = Mock()
         connection.execute.return_value.fetchone.return_value = None
-        with TestClient(app) as client, patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
+        with TestClient(app) as client, confirmed_native_audit(), patch('app.services.console_storage_authorization.psycopg.connect') as connect, \
                 patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
             connect.return_value.__enter__.return_value = connection
             self.assertEqual(client.post('/api/v1/chat/revoke', json={'provider': 'claude'}).status_code, 403)
             exchange.assert_not_called()
             headers = {'X-RokoRAG-Console-Session': 'session', 'X-RokoRAG-Console-CSRF': 'csrf'}
             for roles, csrf in [(['reader'], 'csrf'), (['rokorag-pipeline-admin'], 'wrong'), (['rokorag-pipeline-admin'], '')]:
-                connection.execute.return_value.fetchone.return_value = (roles, hashlib.sha256(b'csrf').hexdigest())
+                connection.execute.return_value.fetchone.return_value = administrator_session_row(roles)
                 denied = client.post('/api/v1/chat/revoke', json={'provider': 'claude'},
                                      headers={**headers, 'X-RokoRAG-Console-CSRF': csrf})
                 self.assertEqual(denied.status_code, 403)
                 exchange.assert_not_called()
-            connection.execute.return_value.fetchone.return_value = (['rokorag-pipeline-admin'], hashlib.sha256(b'csrf').hexdigest())
+            connection.execute.return_value.fetchone.return_value = administrator_session_row(['rokorag-pipeline-admin'])
             exchange.return_value = {'revoked': True}
             self.assertEqual(client.post('/api/v1/chat/revoke', json={'provider': 'claude'}, headers=headers).status_code, 200)
             exchange.assert_called_once_with('POST', '/chat/claude/revoke', {}, limit=4096)
