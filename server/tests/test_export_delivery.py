@@ -95,7 +95,8 @@ def test_interrupted_copy_restarts_from_local_package(destination):
     assert checksum(folder / payload['name']) == checksum(source)
 
 
-def test_failed_delivery_preserves_local_and_blocks_new_backups(tmp_path):
+def test_failed_delivery_preserves_local_and_blocks_new_backups(tmp_path, monkeypatch):
+    monkeypatch.setattr('scripts.deployment.export_manager.record_audit', Mock())
     m = manager(tmp_path)
     local = tmp_path / '.pending'; local.mkdir()
     source = local / 'package.tar.age'; source.write_bytes(b'ciphertext')
@@ -172,7 +173,8 @@ def test_unrecorded_pending_package_blocks_new_database_backup(tmp_path):
     assert orphan.read_bytes() == b'ciphertext'
 
 
-def test_backup_readiness_and_duplicate_start(tmp_path):
+def test_backup_readiness_and_duplicate_start(tmp_path, monkeypatch):
+    monkeypatch.setattr('scripts.deployment.export_manager.record_audit', Mock())
     from scripts.deployment.backup_store import timestamp
     m = manager(tmp_path)
     assert not m.status()['can_backup']
