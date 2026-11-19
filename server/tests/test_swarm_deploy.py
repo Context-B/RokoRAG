@@ -456,7 +456,12 @@ class SwarmTests(unittest.TestCase):
 
     @patch('deployment.swarm.concurrency.configure', side_effect=lambda s: s)
     @patch('deployment.swarm.gpu.discover', return_value=[])
-    def test_declining_deployment_after_preparation_does_not_change_services(self, _discover, _concurrency):
+    @patch('scripts.deployment.ingress_service.install')
+    @patch('scripts.deployment.export_service.install')
+    @patch('shared.docling_models.prepare')
+    @patch('scripts.deployment.export_manager.Manager', **{'return_value.provision_storage.return_value': True})
+    def test_declining_deployment_after_preparation_does_not_change_services(
+            self, _storage, prepare_model, _export_service, _ingress_service, _discover, _concurrency):
         config=configuration()
         docker=Mock()
         docker.inspect.return_value = None
@@ -468,11 +473,12 @@ class SwarmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'settings.json'
             path.write_text('{"settings":{"MCP_IDENTITY_MODE":"native_single_user"}}')
-            with patch.object(swarm,'load_configuration',return_value=config), patch.object(swarm,'state_path',return_value=path), patch.object(swarm,'Docker',return_value=docker), patch.object(swarm,'render',return_value=({'services':{'console':{'image':'test'}},'secrets':{}},{},{})), patch.object(swarm,'save_state'), patch.object(swarm,'verify_secrets'), patch.object(swarm,'build_images'), patch.object(swarm,'provision_resources'), patch.object(swarm,'deploy_subset') as deploy, patch.object(swarm,'run_job') as job, patch.object(swarm,'cleanup_replaced_containers') as cleanup, patch('builtins.input',side_effect=['','Y','N','Y','N']):
+            with patch('shared.docling_models.ROOT', Path(directory) / 'models'), patch.object(swarm,'load_configuration',return_value=config), patch.object(swarm,'state_path',return_value=path), patch.object(swarm,'Docker',return_value=docker), patch.object(swarm,'render',return_value=({'services':{'console':{'image':'test'}},'secrets':{}},{},{})), patch.object(swarm,'save_state'), patch.object(swarm,'verify_secrets'), patch.object(swarm,'build_images'), patch.object(swarm,'provision_resources'), patch.object(swarm,'deploy_subset') as deploy, patch.object(swarm,'run_job') as job, patch.object(swarm,'cleanup_replaced_containers') as cleanup, patch('builtins.input',side_effect=['','Y','N','Y','N']):
                 self.assertEqual(command_line.deployment_command(['update','--config',str(path)]),0)
                 deploy.assert_not_called()
                 job.assert_not_called()
                 cleanup.assert_not_called()
+                prepare_model.assert_any_call('rapidocr-latin')
                 self.assertFalse(any(call.args[:2]==('stack','deploy') for call in docker.run.call_args_list))
 
     def test_docker_streams_output_only_when_requested(self):
