@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import confirmed_native_audit, verified_api_session
 
 from app.api.routes.indexing import router
 from app.dataservices.docling_api_client import DoclingApiClient
@@ -38,7 +39,7 @@ class DoclingEnrichmentTests(unittest.TestCase):
         service = MagicMock()
         service.choices.return_value = OFF
         service.gpu_available.return_value = True
-        with TestClient(app) as client, patch('app.api.routes.indexing.DoclingEnrichmentSettings', return_value=service):
+        with TestClient(app) as client, verified_api_session(client), patch('app.api.routes.indexing.DoclingEnrichmentSettings', return_value=service):
             self.assertEqual(client.get('/indexing/docling/enrichments').json()['choices'], OFF)
             choice = {**OFF, 'code': True}
             self.assertEqual(client.put('/indexing/docling/enrichments', json=choice).status_code, 200)
@@ -85,7 +86,7 @@ class DoclingEnrichmentTests(unittest.TestCase):
         identity = MagicMock()
         identity.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
         from tests.console_auth_fixtures import administrator_session
-        with TestClient(console_app) as client, administrator_session(), patch('console.main.indexing_service', return_value=service), \
+        with TestClient(console_app) as client, administrator_session(), confirmed_native_audit(), patch('console.main.indexing_service', return_value=service), \
              patch('console.main.identity_bootstrap_service', return_value=identity):
             response = client.get('/admin/ai/parsing/enrichments')
             self.assertEqual(response.status_code, 200)

@@ -1,6 +1,7 @@
 """Authenticated identity fixtures for Console behavior tests, never deployment bypasses."""
 from types import SimpleNamespace
 from contextlib import contextmanager
+from hashlib import sha256
 from unittest.mock import Mock, patch
 from shared.audit_context import AuditContext
 
@@ -32,3 +33,19 @@ def add_audit_context(app):
         request.state.audit_context = AuditContext.from_principal(administrator_principal())
         with confirmed_native_audit():
             return await call_next(request)
+
+
+def administrator_session_row(roles):
+    principal = administrator_principal()
+    return (roles, sha256(b'csrf').hexdigest(), principal.issuer, principal.subject,
+            principal.username, principal.audit_session_id)
+
+
+@contextmanager
+def verified_api_session(client):
+    principal = administrator_principal()
+    client.headers.update({'X-RokoRAG-Console-Session': 'session', 'X-RokoRAG-Console-CSRF': 'csrf'})
+    with patch('app.services.console_storage_authorization.psycopg.connect') as connect, confirmed_native_audit():
+        connection = connect.return_value.__enter__.return_value
+        connection.execute.return_value.fetchone.return_value = administrator_session_row(principal.roles)
+        yield

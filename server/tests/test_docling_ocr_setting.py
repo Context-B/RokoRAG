@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.console_auth_fixtures import confirmed_native_audit, verified_api_session
 
 from app.api.routes.indexing import router
 from app.dataservices.docling_api_client import DoclingApiClient
@@ -39,7 +40,7 @@ class OcrSettingTests(unittest.TestCase):
         app.include_router(router)
         service = MagicMock()
         service.saved.return_value = False
-        with TestClient(app) as client, \
+        with TestClient(app) as client, verified_api_session(client), \
              patch('app.api.routes.indexing.DoclingOcrSettings', return_value=service), \
              patch('app.api.routes.indexing.settings', docling_do_ocr=True):
             self.assertEqual(client.get('/indexing/docling/ocr').json(),
@@ -97,7 +98,7 @@ class OcrConsoleTests(unittest.TestCase):
         identity = MagicMock()
         identity.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
         from tests.console_auth_fixtures import administrator_session
-        with TestClient(console_app) as client, administrator_session(), \
+        with TestClient(console_app) as client, administrator_session(), confirmed_native_audit(), \
              patch('console.main.indexing_service', return_value=service), \
              patch('console.main.identity_bootstrap_service', return_value=identity):
             page = client.get('/admin/ai?tab=parsing')
