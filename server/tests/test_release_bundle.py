@@ -419,7 +419,8 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_own_bundle_rejects_conflicting_options_before_building(self):
         for option in ('bundle_images', 'native_only', 'registry_only'):
             with self.subTest(option=option), self.assertRaisesRegex(ValueError, 'cannot be combined'):
-                builder.build_release(SimpleNamespace(bundle_own_images=True, **{option: True}))
+                builder.build_release(SimpleNamespace(publish=True, plan=False, bundle_own_images=True,
+                                                     **{option: True}))
 
     def test_bundle_rejects_two_different_images_under_one_version_tag(self):
         recipes = {name: {'default': {'build': None, 'secretAdapter': False,
