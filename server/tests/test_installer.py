@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -95,7 +96,7 @@ class InstallerTests(unittest.TestCase):
         registry.REG_SZ = 1
         registry.CreateKey.return_value.__enter__.return_value = registry.key
         executable = Path('C:/Program Files/RokoRAG/RokoRAG.Agent.Host.exe')
-        with patch.object(installer.os, 'name', 'nt'), patch.dict('sys.modules', {'winreg': registry}):
+        with patch.object(installer, 'os', SimpleNamespace(name='nt')), patch.dict('sys.modules', {'winreg': registry}):
             installer.register_native_uri_handler(executable)
         values = [call.args[-1] for call in registry.SetValueEx.call_args_list]
         self.assertIn(f'"{executable.resolve()}" --credential-authorization-uri "%1"', values)
@@ -106,7 +107,7 @@ class InstallerTests(unittest.TestCase):
         for failure in [None, ValueError('pairing-v3 is unavailable')]:
             with self.subTest(failure=failure):
                 output = io.StringIO()
-                with patch.object(installer.os, 'name', 'nt'), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={}), patch.object(installer, 'discover_identity', return_value=self.identity), patch.object(installer, 'check_native_health'), patch.object(installer, 'check_native_capabilities', return_value='Native Agent compatible.', side_effect=failure) as capabilities, contextlib.redirect_stdout(output):
+                with patch.object(installer, 'os', SimpleNamespace(name='nt')), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={}), patch.object(installer, 'discover_identity', return_value=self.identity), patch.object(installer, 'check_native_health'), patch.object(installer, 'check_native_capabilities', return_value='Native Agent compatible.', side_effect=failure) as capabilities, contextlib.redirect_stdout(output):
                     blockers = installer.preflight(installer.Installation('two-machine', 'native'), config_path, native_app, 'https://localhost:7555')
                 capabilities.assert_called_once_with('https://localhost:7555', self.identity)
                 expected = 'BLOCKED: pairing-v3 is unavailable' if failure else 'Native Agent compatible.'
@@ -120,7 +121,7 @@ class InstallerTests(unittest.TestCase):
                                   (None, 'unknown (process owner unavailable)')]:
             with self.subTest(account=account):
                 output = io.StringIO()
-                with patch.object(installer.os, 'name', 'nt'), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={'process_account': account, 'service_account': 'different-service-user'}), patch.object(installer, 'discover_identity', return_value=self.identity), patch.object(installer, 'check_native_health'), patch.object(installer, 'check_native_capabilities', return_value='Native Agent compatible.'), contextlib.redirect_stdout(output):
+                with patch.object(installer, 'os', SimpleNamespace(name='nt')), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={'process_account': account, 'service_account': 'different-service-user'}), patch.object(installer, 'discover_identity', return_value=self.identity), patch.object(installer, 'check_native_health'), patch.object(installer, 'check_native_capabilities', return_value='Native Agent compatible.'), contextlib.redirect_stdout(output):
                     installer.preflight(installer.Installation('two-machine', 'native'), config_path, native_app)
                 self.assertIn(f'Native runtime: development process (file access inherited from account: {expected}).', output.getvalue())
                 self.assertNotIn('permissions belong to its launching account', output.getvalue())
@@ -131,7 +132,7 @@ class InstallerTests(unittest.TestCase):
         executable = Path(__file__)
         discovered = {'process_account': 'DOMAIN\\rokorag-service',
                       'service_account': 'DOMAIN\\configured-service'}
-        with patch.object(installer.os, 'name', 'nt'), \
+        with patch.object(installer, 'os', SimpleNamespace(name='nt')), \
                 patch.object(installer, 'writable_directory'), \
                 patch.object(installer, 'discover_native', return_value=discovered), \
                 patch.object(installer, 'discover_identity', return_value=self.identity), \
@@ -152,7 +153,7 @@ class InstallerTests(unittest.TestCase):
     def test_unverified_local_identity_blocks_health_and_capability_requests(self):
         output = io.StringIO()
         executable = Path(__file__)
-        with patch.object(installer.os, 'name', 'nt'), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={}), patch.object(installer, 'discover_identity', side_effect=ValueError('Local identity rejected')), patch.object(installer, 'check_native_health') as health, patch.object(installer, 'check_native_capabilities') as capabilities, contextlib.redirect_stdout(output):
+        with patch.object(installer, 'os', SimpleNamespace(name='nt')), patch.object(installer, 'writable_directory'), patch.object(installer, 'discover_native', return_value={}), patch.object(installer, 'discover_identity', side_effect=ValueError('Local identity rejected')), patch.object(installer, 'check_native_health') as health, patch.object(installer, 'check_native_capabilities') as capabilities, contextlib.redirect_stdout(output):
             blockers = installer.preflight(installer.Installation('two-machine', 'native'), executable, executable)
         health.assert_not_called()
         capabilities.assert_not_called()

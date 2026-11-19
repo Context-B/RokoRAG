@@ -213,7 +213,7 @@ class ReleaseBundleTests(unittest.TestCase):
         for executable in ('wsl', 'wsl.exe'):
             command = [executable, '--distribution', 'Other-Distro', '--exec', 'docker']
             translated = '/mnt/c/test files/launcher.test'
-            with self.subTest(executable=executable), patch.object(builder.os, 'name', 'nt'), \
+            with self.subTest(executable=executable), patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)), \
                  patch.object(builder, 'run', return_value=translated) as run:
                 docker = builder.Docker(command)
                 path = docker.path(source)
@@ -972,7 +972,7 @@ class ReleaseBundleTests(unittest.TestCase):
             args = SimpleNamespace(config=config, version='v1', app_revision='HEAD', native_revision=None, plan=False, publish=True)
             with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
-                 patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder.os, 'name', 'nt'):
+                 patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)):
                 builder.build_release(args)
             with TarBundle(root / 'build/dist/rokorag-docker-v1-linux-amd64.tar') as bundle:
                 self.assertTrue(bundle.read('setup.sh').startswith(b'#!/usr/bin/env bash\n'))
@@ -1009,7 +1009,7 @@ class ReleaseBundleTests(unittest.TestCase):
             certificate = '-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n'
             with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
-                 patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder.os, 'name', 'nt'), \
+                 patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)), \
                  patch.object(builder, 'start_registry', return_value=('172.20.0.2:5001/rokorag-dev',
                      {'endpoint': '172.20.0.2:5001', 'certificate': certificate})) as registry:
                 builder.build_release(args)
@@ -1031,7 +1031,7 @@ class ReleaseBundleTests(unittest.TestCase):
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
                  patch.object(builder, 'Docker', side_effect=AssertionError('Native build must not use Docker')), \
                  patch.object(builder, 'catalog', side_effect=AssertionError('Native build must not read Docker recipes')), \
-                 patch.object(builder.os, 'name', 'nt'):
+                 patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)):
                 builder.build_release(args)
             self.assertTrue(any(command[:2] == ['dotnet', 'publish']
                                 and command[command.index('--self-contained') + 1] == 'false' for command in commands))
