@@ -60,7 +60,10 @@ class IndexingRouteTests(unittest.TestCase):
                 create.assert_not_called()
 
     def test_duplicate_active_folder_job_is_not_published(self) -> None:
+        from tests.console_auth_fixtures import confirmed_native_audit
+
         with (
+            confirmed_native_audit(),
             patch.object(indexing.scope_service, "get_scope", return_value=SimpleNamespace(roots=["/data/files"])),
             patch.object(indexing.embedding_profiles, "get_active_profile"),
             patch.object(indexing.bulk_jobs, "create", side_effect=indexing.UniqueViolation()),
@@ -113,7 +116,10 @@ class IndexingRouteTests(unittest.TestCase):
         folder_id = "11111111-1111-1111-1111-111111111111"
         scope = SimpleNamespace(roots=["/data/rokorag/files"])
         job = SimpleNamespace(job_id="job-1")
+        from tests.console_auth_fixtures import confirmed_native_audit
+
         with (
+            confirmed_native_audit(),
             patch.object(
                 indexing.scope_service, "get_scope", return_value=scope
             ) as get_scope,
