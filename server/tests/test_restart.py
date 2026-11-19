@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from scripts import restart
@@ -11,6 +13,9 @@ from scripts import restart
 
 class RestartTests(unittest.TestCase):
     def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch('scripts.deployment.installation_paths.installation_directory',
+                                side_effect=lambda name: directory / name))
         guard = patch.object(restart, 'verify_installation_engine')
         guard.start()
         self.addCleanup(guard.stop)

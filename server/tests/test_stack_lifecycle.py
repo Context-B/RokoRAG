@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -19,6 +20,11 @@ def service(name: str, replicas: int = 1) -> dict:
 
 
 class StackLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch('scripts.deployment.installation_paths.installation_directory',
+                                side_effect=lambda name: directory / name))
+
     def test_stop_menu_supports_both_modes_and_exit(self):
         with patch('builtins.input', side_effect=['x', '1']):
             self.assertEqual(stop.choose_mode(), 'scale')
