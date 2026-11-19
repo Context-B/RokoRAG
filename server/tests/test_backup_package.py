@@ -8,6 +8,12 @@ from scripts.deployment.backup_package import create, generate_key, verified
 
 class PackageTests(unittest.TestCase):
     def test_package_roundtrip_and_private_work_cleanup(self):
+        """
+        GIVEN the backup package fixtures used by this case.
+        WHEN create() runs.
+        THEN b'private recovery state' is absent from package.read_bytes() and (restored
+          / 'state/private.json').read_bytes() equals source.read_bytes().
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
@@ -23,6 +29,11 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(any(path.name.startswith('recovery-') for path in root.iterdir()))
 
     def test_wrong_key_and_modified_ciphertext_never_yield_plaintext(self):
+        """
+        GIVEN the backup package fixtures used by this case.
+        WHEN create() runs.
+        THEN ValueError is raised and any() is false.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
@@ -42,6 +53,11 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(any(path.name.startswith('recovery-') for path in root.iterdir()))
 
     def test_no_overwrite_or_archive_traversal(self):
+        """
+        GIVEN the backup package fixtures used by this case.
+        WHEN generate_key() runs.
+        THEN ValueError is raised and FileExistsError is raised.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
@@ -55,6 +71,11 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), b'private')
 
     def test_decryption_has_disk_budget(self):
+        """
+        GIVEN the backup package fixtures used by this case.
+        WHEN create() runs.
+        THEN decryption has disk budget.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'

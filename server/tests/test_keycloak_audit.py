@@ -16,6 +16,11 @@ from shared.native_audit import NativeAuditError
 
 
 def test_source_mapping_excludes_sensitive_details_and_has_stable_ids():
+    """
+    GIVEN the Keycloak audit case configured with row and request.
+    WHEN audit.submission() runs.
+    THEN source mapping excludes sensitive details and has stable IDs.
+    """
     row = dict(source_kind='user', source_id=str(uuid4()), realm_id=str(uuid4()),
         realm_name='rokorag', occurred_ms=1700000000000, event_type='LOGIN_ERROR',
         actor_user_id=None, actor_realm_id=None, client_id='console', resource_type='',
@@ -33,6 +38,11 @@ def test_source_mapping_excludes_sensitive_details_and_has_stable_ids():
 
 @pytest.mark.parametrize('acknowledge_source', [True, False])
 def test_real_grpc_requires_source_acknowledgement(acknowledge_source):
+    """
+    GIVEN Keycloak audit with the supplied acknowledge source cases.
+    WHEN server.start() runs.
+    THEN real grpc requires source acknowledgement.
+    """
     from concurrent.futures import ThreadPoolExecutor
     import grpc
     from rokorag.native.v1 import audit_pb2, audit_pb2_grpc
@@ -115,6 +125,12 @@ def live_keycloak(tmp_path):
 
 
 def test_live_capture_catchup_and_setup(live_keycloak, monkeypatch):
+    """
+    GIVEN the Keycloak audit case configured with admin.
+    WHEN httpx.post() runs.
+    THEN the expected value is truthy and policy['adminEventsDetailsEnabled'] is false
+      or empty.
+    """
     base, dsn, command, network = live_keycloak
     admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
     admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
@@ -289,6 +305,11 @@ def verify_mounted_secrets(command, network, image):
     ('[]', 'Cannot run'),
 ])
 def test_setup_reports_only_safe_failure_stages(output, expected, monkeypatch):
+    """
+    GIVEN Keycloak audit with the supplied output, expected cases.
+    WHEN pytest.raises() runs.
+    THEN setup reports only safe failure stages.
+    """
     monkeypatch.setattr('scripts.deployment.identity_maintenance.initialize', lambda *args: None)
     monkeypatch.setattr('scripts.deployment.identity_maintenance.call', lambda *args: json.loads(output))
     from unittest.mock import Mock

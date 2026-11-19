@@ -12,6 +12,12 @@ import warnings
 
 class DoclingContainerLoggingTests(unittest.TestCase):
     def test_audio_dependencies_do_not_download_weights(self):
+        """
+        GIVEN the Docling container logging fixtures used by this case.
+        WHEN read_text() runs.
+        THEN 'openai-whisper==20250625' appears in dockerfile and 'dnf install -y
+          ffmpeg' appears in dockerfile.
+        """
         dockerfile = (Path(__file__).parents[1] / 'deployment/Dockerfile.docling-audio').read_text()
         self.assertIn('openai-whisper==20250625', dockerfile)
         self.assertIn('dnf install -y ffmpeg', dockerfile)
@@ -19,6 +25,12 @@ class DoclingContainerLoggingTests(unittest.TestCase):
         self.assertNotIn('models download', dockerfile)
 
     def test_python_warning_is_rendered_as_one_log_record(self) -> None:
+        """
+        GIVEN the Docling container logging case configured with original showwarning
+          and module path.
+        WHEN importlib.util.spec_from_file_location() runs.
+        THEN python warning is rendered as one log record.
+        """
         original_showwarning = warnings.showwarning
         self.addCleanup(setattr, warnings, "showwarning", original_showwarning)
         module_path = (

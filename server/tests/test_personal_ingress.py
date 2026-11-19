@@ -27,6 +27,11 @@ def manager(tmp_path):
 
 
 def test_legacy_login_origin_command_cannot_switch_addresses(manager):
+    """
+    GIVEN the personal ingress fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN legacy login origin command cannot switch addresses.
+    """
     with pytest.raises(ValueError, match='connection-specific'):
         manager.operation('login-origin', {'origin': 'https://another.example.com'})
     manager.deploy_profile.assert_not_called()
@@ -34,6 +39,12 @@ def test_legacy_login_origin_command_cannot_switch_addresses(manager):
 
 
 def test_legacy_profile_drops_override_without_changing_certificate(manager):
+    """
+    GIVEN the personal ingress case configured with profile.
+    WHEN validate() runs.
+    THEN 'identity_origin' is absent from migrated and migrated['revision'] equals
+      profile['revision'].
+    """
     from shared.ingress import validate
     profile = json.loads(manager.settings.read_text())['ingress']
     migrated = validate(profile)
@@ -43,6 +54,11 @@ def test_legacy_profile_drops_override_without_changing_certificate(manager):
 
 
 def test_persisted_configuration_removes_legacy_override(manager):
+    """
+    GIVEN the personal ingress case configured with document.
+    WHEN persistent_configuration() runs.
+    THEN persisted configuration removes legacy override.
+    """
     from shared.public_urls import persistent_configuration
     document = json.loads(manager.settings.read_text())
     document['settings'] = {'KEYCLOAK_PUBLIC_URL': 'https://chat.example.com/identity'}

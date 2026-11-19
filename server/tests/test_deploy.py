@@ -15,6 +15,11 @@ from scripts import deploy
 
 class DeploymentCommandTests(unittest.TestCase):
     def test_install_entry_points(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN deploy.main() runs.
+        THEN deploy.main() equals 0 and install receives the expected call.
+        """
         for arguments, forwarded in (([], []), (['install', '--yes'], ['--yes']),
                                      (['--layout', 'one-machine'], ['--layout', 'one-machine'])):
             with self.subTest(arguments=arguments), patch.object(deploy, 'install_command', return_value=0) as install:
@@ -22,6 +27,11 @@ class DeploymentCommandTests(unittest.TestCase):
                 install.assert_called_once_with(forwarded)
 
     def test_deployment_commands_and_update_shortcuts(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN deploy.main() runs.
+        THEN deploy.main() equals 0 and command receives the expected call.
+        """
         for operation in ('setup', 'update', 'repair', 'plan', 'status', 'explain', 'gpu', 'engine'):
             with self.subTest(operation=operation), patch.object(deploy, 'deployment_command', return_value=0) as command:
                 self.assertEqual(deploy.main([operation]), 0)
@@ -32,6 +42,11 @@ class DeploymentCommandTests(unittest.TestCase):
                 command.assert_called_once_with(['update', option], implicit_update=True)
 
     def test_removed_compose_flags_never_start_installation(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN deploy.main() runs.
+        THEN SystemExit is raised and error.exception.code equals 2.
+        """
         for flag in ('--mode', '--env-file', '--example-file', '--domain'):
             for arguments in ([flag, 'value'], ['install', flag + '=value']):
                 errors = io.StringIO()
@@ -45,6 +60,11 @@ class DeploymentCommandTests(unittest.TestCase):
                     self.assertIn('Use deploy.py install', errors.getvalue())
 
     def test_help_has_current_commands_and_does_not_run_workflows(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN deploy.main() runs.
+        THEN help has current commands and does not run workflows.
+        """
         for args in (['--help'], ['install', '--help'], ['update', '--help']):
             output = io.StringIO()
             with patch.object(deploy.installer, 'execute') as install, \
@@ -59,6 +79,11 @@ class DeploymentCommandTests(unittest.TestCase):
             self.assertNotIn('--example-file', output.getvalue())
 
     def test_install_and_update_pass_typed_requests(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN deploy.main() runs.
+        THEN deploy.main() equals 0 and request.config equals Path().
+        """
         with patch.object(deploy.installer, 'execute', return_value=0) as install:
             self.assertEqual(deploy.main(['install', '--config', 'saved.json', '--yes']), 0)
         request = install.call_args.args[0]
@@ -70,11 +95,21 @@ class DeploymentCommandTests(unittest.TestCase):
         self.assertTrue(update.call_args.args[0].rebuild)
 
     def test_unknown_command_is_an_error(self):
+        """
+        GIVEN the deploy fixtures used by this case.
+        WHEN contextlib.redirect_stderr() runs.
+        THEN unknown command is an error.
+        """
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
             deploy.main(['compose'])
         self.assertEqual(error.exception.code, 2)
 
     def test_direct_script_invocation_from_another_directory(self):
+        """
+        GIVEN the deploy case configured with root and cases.
+        WHEN subprocess.run() runs.
+        THEN result.returncode equals 0 and 'usage:' appears in result.stdout.lower().
+        """
         root = Path(__file__).resolve().parents[1]
         cases = [('deploy.py', ['--help']), ('deploy.py', ['install', '--help']),
                  ('deploy.py', ['update', '--help']), ('start.py', ['--help']),

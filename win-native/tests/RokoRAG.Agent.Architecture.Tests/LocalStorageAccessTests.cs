@@ -14,6 +14,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class LocalStorageAccessTests
 {
+    // Local pipe token authorizes HTTPS only and is unique per service instance.
     [Fact]
     public async Task Local_pipe_token_authorizes_https_only_and_is_unique_per_service_instance()
     {

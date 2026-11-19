@@ -24,6 +24,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
 
 
     def test_native_mount_inspection_enrolls_reference_and_preserves_root(self):
+        """
+        GIVEN the native watched folders fixtures used by this case.
+        WHEN str() runs.
+        THEN native mount inspection enrolls reference and preserves root.
+        """
         with patch.object(crawl,'is_native_source',return_value=True), patch.object(crawl,'NativeFileService') as client, \
                 patch.object(crawl,'enroll_source_reference') as enroll:
             client.return_value.inspect.return_value = {'generation':'g', 'identity':'i', 'relativePath':'.'}
@@ -33,12 +38,22 @@ class NativeWatchedFolderTests(unittest.TestCase):
         self.assertEqual(result.relative_path, '.')
 
     def test_listing_rejects_out_of_scope_paths(self):
+        """
+        GIVEN the native watched folders case configured with remote.
+        WHEN NativeFileService(remote).children() runs.
+        THEN listing rejects out of scope paths.
+        """
         remote = Mock()
         remote.request.return_value = {'generation':'g', 'identity':'i', 'entries':[{'relativePath':'../outside', 'directory':True}]}
         with self.assertRaises(Exception):
             NativeFileService(remote).children(str(self.source_id))
 
     def test_is_file_uses_native_stat_and_validates_presence_metadata(self):
+        """
+        GIVEN the native watched folders case configured with path and remote.
+        WHEN service.is_file() runs.
+        THEN is file uses native stat and validates presence metadata.
+        """
         path = source_path(str(self.source_id), 'hello.txt')
         remote = Mock()
         remote.request.return_value = {
@@ -56,6 +71,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
             service.is_file(path)
 
     def test_materialization_uses_temporary_content_and_checks_hash(self):
+        """
+        GIVEN the native watched folders case configured with remote and metadata.
+        WHEN service.materialize() runs.
+        THEN materialization uses temporary content and checks hash.
+        """
         remote = Mock()
         metadata = {'generation':'g', 'identity':'i', 'etag':'a' * 64,
                     'modifiedNs':1700000000000000000, 'size':5, 'exists':True, 'directory':False}
@@ -74,6 +94,12 @@ class NativeWatchedFolderTests(unittest.TestCase):
                 self.fail('Changed content must never reach the parser')
 
     def test_materialization_streams_binary_response_with_progress(self):
+        """
+        GIVEN native watched folders with progress.
+        WHEN progress() runs.
+        THEN Path(filename).read_bytes() equals b'hello' and remote.download_content
+          receives the expected call.
+        """
         remote = Mock()
         metadata = {'generation':'g', 'identity':'i', 'etag':'b' * 64,
                     'modifiedNs':1700000000000000000, 'size':5, 'exists':True, 'directory':False}
@@ -95,6 +121,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
         self.assertEqual(progress.call_args_list, [call(3), call(5)])
 
     def test_materialization_resumes_an_interrupted_binary_response(self):
+        """
+        GIVEN the native watched folders case configured with remote and attempts.
+        WHEN progress() runs.
+        THEN offset equals 3 and Path(filename).read_bytes() equals b'hello'.
+        """
         remote = Mock()
         remote.request.return_value = {'generation':'g', 'identity':'i', 'etag':'c' * 64,
             'modifiedNs':1700000000000000000, 'size':5, 'exists':True, 'directory':False}
@@ -121,6 +152,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
         self.assertEqual(progress.call_args_list, [call(3), call(5)])
 
     def test_authorization_rejects_disabled_child_even_when_parent_is_active(self):
+        """
+        GIVEN the native watched folders scenario where parent is active.
+        WHEN source_path() runs.
+        THEN authorization rejects disabled child even when parent is active.
+        """
         nested = CrawlFolder(folder_id=uuid4(), source_id=self.source_id, source_type='native_agent',
             source_root=self.folder.source_root, root_path=source_path(str(self.source_id), 'private'),
             relative_path='private', is_active=False)
@@ -132,6 +168,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
                 CrawlAuthorizationService(scope_service).authorize(self.folder_id, source_path(str(self.source_id), 'private/test.txt'))
 
     def test_delete_rechecks_presence_and_preserves_recreated_file(self):
+        """
+        GIVEN the native watched folders case configured with event.
+        WHEN activities._normalize_file_change() runs.
+        THEN delete rechecks presence and preserves recreated file.
+        """
         from app.services import pipeline_steps as activities
         event = {'file_path':source_path(str(self.source_id), 'hello.txt'), 'operation':'delete'}
         with patch.object(activities,'CrawlScopeService') as scope, \
@@ -144,6 +185,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
             self.assertEqual(activities._normalize_file_change(event)['operation'], 'delete')
 
     def test_delete_preserves_now_excluded_existing_file_and_requires_source_access(self):
+        """
+        GIVEN the native watched folders fixtures used by this case.
+        WHEN source_path() runs.
+        THEN delete preserves now excluded existing file and requires source access.
+        """
         from app.services import pipeline_steps as activities
         event = {'file_path':source_path(str(self.source_id), 'hello.txt'), 'operation':'delete'}
         with patch.object(activities,'CrawlScopeService') as scope, \
@@ -158,6 +204,11 @@ class NativeWatchedFolderTests(unittest.TestCase):
                 activities._normalize_file_change(event)
 
     def test_virtual_path_preserves_unicode_and_does_not_accept_traversal(self):
+        """
+        GIVEN the native watched folders case configured with path.
+        WHEN split_native_path() runs.
+        THEN virtual path preserves unicode and does not accept traversal.
+        """
         path = source_path(str(self.source_id), 'Straße/hello.txt')
         self.assertEqual(split_native_path(path), (str(self.source_id), 'Straße/hello.txt'))
         with self.assertRaises(Exception):

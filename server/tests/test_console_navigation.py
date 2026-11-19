@@ -25,6 +25,11 @@ PUBLIC_URLS = {
 
 class NavigationServiceTests(unittest.TestCase):
     def test_signoz_links_and_redirect_normalize_saved_base_urls(self):
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN NavigationService().links() runs.
+        THEN links['signoz'].url equals expected and response.status_code equals 303.
+        """
         from console.main import signoz_ui
         for suffix in ('/logs', '/logs/'):
             with self.subTest(suffix=suffix), patch.dict('os.environ', {
@@ -39,12 +44,23 @@ class NavigationServiceTests(unittest.TestCase):
                 self.assertEqual(response.headers['location'], expected)
 
     def test_no_auth_link_uses_development_session_entry(self):
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN NavigationService().links() runs.
+        THEN no auth link uses development session entry.
+        """
         with patch.dict('os.environ', PUBLIC_URLS, clear=True):
             links = {link.key:link for link in NavigationService().links(no_auth=True, pipeline_administrator=True)}
         self.assertEqual(links['litellm'].url, '/admin/ai?tab=models')
         self.assertNotIn('Keycloak', links['traefik'].authentication)
 
     def test_builds_all_human_facing_service_links_from_public_urls(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN NavigationService.from_environment().links() runs.
+        THEN set() equals the expected value and by_key['keycloak'].url equals the
+          expected text.
+        """
         with patch.dict(
             "os.environ",
             {
@@ -82,6 +98,11 @@ class NavigationServiceTests(unittest.TestCase):
         self.assertEqual(by_key['backups'].url, '/services/backups')
 
     def test_rejects_unsafe_public_url_schemes(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN NavigationService().links() runs.
+        THEN ValueError is raised.
+        """
         for variable in PUBLIC_URLS:
             if variable == 'LITELLM_PUBLIC_URL':
                 continue  # Retired gateway UI; models use the Console origin.
@@ -91,6 +112,11 @@ class NavigationServiceTests(unittest.TestCase):
                 NavigationService().links(pipeline_administrator=True)
 
     def test_litellm_links_to_the_administrative_ui(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN NavigationService.from_environment().links() runs.
+        THEN by_key['litellm'].url equals '/admin/ai?tab=models'.
+        """
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
             by_key = {
                 link.key: link for link in NavigationService.from_environment().links(pipeline_administrator=True)
@@ -115,6 +141,12 @@ class DashboardTemplateTests(unittest.TestCase):
             principal=SimpleNamespace(is_pipeline_administrator=True, is_indexing_administrator=True)))
 
     def test_watched_folders_opens_without_contacting_native(self):
+        """
+        GIVEN the console navigation case configured with arguments.
+        WHEN render() runs.
+        THEN the expected text appears in rendered and 'hx-trigger="load"' appears in
+          rendered.
+        """
         with patch('console.main.watched_folder_guidance', side_effect=AssertionError('Source discovery blocks on Native')), \
                 patch('console.main.storage_connection_context', side_effect=AssertionError('Native unavailable')), \
                 patch('console.main.templates.TemplateResponse') as response:
@@ -127,6 +159,12 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn('No file locations are configured.', rendered)
 
     def test_dashboard_links_every_human_facing_service(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN render() runs.
+        THEN '>Dashboard</h2>' appears in rendered and 'bg-slate-900' is absent from
+          rendered.
+        """
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
             links = NavigationService().links(pipeline_administrator=True, identity_administrator=True)
         self.environment.globals["service_links"] = links
@@ -151,6 +189,11 @@ class DashboardTemplateTests(unittest.TestCase):
             self.assertIn(link.url, rendered)
 
     def test_setup_dialog_shows_remaining_links_and_optional_chat(self) -> None:
+        """
+        GIVEN the console navigation case configured with steps.
+        WHEN render() runs.
+        THEN setup dialog shows remaining links and optional chat.
+        """
         steps = [SetupStep('Configure watched folders', '/admin/folders'),
                  SetupStep('Configure indexing model', '/admin/ai?tab=embeddings'),
                  SetupStep('Run the first Sync', '/admin/indexing'),
@@ -171,6 +214,11 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn('Setup checklist (', completed)
 
     def test_setup_error_is_not_presented_as_missing_configuration(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN render() runs.
+        THEN setup error is not presented as missing configuration.
+        """
         rendered = self.environment.get_template('admin/dashboard.html').render(
             service_links=[], setup_steps=[], setup_error='Setup status is unavailable.')
         self.assertIn('Setup status unavailable', rendered)
@@ -179,6 +227,11 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn('Configure watched folders →', rendered)
 
     def test_dashboard_keeps_rendering_when_status_query_fails(self) -> None:
+        """
+        GIVEN the console navigation scenario where status query fails.
+        WHEN index() runs.
+        THEN dashboard keeps rendering when status query fails.
+        """
         with patch('console.main.setup_checklist_service') as checklist, \
              patch('console.main.identity_bootstrap_service') as identity, \
              patch('console.main.NavigationService.from_environment') as navigation, \
@@ -193,6 +246,12 @@ class DashboardTemplateTests(unittest.TestCase):
 
 
     def test_gateway_navigation_is_static_html_without_script(self) -> None:
+        """
+        GIVEN the console navigation case configured with project root and dynamic
+          config.
+        WHEN dynamic_config.casefold() runs.
+        THEN gateway navigation is static html without script.
+        """
         project_root = Path(__file__).parents[1]
         dynamic_config = (
             project_root / "deployment" / "traefik" / "dynamic.yml"
@@ -209,6 +268,12 @@ class DashboardTemplateTests(unittest.TestCase):
 
 
     def test_signoz_ui_uses_admin_only_oidc_and_impersonation(self) -> None:
+        """
+        GIVEN the console navigation case configured with project root and signoz
+          compose.
+        WHEN read_text() runs.
+        THEN signoz UI uses admin only OIDC and impersonation.
+        """
         project_root = Path(__file__).parents[1]
         signoz_compose = (
             project_root / "deployment" / "signoz" / "compose.yaml"
@@ -257,6 +322,11 @@ class DashboardTemplateTests(unittest.TestCase):
     def test_traefik_dashboard_is_disabled_by_default_and_uses_oidc_when_enabled(
         self,
     ) -> None:
+        """
+        GIVEN the console navigation scenario where enabled.
+        WHEN read_text() runs.
+        THEN traefik dashboard is disabled by default and uses OIDC when enabled.
+        """
         project_root = Path(__file__).parents[1]
         compose = (project_root / "deployment" / "docker-compose.yml").read_text(
             encoding="utf-8"
@@ -280,6 +350,11 @@ class DashboardTemplateTests(unittest.TestCase):
         )
 
     def test_model_gateway_has_no_public_management_route(self):
+        """
+        GIVEN the console navigation case configured with root and stack.
+        WHEN any() runs.
+        THEN model gateway has no public management route.
+        """
         import json
         root = Path(__file__).parents[1]
         stack = json.loads((root / 'deployment/swarm/stack.template.json').read_text())
@@ -292,6 +367,12 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertFalse(any(':4000' in port for port in stack['services']['traefik']['ports']))
 
     def test_console_base_defers_navigation_to_gateway_toolbar(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN render() runs.
+        THEN '<header' is absent from base_template and 'aria-label="Console sections"'
+          is absent from base_template.
+        """
         base_template = self.environment.get_template("base.html").render()
 
         self.assertNotIn("<header", base_template)
@@ -299,6 +380,12 @@ class DashboardTemplateTests(unittest.TestCase):
         self.assertNotIn('aria-label="Platform services"', base_template)
 
     def test_logout_confirmation_posts_csrf_token(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN render() runs.
+        THEN 'action="/auth/logout"' appears in rendered and 'value="csrf-token"'
+          appears in rendered.
+        """
         class State:
             csrf_token = "csrf-token"
 
@@ -321,6 +408,11 @@ class SetupChecklistServiceTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_backup_outage_keeps_required_recovery_step(self):
+        """
+        GIVEN the console navigation case configured with connection.
+        WHEN remaining_steps() runs.
+        THEN backup outage keeps required recovery step.
+        """
         connection = MagicMock()
         connection.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchone.return_value = (True, True, True, True)
         self.backup_status.side_effect = OSError('unavailable')
@@ -329,6 +421,11 @@ class SetupChecklistServiceTests(unittest.TestCase):
                 [SetupStep('Configure and verify database recovery', '/services/backups')])
 
     def test_finished_sync_with_file_failures_counts_but_aborted_run_does_not(self) -> None:
+        """
+        GIVEN console navigation with file failures counts but aborted run does not.
+        WHEN db.execute() runs.
+        THEN finished sync with file failures counts but aborted run does not.
+        """
         import sqlite3
         connection = MagicMock()
         cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
@@ -364,6 +461,11 @@ class SetupChecklistServiceTests(unittest.TestCase):
                     self.assertEqual(bool(db.execute(sql).fetchone()[2]), expected)
 
     def test_completed_steps_disappear_but_optional_chat_remains(self) -> None:
+        """
+        GIVEN the console navigation case configured with connection.
+        WHEN remaining_steps() runs.
+        THEN completed steps disappear but optional chat remains.
+        """
         connection = MagicMock()
         connection.__enter__.return_value.cursor.return_value.__enter__.return_value.fetchone.return_value = (
             True, True, True, False)
@@ -372,6 +474,12 @@ class SetupChecklistServiceTests(unittest.TestCase):
         self.assertEqual(steps, [SetupStep('Configure chat client', '/admin/chat-clients', optional=True)])
 
     def test_unfinished_core_steps_and_completed_checklist(self) -> None:
+        """
+        GIVEN the console navigation case configured with connection and cursor.
+        WHEN remaining_steps() runs.
+        THEN len() equals 4 and [step.optional for step in steps] equals [False, False,
+          False, True].
+        """
         connection = MagicMock()
         cursor = connection.__enter__.return_value.cursor.return_value.__enter__.return_value
         with patch('console.services.setup_checklist_service.psycopg.connect', return_value=connection):
@@ -386,6 +494,11 @@ class SetupChecklistServiceTests(unittest.TestCase):
         self.assertIn('f.is_active AND s.is_active', sql)
 
     def test_database_failure_does_not_look_like_completed_setup(self) -> None:
+        """
+        GIVEN the console navigation fixtures used by this case.
+        WHEN psycopg.OperationalError() runs.
+        THEN database failure does not look like completed setup.
+        """
         with patch('console.services.setup_checklist_service.psycopg.connect',
                    side_effect=psycopg.OperationalError('Database unavailable')):
             with self.assertRaises(SetupChecklistError):

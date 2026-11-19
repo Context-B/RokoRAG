@@ -12,6 +12,12 @@ from console.services.embedding_profile_service import EmbeddingProfileService
 
 class LocalRebuildRequestTests(unittest.TestCase):
     def test_stored_chunks_send_document_context_for_each_batch(self):
+        """
+        GIVEN the embedding rebuild case configured with profile and conn.
+        WHEN str() runs.
+        THEN context['generation_id'] equals str() and context['file_path'] equals
+          '/documents/example.pdf'.
+        """
         from app.services.embedding_rebuild_service import EmbeddingRebuildService
         job_id, document_id, source_generation, result_generation, index_id = [uuid4() for _ in range(5)]
         profile = {'route_type': 'local_fastembed', 'model_reference': 'test-model',
@@ -62,6 +68,11 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
               'vector_dimensions': 768, 'embedding_batch_size': 32}
 
     def test_changed_model_stages_corpus_and_preserves_active_selection(self):
+        """
+        GIVEN the embedding rebuild case configured with connection.
+        WHEN EmbeddingProfileService('test')._stage_change() runs.
+        THEN changed model stages corpus and preserves active selection.
+        """
         connection = MagicMock()
         connection.execute.side_effect = [
             MagicMock(fetchone=lambda: ('cloud_litellm', 'old-model', None, 768, None, 400)),
@@ -80,6 +91,11 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
                              for call in connection.execute.call_args_list))
 
     def test_batch_size_only_change_does_not_rebuild(self):
+        """
+        GIVEN the embedding rebuild case configured with connection.
+        WHEN EmbeddingProfileService('test')._stage_change() runs.
+        THEN batch size only change does not rebuild.
+        """
         connection = MagicMock()
         connection.execute.side_effect = [
             MagicMock(fetchone=lambda: ('cloud_litellm', 'new-model', None, 768, None, 400)),
@@ -95,6 +111,12 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
         rebuild.return_value.schedule.assert_not_called()
 
     def test_preparation_change_rebuilds_same_model(self):
+        """
+        GIVEN the embedding rebuild case configured with connection.
+        WHEN EmbeddingProfileService('test')._stage_change() runs.
+        THEN EmbeddingProfileService('test')._stage_change() is true and
+          rebuild.return_value.schedule receives the expected call.
+        """
         connection = MagicMock()
         connection.execute.side_effect = [
             MagicMock(fetchone=lambda: ('cloud_litellm', 'new-model', None, 768, None, 400)),

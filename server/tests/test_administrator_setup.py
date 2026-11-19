@@ -26,6 +26,11 @@ def maintenance_transport(monkeypatch):
 
 @pytest.mark.parametrize('offline,fail_job', [(False, False), (True, False), (True, True)])
 def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkeypatch, offline, fail_job):
+    """
+    GIVEN administrator setup with the supplied offline, fail job cases.
+    WHEN pytest.raises() runs.
+    THEN advanced host recovery uses stdin and cleans temporary resources.
+    """
     from scripts.setup.administrator import recovery_command
     from scripts.deployment import docker_operations as ops
     calls = []
@@ -69,6 +74,11 @@ def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkey
 
 
 def test_advanced_host_recovery_cancel_is_non_mutating(monkeypatch):
+    """
+    GIVEN the administrator setup case configured with docker.
+    WHEN recovery_command() runs.
+    THEN advanced host recovery cancel is non mutating.
+    """
     from scripts.setup.administrator import recovery_command
     from scripts.deployment import docker_operations as ops
     docker = Mock()
@@ -85,12 +95,23 @@ def test_advanced_host_recovery_cancel_is_non_mutating(monkeypatch):
     ([{'providerId': 'ldap'}], [], 'federated_empty'),
 ])
 def test_recovery_inventory_counts_disabled_accounts_and_federation(providers, users, expected):
+    """
+    GIVEN administrator setup with the supplied providers, users, expected cases.
+    WHEN keycloak.local_recovery_inventory() runs.
+    THEN recovery inventory counts disabled accounts and federation.
+    """
     keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
     keycloak._request = Mock(side_effect=[(200, {}), (200, []), (200, providers), (200, users)])
     assert keycloak.local_recovery_inventory() == expected
 
 
 def test_empty_completed_local_install_offers_recovery_without_mutation():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN provision() runs.
+    THEN provision(service, 'status')['status'] equals 'local_recovery_required' and
+      service.recover_empty_local receives no calls.
+    """
     service = Mock()
     service.get_state.return_value = IdentityBootstrapState(status='complete', identity_mode='local')
     service.keycloak.local_recovery_inventory.return_value = 'empty'
@@ -100,6 +121,11 @@ def test_empty_completed_local_install_offers_recovery_without_mutation():
 
 
 def test_failed_inventory_is_not_an_empty_realm():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN provision() runs.
+    THEN failed inventory is not an empty realm.
+    """
     service = Mock()
     service.keycloak.local_recovery_inventory.side_effect = RuntimeError('private response')
     assert provision(service, 'status') == {'status': 'identity_lookup_failed'}
@@ -107,6 +133,11 @@ def test_failed_inventory_is_not_an_empty_realm():
 
 
 def test_recovery_does_not_adopt_an_unrelated_account_with_the_same_username():
+    """
+    GIVEN administrator setup with the same username.
+    WHEN pytest.raises() runs.
+    THEN recovery does not adopt an unrelated account with the same username.
+    """
     keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
     keycloak._request = Mock(return_value=(200, [{'id': 'unrelated', 'username': 'admin'}]))
     with pytest.raises(IdentityBootstrapError, match='another account'):
@@ -114,6 +145,12 @@ def test_recovery_does_not_adopt_an_unrelated_account_with_the_same_username():
 
 
 def test_recovery_rechecks_eligibility_before_changing_the_grant_record():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN IdentityBootstrapError is raised and repository.begin_local_recovery receives
+      no calls.
+    """
     from console.services.identity_bootstrap_service import IdentityBootstrapService
     repository, keycloak = Mock(), Mock()
     repository.get.return_value = IdentityBootstrapState(status='complete', identity_mode='local')
@@ -126,12 +163,22 @@ def test_recovery_rechecks_eligibility_before_changing_the_grant_record():
 
 
 def test_recovery_requires_interactive_credentials():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN recovery requires interactive credentials.
+    """
     with pytest.raises(ValueError, match='interactively'):
         ensure_administrator(engine('local_recovery_required', 'local'), CONFIG, unattended=True)
 
 
 @pytest.mark.parametrize('mode,inventory', [('enterprise_oidc', 'empty'), ('local', 'federated')])
 def test_saved_or_live_federation_blocks_recovery(mode, inventory):
+    """
+    GIVEN administrator setup with the supplied mode, inventory cases.
+    WHEN provision() runs.
+    THEN saved or live federation blocks recovery.
+    """
     service = Mock()
     service.get_state.return_value = IdentityBootstrapState(status='complete', identity_mode=mode)
     service.keycloak.local_recovery_inventory.return_value = inventory
@@ -147,6 +194,12 @@ def engine(status='required', mode=None):
 
 
 def test_first_install_creates_account_with_private_input_and_prints_login_url(capsys):
+    """
+    GIVEN administrator setup with private input and prints login URL.
+    WHEN ensure_administrator() runs.
+    THEN args equals ('maintenance', 'create') and json.loads() equals the expected
+      value.
+    """
     docker = engine()
     read = Mock(side_effect=['admin', 'admin@example.test'])
     password = Mock(return_value='test-password-long-enough')
@@ -162,6 +215,11 @@ def test_first_install_creates_account_with_private_input_and_prints_login_url(c
 
 @pytest.mark.parametrize('status,mode', [('complete', 'local'), ('complete', 'enterprise_oidc'), ('awaiting_login_verification', 'local')])
 def test_existing_configuration_never_prompts_or_recreates_account(status, mode):
+    """
+    GIVEN administrator setup with the supplied status, mode cases.
+    WHEN ensure_administrator() runs.
+    THEN existing configuration never prompts or recreates account.
+    """
     docker = engine(status, mode)
     read, password = Mock(), Mock()
     ensure_administrator(docker, CONFIG, unattended=True, read=read, password=password)
@@ -171,6 +229,11 @@ def test_existing_configuration_never_prompts_or_recreates_account(status, mode)
 
 
 def test_no_auth_upgrade_creates_account_and_password_confirmation_retries():
+    """
+    GIVEN the administrator setup case configured with docker and password.
+    WHEN ensure_administrator() runs.
+    THEN no auth upgrade creates account and password confirmation retries.
+    """
     docker = engine(mode='no_auth')
     password = Mock(side_effect=['different', 'mismatch', 'short', 'short', 'correct-password', 'correct-password'])
     ensure_administrator(docker, CONFIG, read=Mock(side_effect=['admin', 'admin@example.test']), password=password)
@@ -179,6 +242,11 @@ def test_no_auth_upgrade_creates_account_and_password_confirmation_retries():
 
 
 def test_unattended_new_install_requires_interactive_setup():
+    """
+    GIVEN the administrator setup case configured with docker.
+    WHEN pytest.raises() runs.
+    THEN unattended new install requires interactive setup.
+    """
     docker = engine()
     with pytest.raises(ValueError, match='interactively'):
         ensure_administrator(docker, CONFIG, unattended=True)
@@ -186,6 +254,11 @@ def test_unattended_new_install_requires_interactive_setup():
 
 
 def test_server_side_recheck_preserves_account_if_another_setup_finished():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN provision() runs.
+    THEN server side recheck preserves account if another setup finished.
+    """
     service = Mock()
     service.get_state.return_value = IdentityBootstrapState(status='awaiting_login_verification', identity_mode='local',
                                                           identity_admin_auto_assign=True)
@@ -195,6 +268,11 @@ def test_server_side_recheck_preserves_account_if_another_setup_finished():
 
 
 def test_interrupted_federation_is_not_replaced():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN provision() runs.
+    THEN interrupted federation is not replaced.
+    """
     service = Mock()
     service.get_state.return_value = IdentityBootstrapState(status='failed', identity_mode='enterprise_oidc')
     assert provision(service, 'create', {})['status'] == 'federation_repair_required'
@@ -202,6 +280,11 @@ def test_interrupted_federation_is_not_replaced():
 
 
 def test_keycloak_creates_password_and_admin_group_together():
+    """
+    GIVEN the administrator setup case configured with Keycloak.
+    WHEN keycloak.provision_local_administrator() runs.
+    THEN args[0] equals 'POST' and args[2]['groups'] equals ['/rokorag-administrators'].
+    """
     keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
     keycloak._request = Mock(return_value=(200, []))
     keycloak._request_with_headers = Mock(return_value=(201, None, {'Location': '/users/new-id'}))
@@ -214,6 +297,11 @@ def test_keycloak_creates_password_and_admin_group_together():
 
 
 def test_retry_never_resets_existing_administrator_password_or_mfa():
+    """
+    GIVEN the administrator setup case configured with Keycloak.
+    WHEN all() runs.
+    THEN all() is truthy and keycloak._request_with_headers receives no calls.
+    """
     keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
     keycloak._request = Mock(side_effect=[(200, [{'id': 'existing'}]), (200, [{'path': '/rokorag-administrators'}])])
     keycloak._request_with_headers = Mock()
@@ -223,6 +311,11 @@ def test_retry_never_resets_existing_administrator_password_or_mfa():
 
 
 def test_existing_non_admin_username_is_not_elevated():
+    """
+    GIVEN the administrator setup case configured with Keycloak.
+    WHEN pytest.raises() runs.
+    THEN existing non admin username is not elevated.
+    """
     keycloak = KeycloakAdminClient('http://keycloak:8080', 'bootstrap', 'secret')
     keycloak._request = Mock(side_effect=[(200, [{'id': 'ordinary'}]), (200, [])])
     with pytest.raises(IdentityBootstrapError, match='Choose another username'):
@@ -231,6 +324,11 @@ def test_existing_non_admin_username_is_not_elevated():
 
 
 def test_browser_cannot_create_accounts_through_retired_routes():
+    """
+    GIVEN the administrator setup fixtures used by this case.
+    WHEN client.post() runs.
+    THEN browser cannot create accounts through retired routes.
+    """
     from unittest.mock import patch
     from fastapi.testclient import TestClient
     from console.main import app
@@ -246,6 +344,11 @@ def test_browser_cannot_create_accounts_through_retired_routes():
 
 
 def test_account_step_runs_after_readiness_and_before_success():
+    """
+    GIVEN the administrator setup case configured with flow and keys.
+    WHEN keys.index() runs.
+    THEN account step runs after readiness and before success.
+    """
     from scripts.deployment.deploy_workflow import DeploymentWorkflow
     from scripts.deployment.requests import DeploymentRequest
     from pathlib import Path
@@ -256,6 +359,11 @@ def test_account_step_runs_after_readiness_and_before_success():
 
 
 def test_backend_failure_does_not_report_success_or_print_password(capsys):
+    """
+    GIVEN the administrator setup case configured with docker.
+    WHEN pytest.raises() runs.
+    THEN backend failure does not report success or print password.
+    """
     docker = engine()
     docker.run.side_effect = ['abc123', '{"status":"required"}', '{"status":"error"}']
     with pytest.raises(ValueError, match='could not finish') as error:

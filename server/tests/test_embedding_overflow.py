@@ -24,6 +24,11 @@ def counters():
 
 
 def test_isolates_bad_chunk_preserves_unicode_and_pairs_counts_once():
+    """
+    GIVEN the embedding overflow case configured with original and stats.
+    WHEN embed_with_overflow_recovery() runs.
+    THEN isolates bad chunk preserves unicode and pairs counts once.
+    """
     original = ['short', 'résumé 日本語 😀 ' * 80, 'okay']
     stats = counters()
 
@@ -44,6 +49,11 @@ def test_isolates_bad_chunk_preserves_unicode_and_pairs_counts_once():
     (429, 'input too long'), (401, 'input too long'), (500, 'input too long'),
     (400, 'invalid API key'), (400, 'invalid dimensions'), (413, 'request entity too large')])
 def test_unrelated_errors_are_not_split(code, message):
+    """
+    GIVEN embedding overflow with the supplied code, message cases.
+    WHEN is_input_too_long() runs.
+    THEN unrelated errors are not split.
+    """
     error = rejection(message, code)
     assert not is_input_too_long(error)
     embed, stats = Mock(side_effect=error), counters()
@@ -54,6 +64,11 @@ def test_unrelated_errors_are_not_split(code, message):
 
 
 def test_batch_only_limit_does_not_count_innocent_chunks():
+    """
+    GIVEN the embedding overflow case configured with stats.
+    WHEN embed_with_overflow_recovery() runs.
+    THEN batch only limit does not count innocent chunks.
+    """
     stats = counters()
     def embed(texts):
         if len(texts) > 1:
@@ -64,6 +79,11 @@ def test_batch_only_limit_does_not_count_innocent_chunks():
 
 
 def test_local_validation_rejection_recovers():
+    """
+    GIVEN the embedding overflow case configured with stats.
+    WHEN all() runs.
+    THEN all() is truthy and stats.record receives the expected call.
+    """
     stats = counters()
     def embed(texts):
         if any(len(text) > 20 for text in texts):
@@ -75,6 +95,11 @@ def test_local_validation_rejection_recovers():
 
 
 def test_recovery_is_bounded_and_does_not_silently_drop_input():
+    """
+    GIVEN the embedding overflow case configured with stats.
+    WHEN pytest.raises() runs.
+    THEN recovery is bounded and does not silently drop input.
+    """
     stats = counters()
     with pytest.raises(EmbeddingInputTooLong, match='remains too large'):
         embed_with_overflow_recovery(['x'], Mock(side_effect=rejection()), stats=stats)
@@ -83,6 +108,11 @@ def test_recovery_is_bounded_and_does_not_silently_drop_input():
 
 @pytest.mark.parametrize('name', ['openai/text-embedding-3-small', 'cohere/embed-english-light-v3.0', 'provider/unknown'])
 def test_document_target_400_and_native_limits(name):
+    """
+    GIVEN embedding overflow with the supplied name cases.
+    WHEN prepare_chunks() runs.
+    THEN document target 400 and native limits.
+    """
     native = cloud_preparation(name)
     profile = {'route_type': 'cloud_litellm', 'preparation': native.policy.public()}
     source = 'English sentence. 日本語 résumé 😀.\n\n' * 500
@@ -93,6 +123,11 @@ def test_document_target_400_and_native_limits(name):
 
 
 def test_stats_failure_does_not_abort_embedding():
+    """
+    GIVEN the embedding overflow case configured with stats.
+    WHEN embed_with_overflow_recovery() runs.
+    THEN stats failure does not abort embedding.
+    """
     stats = counters()
     stats.snapshot.side_effect = RuntimeError('offline')
     assert embed_with_overflow_recovery(['hello'], lambda texts: [[1]], stats=stats) == [('hello', [1])]
@@ -100,12 +135,22 @@ def test_stats_failure_does_not_abort_embedding():
 
 
 def test_cancellation_during_recovery_is_respected():
+    """
+    GIVEN the embedding overflow fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN cancellation during recovery is respected.
+    """
     stats, check = counters(), Mock(side_effect=[None, InterruptedError('cancelled')])
     with pytest.raises(InterruptedError):
         embed_with_overflow_recovery(['hello world'], Mock(side_effect=rejection()), check=check, stats=stats)
 
 
 def test_reset_endpoint_and_percentage_render():
+    """
+    GIVEN the embedding overflow case configured with stats.
+    WHEN reset_embedding_overflow_stats() runs.
+    THEN stats.reset receives the expected call and b'0.00%' appears in response.body.
+    """
     from console.main import reset_embedding_overflow_stats
     stats = counters()
     stats.snapshot.return_value = dict(epoch=8, attempted=0, oversized=0, percentage=0, reset_at='now')

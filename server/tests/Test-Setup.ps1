@@ -1,4 +1,6 @@
 #requires -Version 5.1
+# Check native prerequisite output and exit codes, then verify when setup requires
+# the .NET runtime.
 # Test helpers only: no prerequisite installers or system mutations are invoked.
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $parseErrors = $null

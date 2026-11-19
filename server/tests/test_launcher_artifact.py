@@ -10,6 +10,11 @@ from scripts.deployment import docker_operations as operations
 
 class LauncherArtifactTests(unittest.TestCase):
     def test_validation_and_tampering(self):
+        """
+        GIVEN the launcher artifact fixtures used by this case.
+        WHEN load_launcher() runs.
+        THEN load_launcher() equals (binary, checksum) and ValueError is raised.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / 'deployment/swarm/bin/linux-amd64'
@@ -33,11 +38,21 @@ class LauncherArtifactTests(unittest.TestCase):
                 load_launcher(root)
 
     def test_absent_artifact_fails_closed(self):
+        """
+        GIVEN the launcher artifact fixtures used by this case.
+        WHEN load_launcher() runs.
+        THEN absent artifact fails closed.
+        """
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'complete verified RokoRAG release bundle'):
                 load_launcher(Path(directory))
 
     def test_old_local_cache_cannot_bypass_verification(self):
+        """
+        GIVEN the launcher artifact fixtures used by this case.
+        WHEN operations.build_images() runs.
+        THEN old local cache cannot bypass verification.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cache = root / '.local/swarm/build'

@@ -42,6 +42,11 @@ class UpstreamStartupDockerTests(unittest.TestCase):
             self.docker('cp', str(executable), name + ':' + target)
 
     def test_scripts_preserve_secret_bytes_arguments_and_exec_pid(self):
+        """
+        GIVEN the upstream startup docker case configured with arguments.
+        WHEN self.docker() runs.
+        THEN code equals b'1' and result.stdout equals b''.
+        """
         value = b" space ' \" $HOME $(touch /tmp/injected) `id` ; \\ .\nline two\n\n"
         arguments = ['argument with spaces', '$(literal)', '']
         for service in ('rabbitmq', 'signoz'):
@@ -70,6 +75,11 @@ class UpstreamStartupDockerTests(unittest.TestCase):
                     self.remove(name)
 
     def test_rabbitmq_starts_and_restarts_with_existing_data(self):
+        """
+        GIVEN upstream startup docker with existing data.
+        WHEN self.fail() runs.
+        THEN RabbitMQ starts and restarts with existing data.
+        """
         with tempfile.TemporaryDirectory() as temp:
             name = 'rr-rabbit-test-' + uuid4().hex[:12]
             self.addCleanup(self.remove, name)
@@ -93,6 +103,11 @@ class UpstreamStartupDockerTests(unittest.TestCase):
                 self.docker('exec', name, 'rabbitmqctl', 'authenticate_user', 'smoke', 'smoke-only-password')
 
     def test_signoz_starts_and_restarts_with_isolated_dependencies(self):
+        """
+        GIVEN upstream startup docker with isolated dependencies.
+        WHEN self.fail() runs.
+        THEN signoz starts and restarts with isolated dependencies.
+        """
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             base = ROOT / 'deployment/signoz'

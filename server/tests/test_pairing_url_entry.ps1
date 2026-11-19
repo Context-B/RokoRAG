@@ -1,3 +1,5 @@
+# Simulate the local Native Agent and verify that setup handles an entered pairing
+# URL.
 $ErrorActionPreference = 'Stop'
 function Get-NetTCPConnection { [pscustomobject]@{ LocalAddress='127.0.0.1'; OwningProcess=123 } }
 function Get-CimInstance { [pscustomobject]@{ ExecutablePath='RokoRAG.Agent.Host.exe' } }

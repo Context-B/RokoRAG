@@ -1,3 +1,5 @@
+# Simulate an installed Native Agent and verify uninstall confirmation and cleanup
+# against recorded operations.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/setup/uninstall-native.ps1')
 function Assert-UninstallAdministrator { }

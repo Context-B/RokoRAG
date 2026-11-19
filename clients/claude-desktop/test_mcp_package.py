@@ -15,12 +15,22 @@ import mcp_package as package
 
 class PackagingTests(unittest.TestCase):
     def test_mcp_authentication_needs_only_resource_url(self):
+        """
+        GIVEN the MCP package fixtures used by this case.
+        WHEN package.main() runs.
+        THEN args equals the expected value and SystemExit is raised.
+        """
         args = package.manifest('https://host/mcp', '0.3.0', 'windows', False)['server']['mcp_config']['args']
         self.assertEqual(args, ['--url', 'https://host/mcp', '--capture', 'off', '--oauth', '--client', 'claude'])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             package.main(['--url', 'https://host/mcp', '--auth-spn', 'HTTP/native'])
 
     def test_windows_auth_arguments_and_targets(self):
+        """
+        GIVEN the MCP package case configured with auth.
+        WHEN package.manifest() runs.
+        THEN Windows auth arguments and targets.
+        """
         auth = 'https://native.example:7451/auth/windows/token'
         args = package.manifest('https://host/mcp', '0.2.0', 'windows', False,
                                 auth)['server']['mcp_config']['args']
@@ -41,6 +51,12 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(len(list(Path(directory).glob('*.mcpb'))), 4)
 
     def test_validation(self):
+        """
+        GIVEN the MCP package fixtures used by this case.
+        WHEN package.https_url() runs.
+        THEN package.https_url() equals 'https://example.test:8443/mcp' and
+          argparse.ArgumentTypeError is raised.
+        """
         self.assertEqual(package.https_url('https://example.test:8443/mcp'),
                          'https://example.test:8443/mcp')
         for value in ('http://example.test/mcp', 'https://user:pass@host/mcp',
@@ -53,6 +69,11 @@ class PackagingTests(unittest.TestCase):
                 package.version_number(value)
 
     def test_missing_go_and_build_failure(self):
+        """
+        GIVEN the MCP package fixtures used by this case.
+        WHEN package.build_bundles() runs.
+        THEN output.exists() is false and list() equals [].
+        """
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'out'
             with patch.object(package.shutil, 'which', return_value=None):
@@ -66,6 +87,11 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(list(output.iterdir()), [])
 
     def test_all_archives_from_other_directory(self):
+        """
+        GIVEN the MCP package case configured with calls and original.
+        WHEN package.main() runs.
+        THEN cwd equals package.MODULE_DIR and check is true.
+        """
         calls = []
 
         def build(command, *, cwd, env, check):

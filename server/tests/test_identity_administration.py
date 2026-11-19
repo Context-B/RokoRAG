@@ -35,6 +35,12 @@ ADMIN_MIGRATIONS = ('002_identity_bootstrap.sql', '003_identity_setup_claim.sql'
 
 
 def test_live_empty_realm_recovery_and_interrupted_grant(live_keycloak):
+    """
+    GIVEN the identity administration case configured with admin and migrations.
+    WHEN connection.execute() runs.
+    THEN provision(service, 'status')['status'] equals 'local_recovery_required' and
+      IdentityBootstrapError is raised.
+    """
     base, dsn, _, _ = live_keycloak
     admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
     admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
@@ -136,6 +142,11 @@ def verify_recovery_container(live, image):
 
 
 def test_roles_are_independent_and_identity_link_is_not_public(monkeypatch):
+    """
+    GIVEN the identity administration fixtures used by this case.
+    WHEN frozenset() runs.
+    THEN roles are independent and identity link is not public.
+    """
     for name in ('SIGNOZ_PUBLIC_URL', 'KEYCLOAK_PUBLIC_URL', 'TRAEFIK_DASHBOARD_PUBLIC_URL'):
         monkeypatch.setenv(name, 'https://example.test/identity')
     for roles, rag, identity in (([], False, False), ([PIPELINE_ADMIN_ROLE], True, False),
@@ -153,6 +164,11 @@ def test_roles_are_independent_and_identity_link_is_not_public(monkeypatch):
 
 
 def test_upgrade_selects_verified_subject_without_password(capsys, monkeypatch):
+    """
+    GIVEN the identity administration fixtures used by this case.
+    WHEN docker.run() runs.
+    THEN upgrade selects verified subject without password.
+    """
     monkeypatch.setattr('scripts.deployment.identity_maintenance.call',
         lambda docker, config, action, values=None: json.loads(docker.run('maintenance', action, input=json.dumps(values or {}))))
     import json
@@ -168,6 +184,11 @@ def test_upgrade_selects_verified_subject_without_password(capsys, monkeypatch):
 
 
 def test_unattended_upgrade_requires_selection(monkeypatch):
+    """
+    GIVEN the identity administration fixtures used by this case.
+    WHEN docker.run() runs.
+    THEN unattended upgrade requires selection.
+    """
     monkeypatch.setattr('scripts.deployment.identity_maintenance.call',
         lambda docker, config, action, values=None: json.loads(docker.run('maintenance', action, input=json.dumps(values or {}))))
     docker = Mock()
@@ -178,6 +199,11 @@ def test_unattended_upgrade_requires_selection(monkeypatch):
 
 
 def test_identity_only_account_cannot_enter_rag_console():
+    """
+    GIVEN the identity administration case configured with identity and auth.
+    WHEN the client sends GET /admin/ai.
+    THEN identity only account cannot enter rag console.
+    """
     from fastapi.testclient import TestClient
     from console.main import app
     from console.services.identity_bootstrap_service import IdentityBootstrapState
@@ -249,6 +275,12 @@ def browser_login(browser, base, username=None, *, admin_console=False, tokens=F
 
 
 def test_live_identity_permissions_sso_upgrade_and_retry(live_keycloak):
+    """
+    GIVEN the identity administration case configured with admin and roles.
+    WHEN browser.get() runs.
+    THEN status_code equals 200 if permitted else 403 and status_code appears in (401,
+      403).
+    """
     base, dsn, _, _ = live_keycloak
     admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
     admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
@@ -363,6 +395,12 @@ def test_live_identity_permissions_sso_upgrade_and_retry(live_keycloak):
 
 
 def test_live_session_refresh_role_removal_and_disable(live_keycloak):
+    """
+    GIVEN the identity administration case configured with admin.
+    WHEN connection.execute() runs.
+    THEN the expected value is truthy and
+      auth.authenticate(token).is_pipeline_administrator is truthy.
+    """
     import time
     from concurrent.futures import ThreadPoolExecutor
     from console.services.oidc_auth_service import OidcAuthService, OidcUnavailableError
@@ -418,7 +456,13 @@ def test_live_session_refresh_role_removal_and_disable(live_keycloak):
     assert auth.authenticate(token) is None
     assert auth.authenticate(token) is None
 def test_live_maintenance_credential_scope_and_local_policy(live_keycloak):
-    """Host credential scope and realm policy, verified against the packaged Keycloak."""
+    """
+    GIVEN the identity administration case configured with provisioner.
+    WHEN execution.get() runs.
+    THEN granted equals set() and granted & set(WITHHELD) is false or empty.
+
+    Host credential scope and realm policy, verified against the packaged Keycloak.
+    """
     import secrets
     from urllib.parse import quote
     from console.services.identity_maintenance import (HARDENING_VERSION, PERMISSIONS, WITHHELD,
@@ -568,6 +612,11 @@ def retirement_setup(live_keycloak, monkeypatch, operational_username):
 
 
 def test_live_bootstrap_retirement_deletes_and_is_idempotent(live_keycloak, monkeypatch):
+    """
+    GIVEN the identity administration fixtures used by this case.
+    WHEN host_identity.execute() runs.
+    THEN live bootstrap retirement deletes and is idempotent.
+    """
     admin, dsn, subject, host_identity, values = retirement_setup(live_keycloak, monkeypatch, 'lab-operational')
     admin.grant_identity_administrator(subject)
     with psycopg.connect(dsn, autocommit=True) as connection:
@@ -586,6 +635,11 @@ def test_live_bootstrap_retirement_deletes_and_is_idempotent(live_keycloak, monk
 
 
 def test_live_policy_preserves_broker_branch_and_requires_local_totp(live_keycloak):
+    """
+    GIVEN the identity administration case configured with admin and before.
+    WHEN configure_policy() runs.
+    THEN live policy preserves broker branch and requires local totp.
+    """
     base, dsn, _, _ = live_keycloak
     from console.services.identity_maintenance import configure_policy
     admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
@@ -602,7 +656,12 @@ def test_live_policy_preserves_broker_branch_and_requires_local_totp(live_keyclo
     assert next(e['requirement'] for e in executions if e.get('providerId') == 'auth-otp-form') == 'REQUIRED'
 
 def test_live_policy_rerun_with_the_marker_present_keeps_sign_in_usable(live_keycloak):
-    """Re-running the migration on an already-migrated realm must not break sign-in.
+    """
+    GIVEN identity administration with the marker present keeps sign in usable.
+    WHEN (realm.get('attributes') or {}).get() runs.
+    THEN live policy rerun with the marker present keeps sign in usable.
+
+    Re-running the migration on an already-migrated realm must not break sign-in.
 
     The realm carries the version marker, so configure_policy takes its skip path.
     That path still has to leave the browser flow executable: a flow that demands a
@@ -648,6 +707,11 @@ def test_live_policy_rerun_with_the_marker_present_keeps_sign_in_usable(live_key
 
 
 def test_live_retirement_is_blocked_before_the_administrator_is_verified(live_keycloak, monkeypatch):
+    """
+    GIVEN the identity administration fixtures used by this case.
+    WHEN host_identity.execute() runs.
+    THEN live retirement is blocked before the administrator is verified.
+    """
     admin, dsn, subject, host_identity, values = retirement_setup(
         live_keycloak, monkeypatch, 'lab-operational-blocked')
     # No fresh verified sign-in yet, and the selected account lacks the Identity role.

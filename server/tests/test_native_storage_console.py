@@ -57,6 +57,11 @@ class NativeStorageTests(unittest.TestCase):
         )
 
     def test_list_native_sources_preserves_ids_and_does_not_probe_them(self):
+        """
+        GIVEN the native storage console case configured with native and root.
+        WHEN str() runs.
+        THEN list native sources preserves IDs and does not probe them.
+        """
         native = NativeStorageService.source(native_source('Pending', 3))
         root = desired_root(UUID(native['source_id']), active=True, revision=3)
         raw = native_source('Pending', 3) | {'sourceId': native['source_id']}
@@ -73,6 +78,12 @@ class NativeStorageTests(unittest.TestCase):
             client.return_value.ensure_hydrated.assert_called_once()
 
     def test_create_sends_agent_configuration_revision_and_service_account(self):
+        """
+        GIVEN the native storage console case configured with source and client.
+        WHEN client.create_source() runs.
+        THEN result['source_id'] equals source['sourceId'] and result['lifecycle']
+          equals 'Inactive'.
+        """
         source = native_source()
         client = NativeStorageService()
         client.request = Mock(side_effect=[{'configurationRevision': 12}, source])
@@ -86,6 +97,11 @@ class NativeStorageTests(unittest.TestCase):
         self.assertEqual(body['authenticationMode'], 'ServiceContext')
 
     def test_unsupported_credentials_are_not_sent_to_agent(self):
+        """
+        GIVEN the native storage console case configured with client and values.
+        WHEN str() runs.
+        THEN unsupported credentials are not sent to agent.
+        """
         client = NativeStorageService()
         client.request = Mock()
         values = SimpleNamespace(source_type='smb', auth_mode='password', secret_reference='sensitive-reference')
@@ -96,6 +112,11 @@ class NativeStorageTests(unittest.TestCase):
         client.request.assert_not_called()
 
     def test_drive_relative_paths_are_rejected_before_agent_request(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN NativeStorageService.settings() runs.
+        THEN drive relative paths are rejected before agent request.
+        """
         for source_type in ('local_ntfs', 'mapped_drive'):
             for path in ('D:Documents', 'Documents', '\\Documents'):
                 with self.subTest(source_type=source_type, path=path):
@@ -116,6 +137,11 @@ class NativeStorageTests(unittest.TestCase):
             self.assertEqual(NativeStorageService.settings(values)['configuredPath'], path)
 
     def test_activation_uses_displayed_revision_and_never_retries_conflict(self):
+        """
+        GIVEN the native storage console case configured with client.
+        WHEN str() runs.
+        THEN activation uses displayed revision and never retries conflict.
+        """
         client = NativeStorageService()
         client.request = Mock(side_effect=NativeStorageError('Refresh and try again.', 409))
         source_id = str(uuid4())
@@ -128,6 +154,11 @@ class NativeStorageTests(unittest.TestCase):
 
 
     def test_edit_preserves_credential_reference_and_uses_observed_revision(self):
+        """
+        GIVEN the native storage console case configured with source and client.
+        WHEN client.update_source() runs.
+        THEN edit preserves credential reference and uses observed revision.
+        """
         source = native_source('Failed', 4)
         client = NativeStorageService()
         client.request = Mock(return_value=source)
@@ -140,6 +171,11 @@ class NativeStorageTests(unittest.TestCase):
         self.assertNotIn('replaceCredentialId', body)
 
     def test_native_failure_reports_desired_root_as_disconnected(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN desired_root() runs.
+        THEN native failure reports desired root as disconnected.
+        """
         root = desired_root(active=True)
         with patch.object(crawl, 'native_storage_enabled', return_value=True), \
                 patch.object(crawl, 'NativeStorageService') as client, \
@@ -153,6 +189,11 @@ class NativeStorageTests(unittest.TestCase):
         self.assertEqual(result[0].source_id, root.source_id)
 
     def test_legacy_network_source_is_reported_as_disconnected(self):
+        """
+        GIVEN the native storage console case configured with source ID.
+        WHEN self.legacy_source() runs.
+        THEN legacy network source is reported as disconnected.
+        """
         source_id = uuid4()
         with patch.object(
             crawl, "native_storage_enabled", return_value=True
@@ -176,6 +217,11 @@ class NativeStorageTests(unittest.TestCase):
         self.assertIn("not registered with the Native Agent", result[0].health_message)
 
     def test_remove_disconnected_source_uses_database_registry(self):
+        """
+        GIVEN the native storage console case configured with source ID.
+        WHEN self.legacy_source() runs.
+        THEN remove disconnected source uses database registry.
+        """
         source_id = uuid4()
         source = self.legacy_source(source_id)
         with patch.object(
@@ -199,6 +245,11 @@ class NativeStorageTests(unittest.TestCase):
 
 
     def test_remote_error_body_is_not_exposed_and_pairing_metadata_is_checked(self):
+        """
+        GIVEN the native storage console case configured with identity.
+        WHEN NativeStorageService().request() runs.
+        THEN remote error body is not exposed and pairing metadata is checked.
+        """
         identity = {'protocol_version': 2, 'role': 'console'}
         with tempfile.TemporaryDirectory() as directory:
             identity_path = Path(directory) / 'identity.json'
@@ -218,6 +269,11 @@ class NativeStorageTests(unittest.TestCase):
                 self.assertIn('file still exists at the displayed path', str(error.exception))
                 self.assertNotIn('secret-response', str(error.exception))
     def test_local_transport_setup_failure_is_logged_and_chained(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN str() runs.
+        THEN local transport setup failure is logged and chained.
+        """
         with tempfile.TemporaryDirectory() as directory:
             identity_path = Path(directory) / 'identity.json'
             pairing_path = Path(directory) / 'pairing.json'
@@ -233,6 +289,11 @@ class NativeStorageTests(unittest.TestCase):
         self.assertIn('Native gateway is not configured', '\n'.join(logs.output))
 
     def test_binary_download_uses_range_and_verified_etag(self):
+        """
+        GIVEN the native storage console case configured with identity.
+        WHEN output.getvalue() runs.
+        THEN binary download uses range and verified etag.
+        """
         identity = {'protocol_version': 2, 'role': 'console'}
         with tempfile.TemporaryDirectory() as directory:
             identity_path = Path(directory) / 'identity.json'
@@ -272,6 +333,11 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
             authorization.require_storage_administrator(request)
 
     def test_admin_and_csrf_required_for_mutations(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN self.authorize() runs.
+        THEN HTTPException is raised and error.exception.status_code equals 403.
+        """
         for roles, csrf in [(None, 'csrf'), (['reader'], 'csrf'), (['rokorag-indexing-admin'], 'wrong')]:
             with self.subTest(roles=roles, csrf=csrf), self.assertRaises(HTTPException) as error:
                 self.authorize(roles, csrf)
@@ -280,6 +346,11 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
         self.authorize(['rokorag-indexing-admin'], '', method='GET')
 
     def test_request_identity_is_forwarded_to_protected_apis(self):
+        """
+        GIVEN the native storage console case configured with context.
+        WHEN opener.call_args.args[0].get_header() runs.
+        THEN request identity is forwarded to protected apis.
+        """
         context = console_storage_headers.set({'X-RokoRAG-Console-Session': 'session'})
         try:
             with patch('console.services.indexing_service.urlopen') as opener:
@@ -302,6 +373,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
         cls.templates.globals['supported_include_patterns'] = console_ui.templates.env.globals['supported_include_patterns']
 
     def test_native_source_switch_reflects_lifecycle_and_pending_state(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'every ' is absent from html and 'sourcesChanged from:body' appears in
+          html.
+        """
         for lifecycle in ('Inactive', 'Pending', 'Active', 'Failed'):
             data = NativeStorageService.source(native_source(lifecycle))
             data.pop('probe_message')
@@ -332,6 +409,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
             self.assertIn('"revision": 1', html)
 
     def test_native_dialog_offers_only_implemented_providers_and_auth(self):
+        """
+        GIVEN the native storage console case configured with values.
+        WHEN render() runs.
+        THEN 'value="local_ntfs"' appears in html and 'value="mapped_drive"' appears in
+          html.
+        """
         values = SimpleNamespace(display_name='', source_type='local_ntfs', source_location='', auth_mode='service_context')
         html = self.templates.get_template('admin/partials/add_storage_source_dialog.html').render(
             values=values, native_storage=True, storage_available=True)
@@ -343,6 +426,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertIn('New locations start Disabled', html)
 
     def test_location_explanation_and_connectivity_dialog_do_not_imply_full_drive_indexing(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Available locations' appears in html and
+          'id="location-connectivity-dialog"' appears in html.
+        """
         html = self.templates.get_template('admin/watched_folders.html').render(sources=[], folders=[])
         self.assertIn('Available locations', html)
         self.assertIn('id="location-connectivity-dialog"', html)
@@ -351,6 +440,11 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertNotIn('Add Watched Root', html)
 
     def test_failed_connectivity_has_a_useful_reason_and_keeps_location_enabled(self):
+        """
+        GIVEN the native storage console case configured with source.
+        WHEN render() runs.
+        THEN failed connectivity has a useful reason and keeps location enabled.
+        """
         value = native_source('Failed')
         value['activationReasonCode'] = 'ACCESS_DENIED'
         source = StorageSourceResult(**NativeStorageService.source(value))
@@ -362,6 +456,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertIn('Retry connection', html)
 
     def test_disconnected_legacy_smb_can_be_reconnected_or_removed(self):
+        """
+        GIVEN the native storage console case configured with source ID and source.
+        WHEN render() runs.
+        THEN '>Status: Connection issue</span>' appears in html and 'Legacy Docker
+          source' appears in html.
+        """
         source_id = uuid4()
         source = StorageSourceResult(
             source_id=str(source_id),
@@ -387,6 +487,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertIn('database record; files on the share will not be changed', html)
 
     def test_unpaired_dialog_and_submission_never_use_legacy_creation(self):
+        """
+        GIVEN the native storage console case configured with request.
+        WHEN console_ui.storage_source_dialog_response() runs.
+        THEN b'pairing is incomplete' appears in response.body and b'type="submit"
+          disabled' appears in response.body.
+        """
         request = Request({'type': 'http', 'method': 'GET', 'path': '/admin/storage-sources/new', 'headers': []})
         with patch.object(console_ui, 'indexing_service') as service:
             service.return_value.storage_capabilities.return_value = {'native': False, 'connected': False}
@@ -403,6 +509,12 @@ class NativeStorageTemplateTests(unittest.TestCase):
             service.return_value.create_storage_source.assert_not_called()
 
     def test_credential_authorization_dialog_launches_native_agent_without_secret_fields(self):
+        """
+        GIVEN the native storage console case configured with request ID.
+        WHEN render() runs.
+        THEN 'Credentials required' appears in html and the expected value appears in
+          html.
+        """
         request_id = uuid4()
         html = self.templates.get_template('admin/partials/storage_source_list.html').render(
             sources=[], native_connected=True,
@@ -415,6 +527,11 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertNotIn('name="username"', html)
 
     def test_agent_credential_reason_is_exposed_only_as_a_boolean(self):
+        """
+        GIVEN the native storage console fixtures used by this case.
+        WHEN NativeStorageService.source() runs.
+        THEN agent credential reason is exposed only as a boolean.
+        """
         value = native_source('Failed', 4)
         value['activationReasonCode'] = 'CREDENTIAL_REQUIRED'
         result = NativeStorageService.source(value)
@@ -423,6 +540,11 @@ class NativeStorageTemplateTests(unittest.TestCase):
         self.assertNotIn('username', result)
         self.assertNotIn('password', result)
     def test_status_snapshot_updates_counts_without_loading_folder_browser(self):
+        """
+        GIVEN the native storage console case configured with request and source.
+        WHEN console_ui.storage_source_status() runs.
+        THEN status snapshot updates counts without loading folder browser.
+        """
         from console.services.watched_folder_service import WatchedFolderError
         request = Request({'type': 'http', 'method': 'GET', 'path': '/admin/storage-sources/status', 'headers': []})
         source = SimpleNamespace(**NativeStorageService.source(native_source('Active', 2)))
@@ -442,6 +564,11 @@ class NativeStorageTemplateTests(unittest.TestCase):
             self.assertIn(b'storage-connection-status', response.body)
 
     def test_refresh_replaces_connection_banner_when_agent_is_unavailable(self):
+        """
+        GIVEN the native storage console scenario where agent is unavailable.
+        WHEN console_ui.storage_source_list_response() runs.
+        THEN refresh replaces connection banner when agent is unavailable.
+        """
         from console.services.indexing_service import IndexingServiceError
         request = Request({'type': 'http', 'method': 'GET', 'path': '/admin/storage-sources/list', 'headers': []})
         with patch.object(console_ui, 'watched_folder_guidance', return_value={'sources': [], 'discovery_error': ''}), patch.object(console_ui, 'indexing_service') as service:

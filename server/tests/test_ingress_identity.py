@@ -14,6 +14,11 @@ from scripts.deployment.requests import DeploymentRequest
 class IngressIdentityTests(unittest.TestCase):
     @patch('scripts.deployment.identity_maintenance.call')
     def test_exec_loads_secrets_and_reports_only_safe_diagnostics(self, maintenance):
+        """
+        GIVEN the ingress identity case configured with manager and docker.
+        WHEN output.startswith() runs.
+        THEN exec loads secrets and reports only safe diagnostics.
+        """
         manager = object.__new__(Manager)
         manager.config = {'stack': 'rokorag'}
         docker = Mock()
@@ -35,6 +40,11 @@ class IngressIdentityTests(unittest.TestCase):
             manager.reconcile_identity(docker)
 
     def test_child_reports_stage_without_exception_contents(self):
+        """
+        GIVEN the ingress identity fixtures used by this case.
+        WHEN ingress_identity.main() runs.
+        THEN child reports stage without exception contents.
+        """
         service = Mock()
         service.get_state.return_value.setup_required = False
         service.get_state.return_value.identity_mode = 'local'
@@ -49,6 +59,12 @@ class IngressIdentityTests(unittest.TestCase):
             self.assertEqual(ingress_identity.main(), {'status': 'error', 'stage': 'client_configuration'})
 
     def test_discovery_success_failure_and_unconfigured_identity(self):
+        """
+        GIVEN the ingress identity case configured with issuer.
+        WHEN ingress_identity.main() runs.
+        THEN ingress_identity.main() equals {'status': 'ok'} and ingress_identity.main()
+          equals {'status': 'error', 'stage': 'issuer'}.
+        """
         service = Mock()
         service.get_state.return_value.setup_required = False
         service.get_state.return_value.identity_mode = 'local'
@@ -68,6 +84,11 @@ class IngressIdentityTests(unittest.TestCase):
             fetch.assert_not_called()
 
     def test_failed_verification_keeps_pending_marker_for_retry(self):
+        """
+        GIVEN the ingress identity fixtures used by this case.
+        WHEN flow.verification() runs.
+        THEN failed verification keeps pending marker for retry.
+        """
         with tempfile.TemporaryDirectory() as directory:
             manager = object.__new__(Manager)
             manager.root = Path(directory)

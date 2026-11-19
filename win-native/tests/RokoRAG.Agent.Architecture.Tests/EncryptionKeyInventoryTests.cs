@@ -5,6 +5,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class EncryptionKeyInventoryTests
 {
+    // Inventory contains recovery identifiers and timestamp only.
     [Fact]
     public void InventoryContainsRecoveryIdentifiersAndTimestampOnly()
     {
@@ -21,6 +22,7 @@ public class EncryptionKeyInventoryTests
         Assert.Equal(3, json.RootElement.EnumerateObject().Count());
     }
 
+    // Inventory excludes unrelated or malformed credentials.
     [Theory]
     [InlineData("RokoRAG/Storage/05231597-cd81-4aae-b0cb-97e19fe7207b/password")]
     [InlineData("RokoRAG/EncryptionKey/not-a-uuid/database-tde-keyring")]

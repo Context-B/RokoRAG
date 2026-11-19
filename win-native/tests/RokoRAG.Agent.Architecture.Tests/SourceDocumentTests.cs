@@ -12,6 +12,8 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class SourceDocumentTests
 {
+    // Direct browser sessions do not fall back to tunnel identity when disabled or
+    // renamed.
     [Fact]
     public async Task DirectBrowserSessionsDoNotFallBackToTunnelIdentityWhenDisabledOrRenamed()
     {
@@ -53,6 +55,7 @@ public class SourceDocumentTests
         }
     }
 
+    // Ranges are bounded.
     [Theory]
     [InlineData("", 10, 0, 10, false)]
     [InlineData("bytes=2-5", 10, 2, 4, true)]
@@ -63,6 +66,7 @@ public class SourceDocumentTests
     public void RangesAreBounded(string value, long size, long offset, long length, bool partial) =>
         Assert.Equal((offset, length, partial), SourceRange.Parse(value, size));
 
+    // Invalid ranges are rejected.
     [Theory]
     [InlineData("bytes=10-")]
     [InlineData("bytes=5-2")]
@@ -72,6 +76,8 @@ public class SourceDocumentTests
     [InlineData("bytes=0-9223372036854775808")]
     public void InvalidRangesAreRejected(string value) => Assert.Throws<SourceRangeException>(() => SourceRange.Parse(value, 10));
 
+    // Browser requires separate approval persists encrypted and revokes
+    // independently.
     [Fact]
     public async Task BrowserRequiresSeparateApprovalPersistsEncryptedAndRevokesIndependently()
     {

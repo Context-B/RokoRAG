@@ -17,6 +17,11 @@ from rokorag.native.v1 import common_pb2, storage_data_pb2 as pb
 
 class NativeScanStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_configuration_and_transport_waits_are_distinct_from_traversal_failure(self):
+        """
+        GIVEN the native scan stream fixtures used by this case.
+        WHEN grpc.aio.AioRpcError() runs.
+        THEN configuration and transport waits are distinct from traversal failure.
+        """
         for code, detail, expected in (
             (grpc.StatusCode.FAILED_PRECONDITION, 'Native root configuration is required.', NativeConfigurationPending),
             (grpc.StatusCode.UNAVAILABLE, 'connection refused', NativeConfigurationPending),
@@ -56,6 +61,11 @@ class NativeScanStreamTests(unittest.IsolatedAsyncioTestCase):
         return records, stub.ScanFiles.call_args.args[0]
 
     async def test_resume_is_sent_to_native_and_success_requires_completion_record(self):
+        """
+        GIVEN the native scan stream case configured with resume.
+        WHEN self.collect() runs.
+        THEN resume is sent to native and success requires completion record.
+        """
         self.request["roots"][0]["include_patterns"] = ["*.pdf"]
         self.request["roots"][0]["exclude_patterns"] = ["cache/**"]
         resume = {"root_index": 0, "relative_path": "JigWeb/deleted-checkpoint.txt"}
@@ -68,12 +78,22 @@ class NativeScanStreamTests(unittest.IsolatedAsyncioTestCase):
             await self.collect([self.entry("z.txt")])
 
     async def test_out_of_order_entries_and_files_after_completion_are_rejected(self):
+        """
+        GIVEN the native scan stream fixtures used by this case.
+        WHEN self.collect() runs.
+        THEN out of order entries and files after completion are rejected.
+        """
         with self.assertRaisesRegex(NativeStorageError, "ordering"):
             await self.collect([self.entry("z.txt"), self.entry("a.txt")])
         with self.assertRaisesRegex(NativeStorageError, "after scan completion"):
             await self.collect([pb.ScanFilesResponse(completed=True), self.entry("z.txt")])
 
     async def test_silent_native_stream_times_out_and_is_cancelled(self):
+        """
+        GIVEN the native scan stream case configured with cancelled.
+        WHEN pb.ScanFilesResponse() runs.
+        THEN silent native stream times out and is cancelled.
+        """
         cancelled=asyncio.Event()
         async def stalled(*args,**kwargs):
             try:
@@ -93,6 +113,11 @@ class NativeScanStreamTests(unittest.IsolatedAsyncioTestCase):
         completed.assert_not_awaited()
 
     async def test_consumer_backpressure_does_not_use_native_response_timeout(self):
+        """
+        GIVEN the native scan stream case configured with stub.
+        WHEN scan_files() runs.
+        THEN consumer backpressure does not use native response timeout.
+        """
         async def stream(*args,**kwargs):
             yield self.entry('a.txt')
             yield self.entry('b.txt')
@@ -109,6 +134,11 @@ class NativeScanStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records),2)
 
     async def test_real_grpc_call_is_cancelled_when_native_stops_responding(self):
+        """
+        GIVEN the native scan stream scenario where native stops responding.
+        WHEN server.start() runs.
+        THEN real grpc call is cancelled when native stops responding.
+        """
         import grpc
         import os
         from rokorag.native.v1 import storage_data_pb2_grpc

@@ -39,6 +39,12 @@ class RetrievalTests(unittest.TestCase):
         return self.service.get_authorized(DocumentGetInput(document_id=self.document[0], **kwargs), 'token', self.auth)
 
     def test_ordered_chunks_preserve_duplicate_text_and_unicode(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN [s.text for s in result.segments] equals ['A😀é', 'A😀é'] and
+          result.next_cursor is absent.
+        """
         self.repo.chunks.return_value = [(uuid4(), 0, 3, 'A😀é'), (uuid4(), 1, 3, 'A😀é')]
         result = self.get()
         self.assertEqual([s.text for s in result.segments], ['A😀é', 'A😀é'])
@@ -48,6 +54,12 @@ class RetrievalTests(unittest.TestCase):
         self.assertTrue(result.ocr_requested)
 
     def test_partial_chunk_and_exact_boundary(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN self.get(max_chars=3).segments[0].text equals 'abc' and
+          self.repo.continuation.call_args.args[1] equals (0, 3).
+        """
         self.repo.chunks.return_value = [(uuid4(), 0, 6, 'abcdef'), (uuid4(), 1, 3, 'xyz')]
         self.assertEqual(self.get(max_chars=3).segments[0].text, 'abc')
         self.assertEqual(self.repo.continuation.call_args.args[1], (0, 3))
@@ -60,6 +72,11 @@ class RetrievalTests(unittest.TestCase):
         self.assertIsNone(result.next_cursor)
 
     def test_empty_document_and_segment_count_bound(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN self.get().segments equals [] and self.get().ocr_requested is absent.
+        """
         self.repo.chunks.return_value = []
         self.assertEqual(self.get().segments, [])
         self.repo.document.return_value = (*self.document[:5], None)
@@ -71,6 +88,11 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(self.repo.continuation.call_args.args[1], (100, 0))
 
     def test_denied_missing_and_unsupported_do_not_read_content(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN DocumentUnavailable is raised and self.repo.chunks receives no calls.
+        """
         self.auth.authorize.return_value = [False]
         with self.assertRaises(DocumentUnavailable): self.get()
         self.repo.document.return_value = None
@@ -81,6 +103,11 @@ class RetrievalTests(unittest.TestCase):
         self.repo.position.assert_not_called()
 
     def test_generation_path_and_active_state_change_fail_closed(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN DocumentChanged is raised and self.repo.continuation receives no calls.
+        """
         self.repo.chunks.return_value = [(uuid4(), 0, 3, 'abc')]
         for changed in [None, (*self.document[:3], uuid4(), *self.document[4:]),
                         (*self.document[:2], '/changed', *self.document[3:])]:
@@ -89,6 +116,11 @@ class RetrievalTests(unittest.TestCase):
         self.repo.continuation.assert_not_called()
 
     def test_revocation_and_invalid_decisions(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN self.get() runs.
+        THEN RuntimeError is raised and ChatAuthenticationError is raised.
+        """
         for decisions in [[], [1], [True, True]]:
             self.auth.authorize.return_value = decisions
             with self.assertRaises(RuntimeError): self.get()
@@ -98,6 +130,11 @@ class RetrievalTests(unittest.TestCase):
         with self.assertRaises(ChatAuthenticationError): self.get()
 
     def test_input_limits(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN the test evaluates the prepared state.
+        THEN input limits.
+        """
         for values in [{'max_chars': 0}, {'max_chars': 32001}, {'max_chars': True},
                        {'cursor': 'bad'}, {'sid': 'injected'}]:
             with self.assertRaises(ValidationError):
@@ -106,6 +143,11 @@ class RetrievalTests(unittest.TestCase):
 
 class RetrievalApiTests(unittest.TestCase):
     def test_errors_and_no_sensitive_diagnostics(self):
+        """
+        GIVEN the document retrieval case configured with app.
+        WHEN the client sends POST /api/v1/documents/get.
+        THEN status_code equals 401 and status_code equals status.
+        """
         app = FastAPI(); app.include_router(router)
         with TestClient(app) as client, patch.dict(os.environ, {'MCP_AUTH_MODE': 'native_single_user'}):
             body = {'document_id': str(uuid4())}
@@ -125,6 +167,12 @@ class RetrievalApiTests(unittest.TestCase):
 
 class RetrievalMcpTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_providers_forward_credentials_and_hide_response_traces(self):
+        """
+        GIVEN the document retrieval fixtures used by this case.
+        WHEN httpx.Response() runs.
+        THEN request.url.path equals '/api/v1/documents/get' and
+          request.headers['Authorization'] equals 'Bearer token'.
+        """
         for provider in ['claude', 'openai']:
             identifier = str(uuid4())
             def handler(request):

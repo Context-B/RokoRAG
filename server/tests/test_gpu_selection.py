@@ -28,6 +28,13 @@ class GpuSelectionTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_gpu_question_reprompts_on_invalid_input(self):
+        """
+        GIVEN an available GPU and three answers outside the accepted single-letter
+          choices.
+        WHEN the operator eventually declines GPU use.
+        THEN the prompt repeats for each invalid answer and the saved Docling GPU is
+          cleared.
+        """
         docker = Mock()
         with patch.object(gpu, 'verify_runtime_configuration'), \
                 patch.object(gpu, 'discover', return_value=[(DEVICE, 'RTX 3090', 24576)]), \
@@ -38,6 +45,11 @@ class GpuSelectionTests(unittest.TestCase):
         docker.run.assert_not_called()
 
     def test_blank_gpu_answer_uses_cpu(self):
+        """
+        GIVEN a saved GPU and a discoverable NVIDIA device.
+        WHEN the operator accepts the blank default at the GPU prompt.
+        THEN the effective selection clears the Docling GPU so work uses the CPU.
+        """
         docker = Mock()
         with patch.object(gpu, 'verify_runtime_configuration'), \
                 patch.object(gpu, 'discover', return_value=[(DEVICE, 'RTX 3090', 24576)]), \
@@ -46,6 +58,11 @@ class GpuSelectionTests(unittest.TestCase):
         docker.run.assert_not_called()
 
     def test_docling_requires_swarm_runtime_and_available_device(self):
+        """
+        GIVEN Docker hosts with different default runtimes and device inventories.
+        WHEN Docling's GPU runtime is checked.
+        THEN the check requires the NVIDIA default runtime and an available device.
+        """
         docker = Mock()
         docker.run.side_effect = ['{"nvidia": {}}', 'runc']
         with self.assertRaisesRegex(ValueError, 'default runtime'):
@@ -57,6 +74,12 @@ class GpuSelectionTests(unittest.TestCase):
         with patch.object(gpu, 'discover', return_value=[(DEVICE, 'RTX 3090', 24576)]):
             gpu.verify_gpu_runtime(docker, DEVICE)
     def test_declining_gpu_clears_choices_after_discovery(self):
+        """
+        GIVEN saved GPU settings and a successfully discovered device.
+        WHEN the operator declines GPU use with each supported negative answer.
+        THEN the returned settings clear the device selections and the original input
+          stays intact.
+        """
         for answer in ('n', 'N', ''):
             with self.subTest(answer=answer), patch.object(gpu, 'verify_runtime_configuration'), \
                     patch.object(gpu, 'discover', return_value=[(DEVICE, 'RTX 3090', 24576)]) as discover, \
@@ -70,6 +93,12 @@ class GpuSelectionTests(unittest.TestCase):
                 self.assertEqual(settings['DOCLING_GPU_UUID'], DEVICE)
 
     def test_missing_runtime_stops_before_discovery(self):
+        """
+        GIVEN a target Docker engine without the NVIDIA runtime.
+        WHEN the operator enters GPU configuration.
+        THEN setup explains the toolkit requirement before device discovery or any
+          configuration prompt.
+        """
         docker = Mock()
         docker.run.return_value = '{"runc": {}}'
         with patch('builtins.input') as prompt, patch.object(gpu, 'discover') as discover:
@@ -79,6 +108,12 @@ class GpuSelectionTests(unittest.TestCase):
             prompt.assert_not_called()
 
     def test_no_devices_skips_configuration_prompt(self):
+        """
+        GIVEN a Docker engine with the required runtime and an empty device inventory.
+        WHEN GPU configuration begins.
+        THEN it explains that no NVIDIA GPUs are available and never prompts for a
+          selection.
+        """
         with patch('builtins.input') as prompt, patch.object(gpu, 'verify_runtime_configuration'), \
                 patch.object(gpu, 'discover', return_value=[]):
             with self.assertRaisesRegex(ValueError, 'No NVIDIA GPUs found'):
@@ -86,6 +121,12 @@ class GpuSelectionTests(unittest.TestCase):
             prompt.assert_not_called()
 
     def test_detection_precedes_prompt_and_inventory_is_reused(self):
+        """
+        GIVEN an engine that can discover one supported GPU.
+        WHEN interactive configuration starts.
+        THEN runtime verification and discovery happen before the question, and
+          selection reuses the discovered inventory.
+        """
         docker = Mock()
         events = []
         def probe(_docker):
@@ -102,6 +143,11 @@ class GpuSelectionTests(unittest.TestCase):
         select.assert_called_once_with({}, [(DEVICE, 'RTX 3090', 24576)])
 
     def test_discovery_failure_preserves_choices(self):
+        """
+        GIVEN a saved Docling GPU and a failed device probe.
+        WHEN interactive configuration tries to discover devices.
+        THEN the error reaches the caller and the saved selection is preserved.
+        """
         settings = {'DOCLING_GPU_UUID': DEVICE}
         with patch.object(gpu, 'discover', side_effect=ValueError('unavailable')), \
                 patch.object(gpu, 'verify_runtime_configuration'), patch('builtins.input', return_value='y'):
@@ -110,6 +156,12 @@ class GpuSelectionTests(unittest.TestCase):
             self.assertEqual(settings, {'DOCLING_GPU_UUID': DEVICE})
 
     def test_update_prompts_and_saves_but_unattended_keeps_choices(self):
+        """
+        GIVEN an existing deployment with saved GPU settings.
+        WHEN an update is attempted once with an operator and once unattended.
+        THEN only the interactive update invokes GPU configuration and saves changed
+          choices.
+        """
         for unattended in (False, True):
             with self.subTest(unattended=unattended), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'settings.json'
@@ -141,6 +193,11 @@ class GpuSelectionTests(unittest.TestCase):
                     self.assertEqual(saved, choices)
 
     def test_discovery_uses_target_engine_and_cleans_probe(self):
+        """
+        GIVEN a deployment targeting a named remote Docker context.
+        WHEN GPU discovery runs the probe.
+        THEN the probe uses the target engine and its container is removed afterward.
+        """
         docker = deploy.Docker('remote-server')
         with patch.object(gpu.subprocess, 'run', return_value=Mock(
                 returncode=0, stdout=f'{DEVICE}, RTX 3090, 24576\n')) as run:
@@ -151,6 +208,12 @@ class GpuSelectionTests(unittest.TestCase):
 
     @patch('scripts.deployment.export_manager.Manager', **{'return_value.provision_storage.return_value': True})
     def test_update_cpu_opt_out_and_unattended_gpu_fallback(self, _storage):
+        """
+        GIVEN a deployment with saved GPU choices and unavailable GPU integration.
+        WHEN an operator opts out or an unattended update prepares the stack.
+        THEN the deployment uses CPU settings and preserves saved selections on
+          unattended fallback.
+        """
         for mode in ('decline', 'saved_cpu', 'missing_runtime', 'missing_gpu'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'settings.json'
@@ -200,6 +263,11 @@ class GpuSelectionTests(unittest.TestCase):
                     prompt.assert_not_called()
 
     def test_missing_integration_falls_back_without_erasing_saved_uuid(self):
+        """
+        GIVEN saved GPU UUIDs and an engine missing the required NVIDIA integration.
+        WHEN deployment calculates its effective settings.
+        THEN both services use CPU settings and the saved device preference is retained.
+        """
         docker = Mock()
         docker.run.return_value = '{"runc": {}}'
         settings = {'DOCLING_GPU_UUID': DEVICE, 'FASTEMBED_GPU_UUID': DEVICE}
@@ -210,6 +278,11 @@ class GpuSelectionTests(unittest.TestCase):
         discover.assert_not_called()
 
     def test_missing_uuid_still_fails_with_usable_gpu_integration(self):
+        """
+        GIVEN a working NVIDIA runtime whose inventory lacks the saved UUID.
+        WHEN deployment resolves the requested GPU.
+        THEN the missing selected device raises an explicit configuration error.
+        """
         docker = Mock()
         docker.run.side_effect = ['{"nvidia": {}}', 'nvidia']
         with patch.object(gpu, 'discover', return_value=[('GPU-00000000-0000-0000-0000-000000000000', 'other', 8192)]):
@@ -217,12 +290,23 @@ class GpuSelectionTests(unittest.TestCase):
                 gpu.deployment_settings(docker, {'DOCLING_GPU_UUID': DEVICE})
 
     def test_probe_image_failure_does_not_masquerade_as_missing_gpu(self):
+        """
+        GIVEN a failed attempt to start the GPU discovery image.
+        WHEN discovery handles the engine error.
+        THEN it reports a failed probe so an image error cannot quietly trigger CPU
+          fallback.
+        """
         with patch.object(gpu.subprocess, 'run', side_effect=[
                 Mock(returncode=1, stderr='pull access denied', stdout=''), Mock()]):
             with self.assertRaisesRegex(ValueError, 'GPU discovery failed'):
                 gpu.discover(deploy.Docker('test'))
 
     def test_probe_without_nvidia_device_uses_cpu(self):
+        """
+        GIVEN a configured NVIDIA runtime whose probe finds no usable NVIDIA device.
+        WHEN deployment calculates its effective settings.
+        THEN Docling falls back to CPU while the saved GPU preference is preserved.
+        """
         docker = Mock()
         docker.prefix = ['docker', '--context', 'test']
         docker.run.side_effect = ['{"nvidia": {}}', 'nvidia']
@@ -234,6 +318,11 @@ class GpuSelectionTests(unittest.TestCase):
         self.assertEqual(settings['DOCLING_GPU_UUID'], DEVICE)
 
     def test_gpu_command_reports_missing_integration_without_changing_choices(self):
+        """
+        GIVEN a saved GPU choice and an unavailable runtime.
+        WHEN the operator runs the standalone GPU configuration command.
+        THEN the command handles unavailability and preserves the saved configuration.
+        """
         document = json.loads(deploy.DEFAULT_CONFIG.read_text())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'settings.json'
@@ -243,6 +332,11 @@ class GpuSelectionTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), document)
 
     def test_timeout_cleans_probe(self):
+        """
+        GIVEN a GPU discovery subprocess that exceeds its deadline.
+        WHEN discovery handles the timeout.
+        THEN it reports the timeout and attempts to remove the probe container.
+        """
         with patch.object(gpu.subprocess, 'run', side_effect=[
                 subprocess.TimeoutExpired('docker', 120), Mock()]) as run:
             with self.assertRaisesRegex(ValueError, 'timed out'):
@@ -250,6 +344,12 @@ class GpuSelectionTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
 
     def test_selection_shares_gpu_and_preserves_other_settings(self):
+        """
+        GIVEN one discovered GPU and existing unrelated settings.
+        WHEN the operator selects that GPU for both Docling and FastEmbed.
+        THEN the services share the device and the original settings mapping stays
+          intact.
+        """
         settings = {'unrelated': 'value'}
         with patch('builtins.input', side_effect=['invalid', '1', '1']):
             result = gpu.select(settings, [(DEVICE, 'RTX 3090', 24576)])
@@ -257,12 +357,23 @@ class GpuSelectionTests(unittest.TestCase):
         self.assertEqual(settings, {'unrelated': 'value'})
 
     def test_missing_saved_gpu_requires_selection(self):
+        """
+        GIVEN a saved UUID that does not appear in the current GPU inventory.
+        WHEN the operator chooses the CPU options.
+        THEN both service selections clear the stale device.
+        """
         with patch('builtins.input', side_effect=['', '0', '']):
             result = gpu.select({'DOCLING_GPU_UUID': DEVICE}, [])
         self.assertEqual(result['DOCLING_GPU_UUID'], '')
         self.assertEqual(result['FASTEMBED_GPU_UUID'], '')
 
     def test_command_saves_choices_without_deploying(self):
+        """
+        GIVEN an operator selecting a Docling GPU and CPU-only FastEmbed.
+        WHEN the standalone GPU settings command completes.
+        THEN it saves the choices and existing configuration guidance without preparing
+          a deployment.
+        """
         document = json.loads(deploy.DEFAULT_CONFIG.read_text())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'settings.json'

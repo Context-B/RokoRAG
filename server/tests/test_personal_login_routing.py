@@ -14,6 +14,11 @@ ISSUER = PUBLIC + '/realms/rokorag'
 
 @pytest.mark.parametrize('public', ['https://192.168.13.8/identity', 'https://localhost/identity', 'https://chat.example.test'])
 def test_remote_login_cannot_redirect_to_internal_or_malformed_issuer(public):
+    """
+    GIVEN personal login routing with the supplied public cases.
+    WHEN pytest.raises() runs.
+    THEN remote login cannot redirect to internal or malformed issuer.
+    """
     with patch.object(login, 'urlopen') as fetch:
         with pytest.raises(login.PersonalRoutingError):
             login.verify_public_issuer(public)
@@ -26,6 +31,11 @@ def test_remote_login_cannot_redirect_to_internal_or_malformed_issuer(public):
     (ISSUER, 'https://other.example.test/identity/realms/rokorag/protocol/openid-connect/auth', False),
 ])
 def test_runtime_keycloak_must_advertise_this_connection_issuer(issuer, endpoint, ok):
+    """
+    GIVEN personal login routing with the supplied issuer, endpoint, ok cases.
+    WHEN pytest.raises() runs.
+    THEN runtime Keycloak must advertise this connection issuer.
+    """
     with patch.object(login, 'urlopen', return_value=io.BytesIO(json.dumps({'issuer': issuer, 'authorization_endpoint': endpoint}).encode())) as fetch:
         if ok:
             login.verify_public_issuer(PUBLIC)
@@ -38,6 +48,11 @@ def test_runtime_keycloak_must_advertise_this_connection_issuer(issuer, endpoint
 
 
 def test_readiness_check_never_switches_deployment_identity():
+    """
+    GIVEN the personal login routing fixtures used by this case.
+    WHEN login.ensure_public_identity() runs.
+    THEN status receives the expected call and call receives no calls.
+    """
     with patch.object(login, 'origin_for', return_value='https://chatgpt.example.test'), \
          patch.object(login, 'remote_login_status', return_value={'ready': True}) as status, \
          patch('shared.ingress_client.call') as call:
@@ -47,6 +62,12 @@ def test_readiness_check_never_switches_deployment_identity():
 
 
 def test_unconfigured_remote_login_returns_actionable_error_instead_of_internal_redirect():
+    """
+    GIVEN the personal login routing case configured with app.
+    WHEN the client sends POST /personal/claude/authorize.
+    THEN unconfigured remote login returns actionable error instead of internal
+      redirect.
+    """
     app = FastAPI()
     app.include_router(login.router)
     with patch.object(login, 'dispatch', side_effect=login.PersonalRoutingError('Internal issuer')):

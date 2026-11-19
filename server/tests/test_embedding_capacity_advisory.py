@@ -9,6 +9,11 @@ from tests.test_embedding_config_display import render_config
 
 
 def test_only_verified_cloud_limits_are_exposed():
+    """
+    GIVEN the embedding capacity advisory case configured with models.
+    WHEN render_config() runs.
+    THEN only verified cloud limits are exposed.
+    """
     models = [LiteLlmModel('known', 'Cohere', 'cohere', 'embed-english-light-v3.0'),
               LiteLlmModel('unknown', 'Other', 'cohere', 'unknown')]
     context, html = render_config(models)
@@ -20,6 +25,11 @@ def test_only_verified_cloud_limits_are_exposed():
 @pytest.mark.parametrize('policy, expected', [({'max_tokens': 512}, 512),
     ({'max_tokens': 0}, None), ({'max_tokens': True}, None), ({}, None)])
 def test_local_lookup_is_bounded_and_read_only(policy, expected):
+    """
+    GIVEN embedding capacity advisory with the supplied policy, expected cases.
+    WHEN service.input_token_limit() runs.
+    THEN local lookup is bounded and read only.
+    """
     service = FastEmbedModelService('http://fastembed')
     with patch.object(service, '_request', return_value=policy) as request:
         assert service.input_token_limit('org/model') == expected
@@ -27,6 +37,11 @@ def test_local_lookup_is_bounded_and_read_only(policy, expected):
 
 
 def test_local_lookup_failure_returns_unknown():
+    """
+    GIVEN the embedding capacity advisory fixtures used by this case.
+    WHEN local_embedding_limit() runs.
+    THEN local lookup failure returns unknown.
+    """
     with patch('console.main.fastembed_model_service') as factory:
         factory.return_value.input_token_limit.side_effect = FastEmbedModelError('Unavailable')
         assert local_embedding_limit('model') == {'max_tokens': None}

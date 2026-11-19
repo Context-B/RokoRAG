@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+// Use an expiring cached token to check that callers share a renewal and that
+// invalidation forces a later refresh.
 func TestCoalescedRenewalExpiryAndInvalidation(t *testing.T) {
 	var calls atomic.Int32
 	now := time.Now()
@@ -49,6 +51,7 @@ func TestCoalescedRenewalExpiryAndInvalidation(t *testing.T) {
 		t.Fatal("revoked token reused")
 	}
 }
+// Verify that a failed refresh cannot fall back to the token that required renewal.
 func TestFailedRenewalDoesNotUseOldToken(t *testing.T) {
 	now := time.Now()
 	fail := false
@@ -66,6 +69,8 @@ func TestFailedRenewalDoesNotUseOldToken(t *testing.T) {
 		t.Fatal("expired token used")
 	}
 }
+// Check the binding bytes and certificate algorithm that must agree with the native
+// authentication protocol.
 func TestBindingLayoutAndCertificateAlgorithm(t *testing.T) {
 	for _, algorithm := range []x509.SignatureAlgorithm{x509.SHA1WithRSA, x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA} {
 		binding, err := endpointBinding(&x509.Certificate{Raw: []byte("certificate"), SignatureAlgorithm: algorithm})
@@ -80,6 +85,8 @@ func TestBindingLayoutAndCertificateAlgorithm(t *testing.T) {
 		t.Fatal("unknown algorithm accepted")
 	}
 }
+// Check that native authentication endpoint validation rejects addresses outside the
+// permitted form.
 func TestEndpointValidation(t *testing.T) {
 	for _, endpoint := range []string{"http://host/auth/windows/token", "https://host/mcp", "https://user@host/auth/windows/token", "https://host/auth/windows/token?x=1"} {
 		if ValidateEndpoint(endpoint) == nil {
@@ -88,6 +95,8 @@ func TestEndpointValidation(t *testing.T) {
 	}
 }
 
+// Verify that native authentication derives its destination from the resource
+// origin.
 func TestMCPAuthenticationUsesOnlyTheResourceOrigin(t *testing.T) {
 	endpoint, err := MCPEndpoint("https://rag.example:8443/mcp")
 	if err != nil || endpoint != "https://rag.example:8443/oauth/windows" {
@@ -100,6 +109,8 @@ func TestMCPAuthenticationUsesOnlyTheResourceOrigin(t *testing.T) {
 	}
 }
 
+// Check the identity rules the Windows client applies before using the native
+// service.
 func TestNativeServiceIdentityValidation(t *testing.T) {
 	for _, value := range []string{"HTTP/NATIVE-PC", "HTTP/native.example.test"} {
 		if err := ValidateNativeTarget(value); err != nil {

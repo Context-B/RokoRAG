@@ -15,6 +15,11 @@ from tests.test_swarm_deploy import configuration
 @pytest.mark.skipif(os.environ.get('RUN_TDE_BACKUP_TEST') != '1',
                     reason='Set RUN_TDE_BACKUP_TEST=1 for isolated Docker backup acceptance')
 def test_encrypted_physical_backup_and_recovery(tmp_path):
+    """
+    GIVEN the tde backup fixtures used by this case.
+    WHEN docker_operations.render() runs.
+    THEN result.returncode equals 0 and strip() equals 'on'.
+    """
     image = docker_operations.render(configuration())[0]['services']['postgres']['image']
     prefix = 'rokorag-tde-test-' + uuid4().hex
     source, restored = prefix + '-source', prefix + '-restored'

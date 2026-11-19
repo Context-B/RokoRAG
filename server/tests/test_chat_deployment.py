@@ -14,6 +14,11 @@ from tests.test_swarm_deploy import configuration
 
 class ChatDeploymentTests(unittest.TestCase):
     def test_chatgpt_defaults_require_a_finalized_cloudflare_connection(self):
+        """
+        GIVEN the chat deployment fixtures used by this case.
+        WHEN chat_configuration() runs.
+        THEN ChatGPT defaults require a finalized cloudflare connection.
+        """
         config = configuration()
         desired = chat_configuration(config)
         self.assertEqual(desired['tunnelResource'], '')
@@ -21,6 +26,12 @@ class ChatDeploymentTests(unittest.TestCase):
         self.assertTrue(desired['issuer'].endswith('.invalid'))
 
     def test_deployment_derives_same_native_and_mcp_settings(self):
+        """
+        GIVEN the chat deployment case configured with desired.
+        WHEN deploy.render() runs.
+        THEN desired['mode'] equals 'native_single_user' and desired['identityMode']
+          equals 'native_single_user'.
+        """
         config = configuration()
         config['native_agent'] = True
         config['settings']['MCP_ENABLED'] = 'true'
@@ -42,6 +53,11 @@ class ChatDeploymentTests(unittest.TestCase):
             deploy.render(config)
 
     def test_enterprise_identity_is_explicit_and_disallows_authz_bypass(self):
+        """
+        GIVEN the chat deployment fixtures used by this case.
+        WHEN config['settings'].update() runs.
+        THEN enterprise identity is explicit and disallows authz bypass.
+        """
         config = configuration()
         config['native_agent'] = True
         config['settings'].update(MCP_ENABLED='true')
@@ -57,6 +73,11 @@ class ChatDeploymentTests(unittest.TestCase):
             deploy.validate_config(config)
 
     def test_initializer_requires_exact_native_readiness(self):
+        """
+        GIVEN the chat deployment case configured with desired and client.
+        WHEN configure_chat() runs.
+        THEN initializer requires exact native readiness.
+        """
         desired = chat_configuration(configuration())
         client = Mock()
         desired.pop('claude')  # This case checks the backward-compatible OpenAI contract.

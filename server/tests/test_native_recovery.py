@@ -17,6 +17,11 @@ def state(boot, required=()):
 
 class NativeRecoveryTests(unittest.TestCase):
     def test_restart_and_duplicate_notification_use_existing_pushes(self):
+        """
+        GIVEN the native recovery case configured with connection and recovery.
+        WHEN recovery.synchronize() runs.
+        THEN recovery.synchronize() is true and recovery.synchronize() is false.
+        """
         boot, next_boot = uuid4(), uuid4()
         connection = MagicMock()
         recovery = NativeRecovery({'mode': 'disabled'}, lambda: connection)
@@ -34,6 +39,11 @@ class NativeRecoveryTests(unittest.TestCase):
         chat.assert_called_with(client, {'mode': 'disabled'})
 
     def test_rokorag_restart_reasserts_even_when_native_is_ready(self):
+        """
+        GIVEN the native recovery scenario where native is ready.
+        WHEN NativeRecovery({}, MagicMock()).synchronize() runs.
+        THEN rokorag restart reasserts even when native is ready.
+        """
         boot = uuid4()
         with patch('app.services.native_recovery.recovery_status', return_value=state(boot)), \
                 patch('app.services.native_recovery.hydrate_roots') as roots, \
@@ -42,6 +52,11 @@ class NativeRecoveryTests(unittest.TestCase):
             roots.assert_called_once()
 
     def test_partial_failure_and_restart_race_are_retried(self):
+        """
+        GIVEN the native recovery case configured with boot and recovery.
+        WHEN recovery.synchronize() runs.
+        THEN partial failure and restart race are retried.
+        """
         boot = uuid4()
         recovery = NativeRecovery({}, MagicMock())
         with patch('app.services.native_recovery.recovery_status', return_value=state(boot)), \
@@ -58,6 +73,11 @@ class NativeRecoveryTests(unittest.TestCase):
             self.assertIsNone(recovery.boot_id)
 
     def test_invalid_and_unauthorized_notifications_do_not_trigger_push(self):
+        """
+        GIVEN the native recovery fixtures used by this case.
+        WHEN recovery_status() runs.
+        THEN PairingError is raised.
+        """
         for status, result in [(401, {}), (404, {}), (200, {}),
                                (200, {**state(uuid4()), 'required': ['unknown']})]:
             with self.subTest(status=status, result=result):
@@ -66,6 +86,11 @@ class NativeRecoveryTests(unittest.TestCase):
                 with self.assertRaises(PairingError): recovery_status(client)
 
     def test_status_observation_does_not_hydrate(self):
+        """
+        GIVEN the native recovery fixtures used by this case.
+        WHEN service.recovery_status() runs.
+        THEN status observation does not hydrate.
+        """
         from app.services.native_storage_service import NativeStorageService
         service = NativeStorageService()
         with patch.object(service, '_exchange', return_value=state(uuid4())) as exchange, \

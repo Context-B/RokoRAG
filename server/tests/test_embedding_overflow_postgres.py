@@ -14,6 +14,11 @@ from shared.embedding_overflow_stats import EmbeddingOverflowStats
 @unittest.skipUnless(os.environ.get('OVERFLOW_TEST_DATABASE_URL'), 'requires isolated test database')
 class OverflowCountersPostgresTests(unittest.TestCase):
     def test_concurrent_counts_and_reset_fences_inflight_batches(self):
+        """
+        GIVEN the embedding overflow PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict() runs.
+        THEN concurrent counts and reset fences inflight batches.
+        """
         url = os.environ['OVERFLOW_TEST_DATABASE_URL']
         self.assertEqual(conninfo_to_dict(url)['dbname'], 'rokorag_overflow_test')
         migration = Path('deployment/sql/migrations/indexing/030_embedding_overflow_stats.sql').read_text()

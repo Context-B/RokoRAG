@@ -30,6 +30,11 @@ def answers(monkeypatch, *values):
 
 
 def test_saved_connection_can_be_changed_before_enrollment(setup, monkeypatch, capsys):
+    """
+    GIVEN the native setup recovery case configured with change.
+    WHEN setup.enrollment() runs.
+    THEN setup.enrollment() is None and change receives the expected call.
+    """
     change = Mock()
     monkeypatch.setattr(native_setup.native_credentials, 'change_endpoint', change)
     answers(monkeypatch, '2', ' 192.168.13.20 ')
@@ -40,6 +45,11 @@ def test_saved_connection_can_be_changed_before_enrollment(setup, monkeypatch, c
 
 
 def test_container_failure_can_change_address_and_retry_without_restarting(setup, monkeypatch):
+    """
+    GIVEN the native setup recovery case configured with check and change.
+    WHEN setup.native_connectivity() runs.
+    THEN setup.native_connectivity() is None and check.call_count equals 2.
+    """
     from scripts.deployment import native_preflight
     check = Mock(side_effect=[EnrollmentError('host not found: examplehost'), None])
     monkeypatch.setattr(native_preflight, 'check', check)
@@ -53,6 +63,11 @@ def test_container_failure_can_change_address_and_retry_without_restarting(setup
 
 
 def test_replacement_is_explicit_and_uses_existing_protocol(setup, monkeypatch):
+    """
+    GIVEN the native setup recovery case configured with replacement.
+    WHEN setup.enrollment() runs.
+    THEN replacement is explicit and uses existing protocol.
+    """
     replacement = Mock()
     monkeypatch.setattr(native_setup, 'replace_controller', replacement)
     answers(monkeypatch, '3', 'n', '3', 'Y')
@@ -62,6 +77,11 @@ def test_replacement_is_explicit_and_uses_existing_protocol(setup, monkeypatch):
 
 
 def test_failed_address_change_returns_to_menu(setup, monkeypatch):
+    """
+    GIVEN the native setup recovery case configured with change.
+    WHEN setup.enrollment() runs.
+    THEN failed address change returns to menu.
+    """
     change = Mock(side_effect=EnrollmentError('Pinned Native identity does not match'))
     monkeypatch.setattr(native_setup.native_credentials, 'change_endpoint', change)
     answers(monkeypatch, '2', 'wrong-host', '4')
@@ -70,6 +90,12 @@ def test_failed_address_change_returns_to_menu(setup, monkeypatch):
 
 
 def test_enrollment_failure_can_retry(setup, monkeypatch):
+    """
+    GIVEN the native setup recovery fixtures used by this case.
+    WHEN setup.enrollment() runs.
+    THEN setup.enrollment() is None and
+      native_setup.native_credentials.prepare.call_count equals 2.
+    """
     native_setup.native_credentials.prepare.side_effect = [EnrollmentError('HTTP 403'), None]
     answers(monkeypatch, '1', '1')
     assert setup.enrollment() is None
@@ -78,6 +104,11 @@ def test_enrollment_failure_can_retry(setup, monkeypatch):
 
 @pytest.mark.parametrize('address', ['big boy', 'https://examplehost:bad', 'https://[broken'])
 def test_invalid_address_stays_in_setup(setup, monkeypatch, address):
+    """
+    GIVEN native setup recovery with the supplied address cases.
+    WHEN setup.enrollment() runs.
+    THEN invalid address stays in setup.
+    """
     change = Mock()
     monkeypatch.setattr(native_setup.native_credentials, 'change_endpoint', change)
     answers(monkeypatch, '2', address, '4')
@@ -87,6 +118,11 @@ def test_invalid_address_stays_in_setup(setup, monkeypatch, address):
 
 @pytest.mark.parametrize('unattended', [True, False])
 def test_automation_never_opens_recovery_menu(setup, monkeypatch, unattended):
+    """
+    GIVEN native setup recovery with the supplied unattended cases.
+    WHEN pytest.raises() runs.
+    THEN EnrollmentError is raised.
+    """
     setup.request = DeploymentRequest(operation='setup', config=setup.request.config, yes=unattended)
     monkeypatch.setattr(native_setup.sys.stdin, 'isatty', lambda: unattended)
     native_setup.native_credentials.prepare.side_effect = EnrollmentError('Host not found')
@@ -96,6 +132,11 @@ def test_automation_never_opens_recovery_menu(setup, monkeypatch, unattended):
 
 
 def test_stop_after_container_failure_does_not_continue_deployment(setup, monkeypatch):
+    """
+    GIVEN the native setup recovery fixtures used by this case.
+    WHEN setup.native_connectivity() runs.
+    THEN stop after container failure does not continue deployment.
+    """
     from scripts.deployment import native_preflight
     monkeypatch.setattr(native_preflight, 'check', Mock(side_effect=EnrollmentError('Timed out')))
     answers(monkeypatch, '4')

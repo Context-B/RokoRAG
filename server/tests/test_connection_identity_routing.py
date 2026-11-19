@@ -11,6 +11,11 @@ from mcp_service.public_login import check_response, check_discovery
 
 @pytest.mark.parametrize('origin', ['https://192.168.13.8', 'https://claude.example.test', 'https://chatgpt.example.test'])
 def test_login_service_uses_connection_origin_not_console_setting(origin, monkeypatch):
+    """
+    GIVEN connection identity routing with the supplied origin cases.
+    WHEN personal_login.authorization_service() runs.
+    THEN login service uses connection origin not console setting.
+    """
     monkeypatch.setenv('KEYCLOAK_PUBLIC_URL', 'https://wrong.example.test/identity')
     monkeypatch.setenv('CONSOLE_OIDC_CLIENT_SECRET', 'test-secret')
     monkeypatch.setenv('DATABASE_URL', 'unused')
@@ -38,6 +43,11 @@ def test_login_service_uses_connection_origin_not_console_setting(origin, monkey
 
 
 def test_changed_connection_origin_cannot_complete_another_callback():
+    """
+    GIVEN the connection identity routing fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN changed connection origin cannot complete another callback.
+    """
     with patch.object(personal_login, 'origin_for', return_value='https://local.example.test'), \
          patch.object(personal_login, 'authorization_service') as service:
         with pytest.raises(personal_login.PersonalRoutingError):
@@ -54,12 +64,22 @@ def test_changed_connection_origin_cannot_complete_another_callback():
     [('host', 'chat.example.test'), ('forwarded', 'host=evil.example.test')],
 ])
 def test_untrusted_hosts_cannot_choose_issuer(headers):
+    """
+    GIVEN connection identity routing with the supplied headers cases.
+    WHEN pytest.raises() runs.
+    THEN untrusted hosts cannot choose issuer.
+    """
     request = Request({'type': 'http', 'headers': [(k.encode(), v.encode()) for k, v in headers]})
     with pytest.raises(ValueError):
         require_connection_host(request, 'https://chat.example.test')
 
 
 def test_validated_origin_builds_all_keycloak_forwarding_headers():
+    """
+    GIVEN the connection identity routing fixtures used by this case.
+    WHEN proxy_headers() runs.
+    THEN headers equals the expected value.
+    """
     headers = proxy_headers('https://server.example.test/identity')
     assert headers == {'Host': 'server.example.test', 'X-Forwarded-Host': 'server.example.test',
                        'X-Forwarded-Proto': 'https', 'X-Forwarded-Port': '443',
@@ -67,6 +87,11 @@ def test_validated_origin_builds_all_keycloak_forwarding_headers():
 
 
 def test_other_public_connection_is_not_an_acceptable_login_redirect():
+    """
+    GIVEN the connection identity routing fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN other public connection is not an acceptable login redirect.
+    """
     with pytest.raises(ValueError):
         check_response({'location': 'https://other.example.test/personal/callback'}, b'', 'https://chat.example.test')
     with pytest.raises(ValueError):
@@ -77,6 +102,11 @@ def test_other_public_connection_is_not_an_acceptable_login_redirect():
 
 
 def test_keycloak_reconciliation_removes_only_fixed_frontend_attribute():
+    """
+    GIVEN the connection identity routing case configured with client.
+    WHEN client.provision_base_realm() runs.
+    THEN Keycloak reconciliation removes only fixed frontend attribute.
+    """
     from console.services.identity_bootstrap_service import KeycloakAdminClient
     client = KeycloakAdminClient('http://keycloak:8080', 'admin', 'secret')
     with patch.object(client, '_request', side_effect=[
@@ -88,6 +118,11 @@ def test_keycloak_reconciliation_removes_only_fixed_frontend_attribute():
 
 
 def test_local_proxy_overwrites_browser_headers_and_preserves_prefix():
+    """
+    GIVEN the connection identity routing case configured with profile.
+    WHEN dynamic() runs.
+    THEN local proxy overwrites browser headers and preserves prefix.
+    """
     import json
     from scripts.deployment.ingress_render import dynamic
     profile = {'version': 1, 'hostname': '192.168.13.8', 'mode': 'generated', 'revision': 'a' * 32}

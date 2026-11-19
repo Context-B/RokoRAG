@@ -1,3 +1,5 @@
+# Simulate WSL account setup to verify validation, readiness, and error handling
+# without changing a distribution.
 # Runs without elevation; only writes inside a unique temporary directory.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

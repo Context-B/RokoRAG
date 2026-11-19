@@ -20,6 +20,11 @@ def response_socket(status=200, body=b'{}'):
     (200, b'invalid json', json.JSONDecodeError),
 ])
 def test_real_connection_closes_after_response(status, body, error):
+    """
+    GIVEN ingress client with the supplied status, body, error cases.
+    WHEN pytest.raises() runs.
+    THEN error is raised and call() equals {'active': None}.
+    """
     sock = response_socket(status, body)
     with patch('shared.ingress_client.socket', Mock(socket=Mock(return_value=sock))):
         if error:
@@ -32,6 +37,11 @@ def test_real_connection_closes_after_response(status, body, error):
 
 
 def test_real_connection_closes_when_connect_fails():
+    """
+    GIVEN the ingress client scenario where connect fails.
+    WHEN pytest.raises() runs.
+    THEN real connection closes when connect fails.
+    """
     sock = response_socket()
     sock.connect.side_effect = OSError('Socket unavailable')
     with patch('shared.ingress_client.socket', Mock(socket=Mock(return_value=sock))):

@@ -10,6 +10,7 @@ public sealed class CertificateExpiryTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    // Long lived certificate waits in bounds and aborts at actual expiry.
     [Fact]
     public async Task LongLivedCertificateWaitsInBoundsAndAbortsAtActualExpiry()
     {
@@ -29,6 +30,7 @@ public sealed class CertificateExpiryTests
         Assert.Equal(1, aborted);
     }
 
+    // Request completion cancels pending wait without aborting connection.
     [Fact]
     public async Task RequestCompletionCancelsPendingWaitWithoutAbortingConnection()
     {
@@ -42,6 +44,7 @@ public sealed class CertificateExpiryTests
         Assert.Equal(0, aborted);
     }
 
+    // Expired certificate aborts without starting timer.
     [Fact]
     public async Task ExpiredCertificateAbortsWithoutStartingTimer()
     {

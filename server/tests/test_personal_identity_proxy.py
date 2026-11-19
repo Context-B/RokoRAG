@@ -8,6 +8,11 @@ from mcp_service.public_login import check_discovery, check_response
 @pytest.mark.parametrize('address', ['http://keycloak:8080', 'https://192.168.13.8',
     'https://127.0.0.1', 'https://localhost', 'https://[::1]', '//192.168.13.8', 'https://server.local'])
 def test_internal_redirects_and_login_form_targets_are_rejected(address):
+    """
+    GIVEN personal identity proxy with the supplied address cases.
+    WHEN pytest.raises() runs.
+    THEN internal redirects and login form targets are rejected.
+    """
     with pytest.raises(ValueError):
         check_response({'location': address + '/identity/login'}, b'')
     with pytest.raises(ValueError):
@@ -15,6 +20,11 @@ def test_internal_redirects_and_login_form_targets_are_rejected(address):
 
 
 def test_public_and_relative_login_targets_are_preserved():
+    """
+    GIVEN the personal identity proxy fixtures used by this case.
+    WHEN check_response() runs.
+    THEN public and relative login targets are preserved.
+    """
     for target in ('https://chat.example.com/personal/callback?code=opaque', '/identity/login-actions/authenticate'):
         check_response({'location': target}, b'')
         check_response({'content-type': 'text/html'}, f'<form action="{target}">'.encode())
@@ -22,6 +32,11 @@ def test_public_and_relative_login_targets_are_preserved():
 
 @pytest.mark.parametrize('field', ['issuer', 'authorization_endpoint', 'token_endpoint', 'jwks_uri'])
 def test_discovery_cannot_advertise_internal_endpoints(field):
+    """
+    GIVEN personal identity proxy with the supplied field cases.
+    WHEN pytest.raises() runs.
+    THEN discovery cannot advertise internal endpoints.
+    """
     issuer = 'https://chat.example.com/identity/realms/rokorag'
     data = {'issuer': issuer, 'authorization_endpoint': issuer + '/protocol/openid-connect/auth'}
     data[field] = 'https://192.168.13.8/identity/realms/rokorag'
@@ -31,6 +46,12 @@ def test_discovery_cannot_advertise_internal_endpoints(field):
 
 @pytest.mark.parametrize('internal', [False, True])
 def test_tunnel_proxy_checks_keycloak_before_serving_login(internal):
+    """
+    GIVEN personal identity proxy with the supplied internal cases.
+    WHEN the client sends GET /identity/realms/rokorag/protocol/openid-connect/auth.
+    THEN response.status_code equals 503 if internal else 200 and '192.168.13.8' is
+      absent from response.text.
+    """
     import httpx
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -64,6 +85,12 @@ def test_tunnel_proxy_checks_keycloak_before_serving_login(internal):
 @pytest.mark.parametrize('provider', ['claude', 'openai'])
 @pytest.mark.parametrize('operation', ['metadata', 'resource', 'personal', 'document'])
 def test_remote_boundaries_do_not_forward_internal_addresses(provider, operation):
+    """
+    GIVEN personal identity proxy with the supplied provider, operation cases.
+    WHEN client.get() runs.
+    THEN response.status_code appears in (502, 503) and 'location' is absent from
+      response.headers.
+    """
     import httpx
     from unittest.mock import patch
     from starlette.testclient import TestClient
@@ -93,6 +120,11 @@ def test_remote_boundaries_do_not_forward_internal_addresses(provider, operation
 
 @pytest.mark.parametrize('provider', ['claude', 'openai'])
 def test_remote_citations_do_not_use_internal_override(provider):
+    """
+    GIVEN personal identity proxy with the supplied provider cases.
+    WHEN citation_origin() runs.
+    THEN citation_origin() is None.
+    """
     from unittest.mock import patch
     from app.services.source_document_service import citation_origin
     with patch('app.services.source_document_service.SourceDocumentSettings') as settings, patch('app.services.source_document_service.browser', return_value={'supported': True}):
@@ -108,6 +140,11 @@ def test_remote_citations_do_not_use_internal_override(provider):
     'realms/rokorag/.well-known/openid-configuration',
 ])
 def test_login_routes_are_available(path):
+    """
+    GIVEN personal identity proxy with the supplied path cases.
+    WHEN allowed_path() runs.
+    THEN login routes are available.
+    """
     assert allowed_path(path)
 
 
@@ -118,4 +155,9 @@ def test_login_routes_are_available(path):
     'resources/..\\admin', '/resources/style.css',
 ])
 def test_management_and_path_bypasses_are_rejected(path):
+    """
+    GIVEN personal identity proxy with the supplied path cases.
+    WHEN allowed_path() runs.
+    THEN management and path bypasses are rejected.
+    """
     assert not allowed_path(path)

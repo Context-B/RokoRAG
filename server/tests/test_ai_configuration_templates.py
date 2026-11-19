@@ -47,6 +47,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
             gpu_uuid=None, replicas=2, workers=1, capacity=2)
 
     def test_tabs_load_only_their_own_controls(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with sections.
+        WHEN render() runs.
+        THEN f'href="/admin/ai?tab={tab}" aria-current="page"' appears in rendered and
+          f'id="{section}"' in rendered equals section in expected.
+        """
         sections = {
             'parsing': [],
             'embeddings': ['embedding-config'],
@@ -63,6 +69,11 @@ class AiConfigurationTemplateTests(unittest.TestCase):
                 self.assertIn('id="fastembed-model-editor"', rendered)
 
     def test_managed_parsing_is_not_presented_as_configured(self) -> None:
+        """
+        GIVEN the ai configuration templates fixtures used by this case.
+        WHEN render() runs.
+        THEN managed parsing is not presented as configured.
+        """
         rendered = self.environment.get_template('admin/ai_config.html').render(active_tab='parsing')
         self.assertIn('Local Docling', rendered)
         self.assertIn('Managed Docling (cloud)', rendered)
@@ -70,12 +81,23 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertNotIn('name="api_key"', rendered)
 
     def test_tab_order_and_default(self) -> None:
+        """
+        GIVEN the ai configuration templates fixtures used by this case.
+        WHEN render() runs.
+        THEN [rendered.index(tab) for tab in tabs] equals sorted() and the expected text
+          appears in rendered.
+        """
         rendered = self.environment.get_template('admin/ai_config.html').render()
         tabs = ['/admin/ai?tab=' + key for key in ('providers', 'models', 'parsing', 'embeddings')]
         assert [rendered.index(tab) for tab in tabs] == sorted(rendered.index(tab) for tab in tabs)
         self.assertIn('href="/admin/ai?tab=providers" aria-current="page"', rendered)
 
     def test_connections_have_no_name_input(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with source.
+        WHEN render() runs.
+        THEN 'name="name"' is absent from rendered and 'OpenAI' appears in rendered.
+        """
         from shared.model_sources import ModelSource
         source = ModelSource('11111111-1111-1111-1111-111111111111', 'openai', 'https://api.openai.com/v1')
         rendered = self.environment.get_template('admin/partials/model_sources.html').render(
@@ -85,6 +107,11 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn('https://api.openai.com/v1', rendered)
 
     def test_model_input_uses_provider_identifier_without_custom_name(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with model.
+        WHEN model.validate() runs.
+        THEN model input uses provider identifier without custom name.
+        """
         from console.main import model_input
         model = model_input({'source_id': 'connection', 'provider_model_name': 'text-embedding-3-large',
                              'model_name': 'ignored custom name', 'is_active': 'on'})
@@ -92,6 +119,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertEqual(model.validate(), {})
 
     def test_catalog_owns_the_general_add_model_action(self) -> None:
+        """
+        GIVEN the ai configuration templates fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Bifrost model deployments' appears in rendered and
+          'hx-get="/admin/ai/models/new"' appears in rendered.
+        """
         rendered = self.environment.get_template(
             "admin/partials/model_list.html"
         ).render(models=[], used_model_ids=set(), error="")
@@ -102,6 +135,11 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn("future AI processing tasks", rendered)
 
     def test_model_editor_selects_source_without_collecting_secrets(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with model.
+        WHEN render() runs.
+        THEN model editor selects source without collecting secrets.
+        """
         model = SimpleNamespace(
             model_name="",
             provider="openai",
@@ -131,6 +169,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn('aria-label="Close model editor"', rendered)
 
     def test_cloud_empty_state_opens_the_shared_model_modal(self) -> None:
+        """
+        GIVEN the ai configuration templates fixtures used by this case.
+        WHEN render() runs.
+        THEN the expected text appears in rendered and 'Add embedding model' appears in
+          rendered.
+        """
         rendered = self.environment.get_template(
             "admin/partials/embedding_config.html"
         ).render(
@@ -152,6 +196,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertNotIn('value="cloud_litellm"  disabled', rendered)
 
     def test_route_selection_reveals_associated_settings_within_one_panel(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with model.
+        WHEN render() runs.
+        THEN 'cloud-embedding-settings' appears in rendered and
+          'local-embedding-settings' appears in rendered.
+        """
         model = SimpleNamespace(
             model_id="embedding-1",
             model_name="text-embedding-3-small",
@@ -198,6 +248,11 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn('validateEmbeddingCount(batch, 1, 256, false)', rendered)
 
     def test_cpu_notice_is_confined_to_local_settings(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with template and context.
+        WHEN template.render() runs.
+        THEN CPU notice is confined to local settings.
+        """
         template = self.environment.get_template('admin/partials/embedding_config.html')
         context = dict(models=[], downloaded_local_models=[], error='', message='',
                        active_route='cloud_litellm', displayed_route='cloud_litellm')
@@ -212,6 +267,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
                 self.assertNotIn('FastEmbed is running on CPU', template.render(**context, local_device=device))
 
     def test_local_catalog_precedes_config_and_config_lists_downloads_only(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with downloaded and
+          available.
+        WHEN render() runs.
+        THEN local catalog precedes config and config lists downloads only.
+        """
         downloaded = SimpleNamespace(
             model_name="BAAI/bge-base-en",
             dimensions=768,
@@ -282,6 +343,12 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertNotIn('type="submit"', completed_downloader)
 
     def test_cloud_route_displays_embedding_model_picker(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with model.
+        WHEN render() runs.
+        THEN the expected text appears in rendered and 'name="cloud_model_id"' appears
+          in rendered.
+        """
         model = SimpleNamespace(
             model_id="embedding-1",
             model_name="text-embedding-3-small",
@@ -319,6 +386,11 @@ class EmbeddingModelFilterTests(unittest.TestCase):
         self.addCleanup(pending.stop)
 
     def test_runtime_device_is_optional_to_embedding_configuration(self):
+        """
+        GIVEN the ai configuration templates case configured with profiles.
+        WHEN embedding_config_response() runs.
+        THEN runtime device is optional to embedding configuration.
+        """
         profiles = MagicMock()
         profiles.get_cloud_selection.return_value = None
         profiles.get_local_selection.return_value = None
@@ -339,6 +411,11 @@ class EmbeddingModelFilterTests(unittest.TestCase):
             self.assertEqual(render.call_args.kwargs['context']['error'], '')
 
     def test_stale_cloud_selection_remains_clearable_when_local_service_is_down(self):
+        """
+        GIVEN the ai configuration templates scenario where local service is down.
+        WHEN render() runs.
+        THEN stale cloud selection remains clearable when local service is down.
+        """
         from console.services.fastembed_model_service import FastEmbedModelError
         profiles = MagicMock()
         profiles.get_cloud_selection.return_value = SimpleNamespace(model_id='missing', vector_dimensions=1536)
@@ -363,6 +440,12 @@ class EmbeddingModelFilterTests(unittest.TestCase):
         self.assertIn('name="model_id" value="missing"', rendered)
 
     def test_only_active_embedding_deployments_are_assignable(self) -> None:
+        """
+        GIVEN the ai configuration templates case configured with active embedding and
+          disabled embedding.
+        WHEN embedding_models() runs.
+        THEN only active embedding deployments are assignable.
+        """
         active_embedding = SimpleNamespace(is_active=True, mode="embedding")
         disabled_embedding = SimpleNamespace(is_active=False, mode="embedding")
         vision_model = SimpleNamespace(is_active=True, mode="chat")
@@ -387,6 +470,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(pending.stop)
 
     async def test_download_refreshes_catalog_and_picker_on_page(self):
+        """
+        GIVEN a local embedding model that can be downloaded.
+        WHEN the administrator downloads it from the Console.
+        THEN the form reports completion and the page receives both catalog and picker
+          refresh events.
+        """
         from console.main import download_fastembed_model
         service = MagicMock()
         service.download_model.return_value = SimpleNamespace(model_name='downloaded-model')
@@ -399,6 +488,11 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(events[name]['target'], 'body')
 
     async def test_clear_cloud_selection_refreshes_model_deletion_controls(self):
+        """
+        GIVEN a saved cloud model selection whose model is no longer listed.
+        WHEN the administrator clears the selection.
+        THEN the response confirms the clear and refreshes the model controls.
+        """
         with (
             patch('console.main.embedding_profile_service') as profiles,
             patch('console.main.embedding_config_response', return_value=MagicMock(headers={})) as render,
@@ -409,6 +503,11 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Cloud selection cleared', render.call_args.kwargs['message'])
 
     async def test_clear_rejects_missing_selection(self):
+        """
+        GIVEN a clear-selection form with no model ID.
+        WHEN the administrator submits it.
+        THEN the form asks for a saved configuration and no selection is cleared.
+        """
         with (
             patch('console.main.embedding_profile_service') as profiles,
             patch('console.main.embedding_config_response') as render,
@@ -418,6 +517,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Select a saved cloud configuration', render.call_args.kwargs['error'])
 
     def test_switching_embedding_source_always_counts_as_a_change(self) -> None:
+        """
+        GIVEN an active local embedding source.
+        WHEN the administrator chooses the cloud source with the same displayed model
+          name.
+        THEN the source change is detected without comparing saved models.
+        """
         profiles = MagicMock()
         profiles.get_active_route.return_value = "local_fastembed"
 
@@ -433,6 +538,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         profiles.get_local_selection.assert_not_called()
 
     async def test_cloud_source_and_model_are_applied_together(self) -> None:
+        """
+        GIVEN an active cloud model that supports embeddings.
+        WHEN an administrator applies the cloud source and selects that model.
+        THEN the model selection is saved and the response displays the active cloud
+          route.
+        """
         model = SimpleNamespace(
             model_id="cloud-model-1",
             model_name="text-embedding-3-small",
@@ -474,6 +585,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("now active", response.call_args.kwargs["message"])
 
     async def test_local_source_and_model_are_applied_together(self) -> None:
+        """
+        GIVEN a downloaded local embedding model.
+        WHEN an administrator applies the local source and selects that model.
+        THEN the model selection is saved and the response displays the active local
+          route.
+        """
         model = SimpleNamespace(
             model_name="BAAI/bge-base-en",
             dimensions=768,
@@ -515,6 +632,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("now active", response.call_args.kwargs["message"])
 
     async def test_undownloaded_local_model_is_downloaded_then_applied(self) -> None:
+        """
+        GIVEN a local model in the catalog that has yet to be downloaded.
+        WHEN an administrator applies that model.
+        THEN the model is downloaded and activated and the response refreshes the local
+          catalog.
+        """
         requested = SimpleNamespace(
             model_name="BAAI/bge-small-en-v1.5",
             dimensions=384,
@@ -565,6 +688,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("now active", response.call_args.kwargs["message"])
 
     async def test_model_change_with_indexed_documents_requires_confirmation(self) -> None:
+        """
+        GIVEN an existing indexed corpus and a replacement cloud embedding model.
+        WHEN an administrator submits the change.
+        THEN the response identifies the pending model and affected document count
+          without saving the selection.
+        """
         current = SimpleNamespace(
             model_id="cloud-model-1",
             model_name="old-embedding-model",
@@ -610,6 +739,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending["cloud_model_id"], replacement.model_id)
 
     def test_embedding_change_confirmation_defaults_to_no(self) -> None:
+        """
+        GIVEN an embedding model change that affects indexed documents.
+        WHEN the Console renders the confirmation dialog.
+        THEN the copy describes re-embedding and the default focus keeps the current
+          configuration.
+        """
         from console.main import templates
 
         rendered = templates.env.get_template(

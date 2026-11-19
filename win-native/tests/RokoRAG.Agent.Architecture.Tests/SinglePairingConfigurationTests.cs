@@ -7,6 +7,8 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class SinglePairingConfigurationTests
 {
+    // Replacement preserves configuration and delayed old disconnect does not
+    // disconnect new session.
     [Fact]
     public async Task ReplacementPreservesConfigurationAndDelayedOldDisconnectDoesNotDisconnectNewSession()
     {

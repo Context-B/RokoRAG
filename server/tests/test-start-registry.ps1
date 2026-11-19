@@ -1,4 +1,6 @@
 #requires -version 5.1
+# Replace uv with a recorder to verify how build and registry wrappers invoke their
+# Python entry points.
 $ErrorActionPreference = 'Stop'
 $global:registryWrapperCalls = @()
 function uv {

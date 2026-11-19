@@ -18,6 +18,11 @@ from tests.test_embedding_config_display import render_config
 
 @pytest.mark.parametrize('value', [None, True, 31, 8193, 2.5, '400'])
 def test_invalid_target(value):
+    """
+    GIVEN chunk target with the supplied value cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     with pytest.raises(ValueError, match='32 and 8192'):
         validate_chunk_target(value)
 
@@ -25,6 +30,11 @@ def test_invalid_target(value):
 @pytest.mark.parametrize('target', [32, 200, 400, 800, 8192])
 @pytest.mark.parametrize('model', ['openai/text-embedding-3-small', 'cohere/embed-english-light-v3.0', 'provider/unknown'])
 def test_target_controls_preparation_and_native_limits(target, model):
+    """
+    GIVEN chunk target with the supplied target, model cases.
+    WHEN all() runs.
+    THEN target controls preparation and native limits.
+    """
     native = cloud_preparation(model, chunk_target_tokens=target)
     profile = dict(route_type='cloud_litellm', chunk_target_tokens=target, preparation=native.policy.public())
     chunks = list(prepare_chunks(['hello ' * 1800], profile, lambda: None, lambda fn: fn()))
@@ -35,6 +45,11 @@ def test_target_controls_preparation_and_native_limits(target, model):
 
 
 def test_local_target_precedes_native_preparation():
+    """
+    GIVEN the chunk target case configured with profile.
+    WHEN all() runs.
+    THEN all() is truthy and len() is greater than 1.
+    """
     profile = dict(route_type='local_fastembed', model_reference='local', chunk_target_tokens=200,
                    preparation={'preparation_id': 'native'})
     def local(path, body):
@@ -46,6 +61,11 @@ def test_local_target_precedes_native_preparation():
 
 
 def test_default_snapshot_identity_is_unchanged_and_target_is_frozen():
+    """
+    GIVEN the chunk target case configured with base.
+    WHEN resolve_preparation() runs.
+    THEN default snapshot identity is unchanged and target is frozen.
+    """
     base = dict(route_type='cloud_litellm', model_reference='id', vector_dimensions=1536, embedding_batch_size=64)
     with patch('app.services.embedding_service.EmbeddingService') as service:
         service.return_value.litellm_model_service.get_model.return_value.model_name = 'openai/text-embedding-3-small'
@@ -61,6 +81,12 @@ def test_default_snapshot_identity_is_unchanged_and_target_is_frozen():
 
 @pytest.mark.parametrize('route', ['cloud_litellm', 'local_fastembed'])
 def test_target_change_requires_confirmation_and_preserves_form(route):
+    """
+    GIVEN an indexed corpus and a submitted cloud or local chunk target.
+    WHEN an administrator submits the change and then confirms it.
+    THEN the form retains the target and the selection is written only after
+      confirmation.
+    """
     from console.main import apply_embedding_config
     model = LiteLlmModel('id', 'OpenAI', 'openai', 'text-embedding-3-small', mode='embedding')
     profiles = Mock()
@@ -100,6 +126,11 @@ def test_target_change_requires_confirmation_and_preserves_form(route):
 
 @pytest.mark.parametrize('route', ['cloud_litellm', 'local_fastembed'])
 def test_invalid_form_target_does_not_write(route):
+    """
+    GIVEN chunk target with the supplied route cases.
+    WHEN asyncio.run() runs.
+    THEN invalid form target does not write.
+    """
     from console.main import apply_embedding_config
     request = SimpleNamespace(form=AsyncMock(return_value=dict(route_type=route, chunk_target_tokens='8193')))
     with patch('console.main.embedding_profile_service') as profiles, patch('console.main.embedding_config_response') as render:
@@ -111,6 +142,12 @@ def test_invalid_form_target_does_not_write(route):
 
 
 def test_page_reload_and_pending_rebuild_show_chosen_target():
+    """
+    GIVEN the chunk target case configured with model and saved.
+    WHEN render_config() runs.
+    THEN context['chunk_target_tokens'] equals 200 and 'name="chunk_target_tokens"'
+      appears in html.
+    """
     model = LiteLlmModel('id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     saved = CloudEmbeddingSelection('id', 'Cohere', 384, chunk_target_tokens=200)
     context, html = render_config([model], saved, via_page=True)
@@ -124,6 +161,11 @@ def test_page_reload_and_pending_rebuild_show_chosen_target():
 
 
 def test_unknown_cloud_embedding_validation_has_no_hidden_400_cap():
+    """
+    GIVEN the chunk target case configured with client.
+    WHEN service.embed_cloud_batch() runs.
+    THEN unknown cloud embedding validation has no hidden 400 cap.
+    """
     from app.services.embedding_service import EmbeddingService
     client = Mock()
     client.get_model.return_value = SimpleNamespace(model_name='provider/unknown', is_active=True, mode='embedding')

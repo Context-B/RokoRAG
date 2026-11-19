@@ -21,6 +21,11 @@ from console.services.indexing_service import IndexingService
 
 class OcrSettingTests(unittest.TestCase):
     def test_saved_setting_overrides_default_and_can_save_both_values(self):
+        """
+        GIVEN the Docling OCR setting case configured with connection.
+        WHEN service.effective() runs.
+        THEN service.effective() is true and service.effective() is expected.
+        """
         connection = MagicMock()
         connection.__enter__.return_value = connection
         service = DoclingOcrSettings('unused')
@@ -36,6 +41,14 @@ class OcrSettingTests(unittest.TestCase):
                 self.assertEqual(connection.execute.call_args.args[1], ('docling_do_ocr', stored))
 
     def test_api_validates_boolean_and_reports_saved_choice(self):
+        """
+        GIVEN a verified administrator session and a deployment default with OCR
+          enabled.
+        WHEN the client reads an explicit saved choice and then the fallback, and
+          submits OCR updates.
+        THEN the API distinguishes saved and default values and accepts only a JSON
+          boolean.
+        """
         app = FastAPI()
         app.include_router(router)
         service = MagicMock()
@@ -53,6 +66,11 @@ class OcrSettingTests(unittest.TestCase):
             self.assertEqual(client.put('/indexing/docling/ocr', json={'enabled': 'false'}).status_code, 422)
 
     def test_disabled_ocr_disables_forced_ocr_in_request(self):
+        """
+        GIVEN the Docling OCR setting fixtures used by this case.
+        WHEN DoclingApiClient._build_multipart_fields() runs.
+        THEN disabled OCR disables forced OCR in request.
+        """
         with patch('app.dataservices.docling_api_client.settings',
                    SimpleNamespace(docling_do_ocr=True, docling_force_ocr=True,
                                    docling_ocr_engine='auto', docling_ocr_lang='en',
@@ -62,6 +80,11 @@ class OcrSettingTests(unittest.TestCase):
         self.assertFalse(fields['convert_force_ocr'])
 
     def test_completed_generation_records_ocr_choice(self):
+        """
+        GIVEN the Docling OCR setting case configured with connection and request.
+        WHEN finish_generation() runs.
+        THEN completed generation records OCR choice.
+        """
         connection = MagicMock()
         document_id, generation_id = uuid4(), uuid4()
         connection.execute.side_effect = [
@@ -83,6 +106,11 @@ class OcrSettingTests(unittest.TestCase):
 
 class OcrConsoleTests(unittest.TestCase):
     def test_console_sends_boolean_put_payload(self):
+        """
+        GIVEN the Docling OCR setting fixtures used by this case.
+        WHEN save_docling_ocr() runs.
+        THEN the expected value is false and request.get_method() equals 'PUT'.
+        """
         response = MagicMock()
         response.__enter__.return_value = response
         response.read.return_value = b'{"enabled":false,"saved":false}'
@@ -93,6 +121,13 @@ class OcrConsoleTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data), {'enabled': False})
 
     def test_parsing_tab_loads_and_saves_ocr_choice(self):
+        """
+        GIVEN a Console administrator and an explicitly disabled saved OCR choice.
+        WHEN the administrator opens the parsing tab and submits valid and invalid OCR
+          values.
+        THEN the disabled choice is selected, a valid toggle saves, and an invalid value
+          leaves the saved setting alone.
+        """
         service = MagicMock()
         service.docling_ocr.return_value = {'enabled': False, 'saved': False}
         identity = MagicMock()

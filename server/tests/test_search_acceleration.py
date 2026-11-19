@@ -17,6 +17,12 @@ from app.services.search_candidates import candidates, candidate_query
 
 @pytest.mark.parametrize('dimensions,kind', [(384,'vector'), (2000,'vector'), (2001,'halfvec'), (3072,'halfvec'), (4001,None)])
 def test_dimension_index_strategy(dimensions, kind):
+    """
+    GIVEN search acceleration with the supplied dimensions, kind cases.
+    WHEN bool() runs.
+    THEN spec['supported'] equals bool() and kind + '_cosine_ops' appears in
+      spec['definition'].
+    """
     spec = vector_spec(uuid4(), {'model_reference':'fixture','vector_dimensions':dimensions})
     assert spec['supported'] == bool(kind)
     if kind:
@@ -25,6 +31,11 @@ def test_dimension_index_strategy(dimensions, kind):
 
 
 def test_predicate_and_expression_are_shared_and_safely_quoted():
+    """
+    GIVEN the search acceleration case configured with spec and query.
+    WHEN spec['predicate'].as_string() runs.
+    THEN predicate and expression are shared and safely quoted.
+    """
     spec = vector_spec(uuid4(), {'model_reference':"test'; DROP TABLE x;--", 'vector_dimensions':3})
     query = candidate_query(spec, True).as_string()
     assert spec['predicate'].as_string() in query
@@ -62,6 +73,11 @@ def database():
 
 @pytest.mark.postgres
 def test_real_build_plan_recall_and_lifecycle(database):
+    """
+    GIVEN the search acceleration case configured with spec.
+    WHEN available() runs.
+    THEN available() equals (False, 'index_not_ready') and len() equals 5.
+    """
     url, version, profile = database
     service = SearchIndexes(url)
     spec = vector_spec(version, profile)
@@ -103,6 +119,11 @@ def test_real_build_plan_recall_and_lifecycle(database):
 
 @pytest.mark.postgres
 def test_real_permission_fallback_and_diagnostics(database):
+    """
+    GIVEN the search acceleration case configured with auth.
+    WHEN SearchService().search_authorized() runs.
+    THEN result['results'] equals [] and auth.validate receives the expected call.
+    """
     from app.services.search_service import SearchService
     from app.schemas.search import SearchRequest
     url,version,profile=database
@@ -123,12 +144,22 @@ def test_real_permission_fallback_and_diagnostics(database):
 
 
 def test_timing_failure_cannot_fail_request():
+    """
+    GIVEN the search acceleration fixtures used by this case.
+    WHEN record_timing() runs.
+    THEN timing failure cannot fail request.
+    """
     with patch('shared.search_indexes.psycopg.connect',side_effect=RuntimeError('offline')):
         record_timing('invalid',{})
 
 
 @pytest.mark.postgres
 def test_metadata_plans(database):
+    """
+    GIVEN the search acceleration fixtures used by this case.
+    WHEN conn.execute() runs.
+    THEN expected appears in json.dumps().
+    """
     url, version, profile = database
     with psycopg.connect(url) as conn:
         for statement, expected in [
@@ -143,6 +174,11 @@ def test_metadata_plans(database):
 
 @pytest.mark.postgres
 def test_invalid_interrupted_index_is_rebuilt(database):
+    """
+    GIVEN the search acceleration case configured with spec.
+    WHEN conn.execute() runs.
+    THEN invalid interrupted index is rebuilt.
+    """
     url,version,profile=database
     spec=vector_spec(version,profile)
     with psycopg.connect(url,autocommit=True) as conn:
@@ -159,6 +195,11 @@ def test_invalid_interrupted_index_is_rebuilt(database):
 
 @pytest.mark.postgres
 def test_halfvec_build_and_retirement_preserves_unmanaged_indexes(database):
+    """
+    GIVEN the search acceleration case configured with version and profile.
+    WHEN conn.execute() runs.
+    THEN halfvec build and retirement preserves unmanaged indexes.
+    """
     url, _, _ = database
     version = uuid4()
     profile = {'model_reference': 'large-fixture', 'vector_dimensions': 3072}
@@ -182,6 +223,11 @@ def test_halfvec_build_and_retirement_preserves_unmanaged_indexes(database):
 
 @pytest.mark.postgres
 def test_retry_does_not_replace_name_collision(database):
+    """
+    GIVEN the search acceleration case configured with version and profile.
+    WHEN conn.execute() runs.
+    THEN retry does not replace name collision.
+    """
     url, _, _ = database
     version = uuid4()
     profile = {'model_reference':'collision', 'vector_dimensions':3}
@@ -203,6 +249,12 @@ def test_retry_does_not_replace_name_collision(database):
 
 
 def test_console_controls_require_administrator():
+    """
+    GIVEN requests from an ordinary Console principal and an administrator.
+    WHEN each attempts to enable exact-only database search.
+    THEN the ordinary request is forbidden and the administrator request changes the
+      search mode.
+    """
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
     from console.search_indexes import router
@@ -230,6 +282,11 @@ def test_console_controls_require_administrator():
 
 @pytest.mark.postgres
 def test_active_folder_and_generation_filters_apply_to_both_paths(database):
+    """
+    GIVEN the search acceleration case configured with spec.
+    WHEN conn.execute() runs.
+    THEN candidates() equals [].
+    """
     url,version,profile=database
     spec=vector_spec(version,profile)
     with psycopg.connect(url) as conn:
@@ -245,6 +302,11 @@ def test_active_folder_and_generation_filters_apply_to_both_paths(database):
 
 @pytest.mark.postgres
 def test_timeout_does_not_trigger_exact_fallback(database):
+    """
+    GIVEN the search acceleration fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN timeout does not trigger exact fallback.
+    """
     from app.services.search_service import SearchService
     from app.schemas.search import SearchRequest
     url,_,_=database

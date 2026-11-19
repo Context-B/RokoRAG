@@ -13,6 +13,11 @@ def release(tmp_path):
     return tmp_path
 
 def test_source_release_and_protocol_compatibility(release):
+    """
+    GIVEN the native compatibility case configured with metadata.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     metadata = {'agent': 'rokorag-native-agent', 'release': '2.0.0+commit', 'protocol_version': 2}
     check_metadata(release, metadata)
     check_metadata(release, {**metadata, 'release': '2.0.0+different-build'})
@@ -21,6 +26,11 @@ def test_source_release_and_protocol_compatibility(release):
             check_metadata(release, {**metadata, **changed})
 
 def test_version_query_uses_verified_public_connection(release):
+    """
+    GIVEN the native compatibility case configured with identity and metadata.
+    WHEN check_remote() runs.
+    THEN version query uses verified public connection.
+    """
     identity = {'endpoint': 'https://native.test:7446', 'root': 'pinned root', 'server_name': 'logical name'}
     metadata = {'agent': 'rokorag-native-agent', 'release': '2.0.0', 'protocol_version': 2}
     with patch('scripts.deployment.native_compatibility.Client') as client:
@@ -35,6 +45,11 @@ def test_version_query_uses_verified_public_connection(release):
     (ssl.SSLError('private'), 'TLS negotiation failed'), (OSError('private'), 'network connection'),
 ])
 def test_transport_errors_are_actionable_without_echoing_sensitive_content(release, error, message):
+    """
+    GIVEN native compatibility with the supplied error, message cases.
+    WHEN pytest.raises() runs.
+    THEN transport errors are actionable without echoing sensitive content.
+    """
     with patch('scripts.deployment.native_compatibility.Client') as client:
         client.return_value.request.side_effect = error
         with pytest.raises(ValueError, match=message) as raised:

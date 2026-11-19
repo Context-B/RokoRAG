@@ -8,6 +8,7 @@ public sealed class CredentialStoreOnceTests
 {
     private static readonly CredentialRequest Request = new(Guid.NewGuid(), CredentialPurpose.Storage, "test");
 
+    // Concurrent identical retries store once.
     [Fact]
     public async Task Concurrent_identical_retries_store_once()
     {
@@ -18,6 +19,7 @@ public sealed class CredentialStoreOnceTests
         Assert.Equal(9, broker.Disposals);
     }
 
+    // Different credentials are not replaced.
     [Theory]
     [InlineData("user", 2)]
     [InlineData("other", 1)]
@@ -31,6 +33,7 @@ public sealed class CredentialStoreOnceTests
         Assert.Equal(1, broker.Disposals);
     }
 
+    // Read failures never create credentials.
     [Fact]
     public async Task Read_failures_never_create_credentials()
     {
@@ -43,6 +46,7 @@ public sealed class CredentialStoreOnceTests
         }
     }
 
+    // Cancellation does not write.
     [Fact]
     public async Task Cancellation_does_not_write()
     {

@@ -1,4 +1,6 @@
 #requires -version 5.1
+# Exercise Native payload installation with fixture bundles to check executable
+# selection and installation boundaries.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/setup/install-payload.ps1')
 . (Join-Path $PSScriptRoot '../scripts/setup/native-payload.ps1')

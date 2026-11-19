@@ -42,6 +42,11 @@ def folder(identifier: str, path: str, indexed_files: int = 0) -> WatchedFolder:
 
 class WatchedFolderHierarchyTests(unittest.TestCase):
     def test_retry_policy_form_values_and_validation(self):
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN watched_folder_input() runs.
+        THEN values.sync_retry_policy equals 'cooldown' and int() equals 48.
+        """
         from console.main import watched_folder_input
         values=watched_folder_input({'folder_path':'Reports','include_patterns':'*',
                                     'sync_retry_policy':'cooldown','sync_retry_hours':'48'})
@@ -55,6 +60,12 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
                 WatchedFolderService('unused')._validated(bad)
 
     def test_source_root_owns_relative_descendants(self) -> None:
+        """
+        GIVEN the watched folder console case configured with arranged.
+        WHEN folder() runs.
+        THEN by_id['child'].parent_id equals 'root' and by_id['nested'].parent_id equals
+          'child'.
+        """
         arranged = arrange_folder_hierarchy([folder('root', '.'), folder('child', 'Finance'),
                                              folder('nested', 'Finance/Reports')])
         by_id = {item.folder_id: item for item in arranged}
@@ -62,6 +73,11 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         self.assertEqual(by_id['nested'].parent_id, 'child')
 
     def test_windows_folder_hierarchy_uses_nearest_configured_path_parent(self) -> None:
+        """
+        GIVEN the watched folder console case configured with arranged.
+        WHEN folder() runs.
+        THEN Windows folder hierarchy uses nearest configured path parent.
+        """
         arranged = arrange_folder_hierarchy(
             [
                 folder("legal", r"D:\Data\Legal"),
@@ -79,6 +95,11 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         self.assertIsNone(by_id["archive"].parent_id)
 
     def test_path_component_boundaries_do_not_create_false_parents(self) -> None:
+        """
+        GIVEN the watched folder console case configured with arranged.
+        WHEN all() runs.
+        THEN all() is true.
+        """
         arranged = arrange_folder_hierarchy(
             [folder("data", "/srv/data"), folder("database", "/srv/database")]
         )
@@ -86,6 +107,11 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         self.assertTrue(all(item.parent_id is None for item in arranged))
 
     def test_identical_paths_in_different_sources_are_independent(self) -> None:
+        """
+        GIVEN the watched folder console case configured with first and second.
+        WHEN all() runs.
+        THEN identical paths in different sources are independent.
+        """
         first = folder("first", "Finance")
         second = WatchedFolder(
             folder_id="second",
@@ -102,6 +128,12 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         self.assertTrue(all(item.parent_id is None for item in arranged))
 
     def test_list_folders_can_be_scoped_to_one_storage_source(self) -> None:
+        """
+        GIVEN the watched folder console case configured with cursor and connection.
+        WHEN list_folders() runs.
+        THEN [item.folder_id for item in folders] equals ['folder-1'] and
+          folders[0].source_name equals 'Finance share'.
+        """
         cursor = MagicMock()
         cursor.fetchall.side_effect = [
             [
@@ -145,12 +177,22 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         self.assertEqual(folders[0].source_name, "Finance share")
 
     def test_normalization_accepts_named_relative_descendants(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN normalize_folder_path() runs.
+        THEN normalization accepts named relative descendants.
+        """
         self.assertEqual(normalize_folder_path(r"Legal\Contracts"), "Legal/Contracts")
         self.assertEqual(normalize_folder_path("Finance/Reports"), "Finance/Reports")
         self.assertEqual(normalize_folder_path("/Finance"), "Finance")
         self.assertEqual(normalize_folder_path("/Finance/Reports"), "Finance/Reports")
 
     def test_normalization_accepts_full_host_path_beneath_source_root(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN normalize_folder_path() runs.
+        THEN normalization accepts full host path beneath source root.
+        """
         self.assertEqual(
             normalize_folder_path(
                 r"D:\python\testdata\Finance\Reports",
@@ -160,19 +202,40 @@ class WatchedFolderHierarchyTests(unittest.TestCase):
         )
 
     def test_normalization_rejects_full_host_path_outside_source_root(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN normalize_folder_path() runs.
+        THEN normalization rejects full host path outside source root.
+        """
         with self.assertRaisesRegex(WatchedFolderError, "outside"):
             normalize_folder_path(r"D:\other\Finance", r"D:\python\testdata")
 
     def test_normalization_accepts_explicit_source_root(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN normalize_folder_path() runs.
+        THEN normalization accepts explicit source root.
+        """
         self.assertEqual(normalize_folder_path('.'), '.')
         self.assertEqual(normalize_folder_path(r'D:\Documents', r'D:\Documents'), '.')
 
     def test_normalization_rejects_unc_drive_and_parent_paths(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN normalize_folder_path() runs.
+        THEN normalization rejects unc drive and parent paths.
+        """
         for value in ("", "/", "../Legal", "//server/share", r"D:\Documents"):
             with self.subTest(value=value), self.assertRaises(WatchedFolderError):
                 normalize_folder_path(value)
 
     def test_pattern_parser_deduplicates_without_combining_include_and_exclude(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN parse_patterns() runs.
+        THEN parse_patterns() equals ('*.pdf', '*.docx') and parse_patterns() equals
+          ('**/temp/**', '*.bak').
+        """
         self.assertEqual(
             parse_patterns("*.pdf\n*.docx\n*.pdf\n", "include_patterns"),
             ("*.pdf", "*.docx"),
@@ -193,6 +256,12 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.environment.globals["supported_include_patterns"] = supported_include_patterns
 
     def test_supported_patterns_follow_configured_routes(self):
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN supported_include_patterns() runs.
+        THEN supported_include_patterns() equals ['*.dclg.xml', '*.legacy', '*.pdf',
+          '*.txt'].
+        """
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "file-types.toml"
             config.write_text('''[file_types.extension_map]
@@ -208,6 +277,12 @@ class WatchedFolderTemplateTests(unittest.TestCase):
                              ['*.dclg.xml', '*.legacy', '*.pdf', '*.txt'])
 
     def test_supported_types_button_contains_patterns_without_submitting(self):
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Add supported file types' appears in html and 'type="button"' appears in
+          html.
+        """
         html = self.environment.get_template('admin/partials/supported_file_patterns.html').render()
         self.assertIn('Add supported file types', html)
         self.assertIn('type="button"', html)
@@ -215,6 +290,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn('*.txt', html)
 
     def test_folder_list_shows_hierarchy_rules_totals_and_scoped_actions(self) -> None:
+        """
+        GIVEN the watched folder console case configured with folders.
+        WHEN render() runs.
+        THEN folder list shows hierarchy rules totals and scoped actions.
+        """
         folders = arrange_folder_hierarchy(
             [
                 folder("root", r"D:\Data", indexed_files=12),
@@ -252,6 +332,12 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         )
 
     def test_watched_folder_page_explains_storage_sources(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'hx-get="/admin/storage-sources/list"' appears in shell and
+          'hx-trigger="load"' appears in shell.
+        """
         shell = self.environment.get_template("admin/watched_folders.html").render()
         self.assertIn('hx-get="/admin/storage-sources/list"', shell)
         self.assertIn('hx-trigger="load"', shell)
@@ -295,6 +381,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertNotIn("finance ·", rendered)
 
     def test_add_watched_root_dialog_only_supports_native_sources(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN add watched root dialog only supports native sources.
+        """
         rendered = self.environment.get_template(
             "admin/partials/add_storage_source_dialog.html"
         ).render(
@@ -318,6 +409,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn('hx-post="/admin/storage-sources"', rendered)
 
     def test_folder_form_has_independent_include_and_exclude_controls(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN folder form has independent include and exclude controls.
+        """
         rendered = self.environment.get_template(
             "admin/partials/watched_folder_form.html"
         ).render(
@@ -349,6 +445,12 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn("/admin/folders/dialog/close", rendered)
 
     def test_folder_form_identifies_source_root_and_available_folders(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Local files' appears in rendered and 'value="Finance"' appears in
+          rendered.
+        """
         rendered = self.environment.get_template(
             "admin/partials/watched_folder_form.html"
         ).render(
@@ -377,6 +479,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn("Available now: Finance", rendered)
 
     def test_unavailable_folder_error_is_actionable_and_hides_runtime_path(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN service._inspect_identity() runs.
+        THEN unavailable folder error is actionable and hides runtime path.
+        """
         def unavailable(_source_id: str, _relative_path: str):
             raise IndexingServiceError(
                 "RokoRAG rejected the request: /data/rokorag/testdata/Finance was missing"
@@ -410,6 +517,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertNotIn("/data/rokorag", message)
 
     def test_detail_page_groups_extensions_without_content_or_vectors(self) -> None:
+        """
+        GIVEN the watched folder console fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Files by extension' appears in rendered and '.pdf' appears in rendered.
+        """
         rendered = self.environment.get_template(
             "admin/watched_folder_detail.html"
         ).render(
@@ -428,6 +540,11 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn("Extracted text and vectors are never shown", rendered)
 
     def test_add_dialog_uses_a_source_bound_folder_tree(self) -> None:
+        """
+        GIVEN the watched folder console case configured with source.
+        WHEN render() runs.
+        THEN add dialog uses a source bound folder tree.
+        """
         source = StorageSourceResult(
             source_id="source-1",
             display_name="Local files",

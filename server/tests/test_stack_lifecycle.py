@@ -26,6 +26,11 @@ class StackLifecycleTests(unittest.TestCase):
                                 side_effect=lambda name: directory / name))
 
     def test_stop_menu_supports_both_modes_and_exit(self):
+        """
+        GIVEN the stack lifecycle fixtures used by this case.
+        WHEN stop.choose_mode() runs.
+        THEN stop menu supports both modes and exit.
+        """
         with patch('builtins.input', side_effect=['x', '1']):
             self.assertEqual(stop.choose_mode(), 'scale')
         with patch('builtins.input', return_value='2'):
@@ -34,6 +39,11 @@ class StackLifecycleTests(unittest.TestCase):
             self.assertIsNone(stop.choose_mode())
 
     def test_scale_stops_only_runtime_services(self):
+        """
+        GIVEN the stack lifecycle case configured with docker and names.
+        WHEN stop.main() runs.
+        THEN scale stops only runtime services.
+        """
         docker = Mock()
         names = {'rokorag_docling': service('rokorag_docling'),
                  'rokorag_one-time-db-migrate': service('rokorag_one-time-db-migrate')}
@@ -50,6 +60,11 @@ class StackLifecycleTests(unittest.TestCase):
         wait.assert_called_once_with(docker, 'rokorag', 600, removed=False)
 
     def test_remove_waits_for_stack_removal(self):
+        """
+        GIVEN the stack lifecycle case configured with docker and order.
+        WHEN stop.main() runs.
+        THEN remove waits for stack removal.
+        """
         docker = Mock()
         order = []
         docker.run.side_effect = lambda *args, **kwargs: order.append('remove') or ''
@@ -64,6 +79,11 @@ class StackLifecycleTests(unittest.TestCase):
         remove.assert_called_once_with(docker, 'rokorag', 600)
 
     def test_remove_cleans_initializer_and_retries_leftover_network(self):
+        """
+        GIVEN the stack lifecycle case configured with docker and attempts.
+        WHEN call() runs.
+        THEN remove cleans initializer and retries leftover network.
+        """
         docker = Mock()
         docker.inspect.return_value = {'Spec': {'Name': 'rokorag_native_initialize',
             'Labels': {'rokorag.pairing': 'rokorag'}, 'Mode': {'ReplicatedJob': {}}}}
@@ -84,6 +104,11 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertFalse(any(c.args[:2] == ('volume', 'rm') for c in docker.run.call_args_list))
 
     def test_remove_rejects_unrelated_initializer(self):
+        """
+        GIVEN the stack lifecycle case configured with docker.
+        WHEN remove_stack() runs.
+        THEN remove rejects unrelated initializer.
+        """
         docker = Mock()
         docker.inspect.return_value = {'Spec': {'Name': 'rokorag_native_initialize',
             'Labels': {'rokorag.pairing': 'other'}, 'Mode': {'ReplicatedJob': {}}}}
@@ -92,6 +117,11 @@ class StackLifecycleTests(unittest.TestCase):
         docker.run.assert_not_called()
 
     def test_remove_reports_persistent_blocker(self):
+        """
+        GIVEN the stack lifecycle case configured with docker.
+        WHEN remove_stack() runs.
+        THEN remove reports persistent blocker.
+        """
         docker = Mock()
         docker.inspect.return_value = None
         docker.run.side_effect = lambda *a, **k: 'network-id' if a[:2] == ('network', 'ls') else ''
@@ -101,6 +131,11 @@ class StackLifecycleTests(unittest.TestCase):
             remove_stack(docker, 'rokorag', 1)
 
     def test_running_compose_service_prevents_partial_stop(self):
+        """
+        GIVEN the stack lifecycle case configured with docker.
+        WHEN reject_running_compose_services() runs.
+        THEN running compose service prevents partial stop.
+        """
         docker = Mock()
         docker.run.return_value = 'container-id'
         with self.assertRaisesRegex(docker_operations.DeploymentError, 'Another Compose service'):
@@ -108,6 +143,11 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertTrue(all(c.args[:2] == ('ps', '-q') for c in docker.run.call_args_list))
 
     def test_no_running_compose_services_allows_stop(self):
+        """
+        GIVEN the stack lifecycle case configured with docker.
+        WHEN reject_running_compose_services() runs.
+        THEN no running compose services allows stop.
+        """
         docker = Mock()
         docker.run.return_value = ''
         reject_running_compose_services(docker, 'customer')
@@ -116,6 +156,11 @@ class StackLifecycleTests(unittest.TestCase):
             call('ps', '-q', '--filter', 'label=com.docker.compose.project=customer-signoz')])
 
     def test_start_restores_replicas_without_deployer_or_questions(self):
+        """
+        GIVEN the stack lifecycle case configured with docker.
+        WHEN start.main() runs.
+        THEN start restores replicas without deployer or questions.
+        """
         docker = Mock()
         with patch.object(start, 'read_settings', return_value={
                 'docker_context': 'rokorag-wsl', 'stack': 'rokorag', 'native_agent': True}), \
@@ -136,6 +181,11 @@ class StackLifecycleTests(unittest.TestCase):
         record.return_value.unlink.assert_called_once_with(missing_ok=True)
 
     def test_deployer_detects_removed_and_zero_replica_services(self):
+        """
+        GIVEN the stack lifecycle case configured with stack and docker.
+        WHEN docker_operations.live_services_match() runs.
+        THEN deployer detects removed and zero replica services.
+        """
         config = {'stack': 'rokorag'}
         stack = {'services': {'docling': {'deploy': {'replicas': 1}},
                               'indexing-worker': {'deploy': {'replicas': 8}}}}
@@ -152,6 +202,11 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertTrue(docker_operations.live_services_match(docker, config, stack))
 
     def test_deploy_subset_restores_scaled_service_with_same_fingerprint(self):
+        """
+        GIVEN stack lifecycle with same fingerprint.
+        WHEN docker_operations.deploy_subset() runs.
+        THEN deploy subset restores scaled service with same fingerprint.
+        """
         docker = Mock()
         docker.services.return_value = {'rokorag_docling': service('rokorag_docling', 0)}
         stack = {'services': {'docling': {'deploy': {'replicas': 1}}}}
@@ -163,6 +218,11 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertIn('--with-registry-auth', docker.run.call_args.args)
 
     def test_private_registry_credentials_passed_to_jobs(self):
+        """
+        GIVEN the stack lifecycle case configured with docker and stack.
+        WHEN docker_operations.run_job() runs.
+        THEN '--with-registry-auth' appears in docker.run.call_args.args.
+        """
         docker = Mock()
         docker.inspect.return_value = None
         stack = {'services': {'one-time-db-migrate': {

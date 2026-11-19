@@ -75,6 +75,11 @@ class CorpusTests(unittest.TestCase):
         return job,request
 
     def test_full_discovers_new_preserves_existing_and_removes_unindexed_leftover(self):
+        """
+        GIVEN the corpus reconciliation case configured with new and job.
+        WHEN c.execute() runs.
+        THEN full discovers new preserves existing and removes unindexed leftover.
+        """
         old,old_id=self.seed('file.jpg',indexed=True)
         keep,keep_id=self.seed('screenshots/file.jpg',indexed=True)
         new=self.root+'/new.txt'
@@ -93,6 +98,11 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_documents').fetchone()[0],2)
 
     def test_sync_deletes_before_publishing_and_uses_change_detection(self):
+        """
+        GIVEN the corpus reconciliation fixtures used by this case.
+        WHEN c.execute() runs.
+        THEN sync deletes before publishing and uses change detection.
+        """
         gone,_=self.seed('gone.txt');keep,identifier=self.seed('keep.txt',indexed=True)
         self.present={keep};self.discovered=[keep,self.root+'/new.txt']
         async def accepted(event):
@@ -106,6 +116,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(publisher.file.await_count,2)
 
     def test_incomplete_scan_cannot_delete_or_publish_and_can_resume(self):
+        """
+        GIVEN the corpus reconciliation case configured with job and req.
+        WHEN asyncio.run() runs.
+        THEN incomplete scan cannot delete or publish and can resume.
+        """
         gone,_=self.seed('gone.txt')
         self.discovered=[self.root+f'/{i}.txt' for i in range(105)]
         async def broken(request,cursor):
@@ -123,6 +138,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(job.job_id).deleted,1)
 
     def test_unavailable_candidate_is_preserved_and_full_switch_is_blocked(self):
+        """
+        GIVEN the corpus reconciliation case configured with job.
+        WHEN self.rebuild.latest() runs.
+        THEN unavailable candidate is preserved and full switch is blocked.
+        """
         old,_=self.seed('old.txt')
         self.exists.side_effect=TimeoutError('offline')
         job=self.rebuild.schedule(profile(),operation='full');self.rebuild.work_once()
@@ -134,6 +154,11 @@ class CorpusTests(unittest.TestCase):
         self.assertTrue(self.rebuild.latest()['activated'])
 
     def test_existing_unseen_excluded_and_outside_files_are_retained(self):
+        """
+        GIVEN the corpus reconciliation fixtures used by this case.
+        WHEN self.jobs.get() runs.
+        THEN existing unseen excluded and outside files are retained.
+        """
         excluded,_=self.seed('excluded.txt')
         self.present={excluded}
         with psycopg.connect(self.url) as c:
@@ -143,6 +168,11 @@ class CorpusTests(unittest.TestCase):
         with psycopg.connect(self.url) as c: self.assertEqual(c.execute('SELECT count(*) FROM indexing.documents').fetchone()[0],2)
 
     def test_recreated_file_is_preserved_at_reverse_check(self):
+        """
+        GIVEN the corpus reconciliation fixtures used by this case.
+        WHEN self.jobs.get() runs.
+        THEN recreated file is preserved at reverse check.
+        """
         path,_=self.seed('recreated.txt')
         async def empty(request,cursor):
             self.present.add(path)
@@ -151,6 +181,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(job.job_id).deleted,0)
 
     def test_identity_change_blocks_resume_and_deletion(self):
+        """
+        GIVEN the corpus reconciliation case configured with job and req.
+        WHEN service.validate() runs.
+        THEN identity change blocks resume and deletion.
+        """
         path,_=self.seed('gone.txt')
         job=self.jobs.create(self.scope,force_reindex=False);req=self.jobs.prepare_scan(job.job_id)
         service=CorpusReconciliation(req,self.url);service.validate()
@@ -160,6 +195,11 @@ class CorpusTests(unittest.TestCase):
         with psycopg.connect(self.url) as c: self.assertEqual(c.execute('SELECT count(*) FROM indexing.documents').fetchone()[0],1)
 
     def test_cancelled_scan_cannot_reconcile(self):
+        """
+        GIVEN the corpus reconciliation fixtures used by this case.
+        WHEN self.jobs.prepare_scan() runs.
+        THEN cancelled scan cannot reconcile.
+        """
         self.seed('gone.txt')
         job=self.jobs.create(self.scope,force_reindex=False);req=self.jobs.prepare_scan(job.job_id)
         self.jobs.cancel(job.job_id)
@@ -167,6 +207,12 @@ class CorpusTests(unittest.TestCase):
             asyncio.run(run_corpus_scan(req,self.url,source=self.scan,publisher=AsyncMock()))
 
     def test_failed_publication_replays_stable_ids_and_receipts_once(self):
+        """
+        GIVEN the corpus reconciliation case configured with job and req.
+        WHEN asyncio.run() runs.
+        THEN ConnectionError is raised and messages[0]['message_id'] equals
+          messages[1]['message_id'].
+        """
         from uuid import UUID
         self.discovered=[self.root+'/new.txt'];self.present=set(self.discovered)
         job=self.jobs.create(self.scope,force_reindex=False);req=self.jobs.prepare_scan(job.job_id)
@@ -187,6 +233,11 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(job.job_id).status,'completed')
 
     def test_configuration_change_requires_fresh_scan(self):
+        """
+        GIVEN the corpus reconciliation case configured with job and req.
+        WHEN service.validate() runs.
+        THEN configuration change requires fresh scan.
+        """
         job=self.jobs.create(self.scope,force_reindex=False);req=self.jobs.prepare_scan(job.job_id)
         service=CorpusReconciliation(req,self.url);service.validate()
         from dataclasses import replace
@@ -195,12 +246,22 @@ class CorpusTests(unittest.TestCase):
             asyncio.run(run_corpus_scan(req,self.url,source=self.scan,publisher=AsyncMock()))
 
     def test_full_cannot_activate_without_discovery(self):
+        """
+        GIVEN the corpus reconciliation case configured with job.
+        WHEN self.rebuild._activate() runs.
+        THEN full cannot activate without discovery.
+        """
         job=self.rebuild.schedule(profile(),operation='full')
         with psycopg.connect(self.url) as conn:
             with self.assertRaisesRegex(RuntimeError,'corpus scan'):
                 self.rebuild._activate(conn,job['id'],profile())
 
     def test_missing_excluded_file_and_disabled_child_are_not_deleted(self):
+        """
+        GIVEN the corpus reconciliation fixtures used by this case.
+        WHEN self.jobs.get() runs.
+        THEN missing excluded file and disabled child are not deleted.
+        """
         from dataclasses import replace
         excluded,_=self.seed('excluded.tmp')
         child,_=self.seed('child/file.txt')

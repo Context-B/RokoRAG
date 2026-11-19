@@ -1,3 +1,5 @@
+# Exercise token issuance against the configured Windows negotiation lab and check
+# the service response.
 # Run production Windows token integration locally without installing Native.
 param(
     [Parameter(Mandatory)][string]$Certificate,

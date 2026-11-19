@@ -1,3 +1,5 @@
+# Simulate Native registration and operator input to check pairing prompts and retry
+# behavior.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/setup/native-pairing.ps1')
 function fake-native { $global:LASTEXITCODE = 0; return $script:statusJson }

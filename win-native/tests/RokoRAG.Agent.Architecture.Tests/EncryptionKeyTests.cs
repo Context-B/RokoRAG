@@ -14,6 +14,7 @@ public sealed class EncryptionKeyTests
     private static StoreEncryptionKeyRequest Store(EncryptionKeyRequest key, byte[] secret) => new() {
         InstallationId = key.InstallationId, Purpose = key.Purpose, Secret = ByteString.CopyFrom(secret) };
 
+    // Keys are separate and identical retries do not write.
     [Fact]
     public async Task Keys_are_separate_and_identical_retries_do_not_write()
     {
@@ -41,6 +42,7 @@ public sealed class EncryptionKeyTests
         Assert.All(broker.Values.Keys, key => Assert.Equal(CredentialPurpose.EncryptionKey, key.Purpose));
     }
 
+    // Invalid requests do not write.
     [Theory]
     [InlineData("bad", 1, 1)]
     [InlineData("00000000-0000-0000-0000-000000000000", 1, 1)]
@@ -58,6 +60,7 @@ public sealed class EncryptionKeyTests
         Assert.Equal(0, broker.Writes);
     }
 
+    // Read failure is unavailable and never writes.
     [Fact]
     public async Task Read_failure_is_unavailable_and_never_writes()
     {
@@ -76,6 +79,7 @@ public sealed class EncryptionKeyTests
         Assert.Equal(0, broker.Writes);
     }
 
+    // Only application role is allowed.
     [Theory]
     [InlineData(null, false)]
     [InlineData("controller", false)]

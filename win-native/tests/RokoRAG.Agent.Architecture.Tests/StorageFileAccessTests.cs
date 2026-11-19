@@ -9,6 +9,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class StorageFileAccessTests
 {
+    // Rejects ambiguous and escaping paths.
     [Theory]
     [InlineData("../outside")]
     [InlineData("C:\\outside")]
@@ -20,6 +21,7 @@ public sealed class StorageFileAccessTests
     public void RejectsAmbiguousAndEscapingPaths(string path) =>
         Assert.Throws<ArgumentException>(() => StorageFileAccess.Normalize(path));
 
+    // Reads root and content and rejects stale or inactive source.
     [Fact]
     public async Task ReadsRootAndContentAndRejectsStaleOrInactiveSource()
     {

@@ -11,6 +11,11 @@ from scripts.deployment.export_engine import publish_package
 
 
 def test_nested_key_roundtrip_never_writes_raw_key(tmp_path):
+    """
+    GIVEN the backup tde material case configured with key and database.
+    WHEN path.is_file() runs.
+    THEN nested key roundtrip never writes raw key.
+    """
     key = b'never-write-this-raw-TDE-keyring-to-staging' * 4
     recipient, identity = backup_package.generate_key()
     database = tmp_path / 'database.tar'
@@ -35,6 +40,11 @@ def test_nested_key_roundtrip_never_writes_raw_key(tmp_path):
 
 @pytest.mark.parametrize('damage', ['missing', 'corrupt', 'other-key', 'digest', 'version', 'undeclared'])
 def test_invalid_recovery_material_rejected_before_yield(tmp_path, damage):
+    """
+    GIVEN backup tde material with the supplied damage cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and list() is false or empty.
+    """
     recipient, identity = backup_package.generate_key()
     ciphertext, metadata = recovery.seal(b'keyring', recipient)
     if damage == 'corrupt': ciphertext = ciphertext[:-1] + bytes([ciphertext[-1] ^ 1])
@@ -56,6 +66,11 @@ def test_invalid_recovery_material_rejected_before_yield(tmp_path, damage):
 
 
 def test_legacy_database_package_remains_supported(tmp_path):
+    """
+    GIVEN the backup tde material case configured with source and package.
+    WHEN recovery.validate_manifest() runs.
+    THEN legacy database package remains supported.
+    """
     recipient, identity = backup_package.generate_key()
     source = tmp_path / 'database'; source.write_bytes(b'legacy')
     package = tmp_path / 'backup.age'
@@ -67,6 +82,11 @@ def test_legacy_database_package_remains_supported(tmp_path):
 
 @pytest.mark.parametrize('problem', [None, 'native-mismatch', 'mount', 'inode', 'permissions', 'changed'])
 def test_capture_checks_live_mount_file_and_native(tmp_path, monkeypatch, problem):
+    """
+    GIVEN backup tde material with the supplied problem cases.
+    WHEN recovery.capture() runs.
+    THEN ValueError is raised and the expected value equals key.
+    """
     key = b'fixture-live-key'
     path = tmp_path / 'tde.keyring'; path.write_bytes(key)
     info = path.stat()

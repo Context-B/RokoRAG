@@ -21,11 +21,21 @@ class RestartTests(unittest.TestCase):
         self.addCleanup(guard.stop)
 
     def test_menu_selects_service_and_reprompts_for_invalid_input(self):
+        """
+        GIVEN the restart case configured with names.
+        WHEN restart.choose_services() runs.
+        THEN menu selects service and reprompts for invalid input.
+        """
         names = ['rokorag_console', 'rokorag_docling']
         with patch('builtins.input', side_effect=['x', '4', '2']):
             self.assertEqual(restart.choose_services(names, 'rokorag'), ['rokorag_docling'])
 
     def test_all_requires_confirmation_and_exit_does_nothing(self):
+        """
+        GIVEN the restart case configured with names.
+        WHEN restart.choose_services() runs.
+        THEN all requires confirmation and exit does nothing.
+        """
         names = ['rokorag_console', 'rokorag_docling']
         with patch('builtins.input', side_effect=['3', 'no']):
             self.assertEqual(restart.choose_services(names, 'rokorag'), [])
@@ -35,6 +45,12 @@ class RestartTests(unittest.TestCase):
             self.assertEqual(restart.choose_services(names, 'rokorag'), [])
 
     def test_list_excludes_one_time_and_zero_replica_services(self):
+        """
+        GIVEN the restart case configured with docker.
+        WHEN restart.restartable_services() runs.
+        THEN restart.restartable_services() equals ['rokorag_console',
+          'rokorag_docling'] and docker.run receives the expected call.
+        """
         docker = Mock()
         docker.run.return_value = '\n'.join([
             'rokorag_docling', 'rokorag_console', 'rokorag_one-time-db-migrate', 'rokorag_disabled'])
@@ -49,6 +65,11 @@ class RestartTests(unittest.TestCase):
             'label=com.docker.stack.namespace=rokorag', '--format', '{{.Name}}')
 
     def test_selected_service_uses_saved_context_and_force_update(self):
+        """
+        GIVEN the restart case configured with docker.
+        WHEN restart.main() runs.
+        THEN selected service uses saved context and force update.
+        """
         docker = Mock()
         with patch.object(restart, 'read_settings', return_value={
                 'docker_context': 'rokorag-wsl', 'stack': 'rokorag'}), \
@@ -63,6 +84,11 @@ class RestartTests(unittest.TestCase):
         wait.assert_called_once_with(docker, ['rokorag_docling'], 600)
 
     def test_all_stops_on_first_failed_service(self):
+        """
+        GIVEN the restart case configured with docker.
+        WHEN restart.main() runs.
+        THEN all stops on first failed service.
+        """
         docker = Mock()
         with patch.object(restart, 'read_settings', return_value={
                 'docker_context': 'rokorag-wsl', 'stack': 'rokorag'}), \

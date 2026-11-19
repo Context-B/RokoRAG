@@ -24,6 +24,11 @@ class Options(HTMLParser):
 
 
 def test_bedrock_editor_preserves_region_and_existing_key():
+    """
+    GIVEN the provider edit credentials case configured with source.
+    WHEN render() runs.
+    THEN bedrock editor preserves region and existing key.
+    """
     source = ModelSource(str(uuid4()), 'bedrock', 'https://bedrock-runtime.eu-west-1.amazonaws.com',
                          credential_id=str(uuid4()))
     html = templates.env.get_template('admin/partials/provider_form.html').render(
@@ -38,6 +43,11 @@ def test_bedrock_editor_preserves_region_and_existing_key():
 
 @pytest.mark.parametrize('changed_endpoint', [False, True])
 def test_edit_preserves_credential_selection_after_validation_error(changed_endpoint):
+    """
+    GIVEN provider edit credentials with the supplied changed endpoint cases.
+    WHEN render() runs.
+    THEN edit preserves credential selection after validation error.
+    """
     credential = uuid4()
     source = ModelSource(uuid4(), 'openai', 'https://api.cohere.ai/compatibility/v1', credential_id=credential)
     # Database UUIDs and submitted form strings must identify the same credential.
@@ -52,6 +62,12 @@ def test_edit_preserves_credential_selection_after_validation_error(changed_endp
 
 @pytest.mark.parametrize('available', [True, False, None])
 def test_edit_masks_only_native_confirmed_key(available):
+    """
+    GIVEN a provider credential whose endpoint status may be confirmed, absent, or
+      unavailable.
+    WHEN the administrator opens the source editor.
+    THEN the mask appears only for a confirmed key and the other states are explained.
+    """
     from shared.provider_credentials import ProviderCredentialError
     source = ModelSource(uuid4(), 'openai', 'https://api.cohere.ai/compatibility/v1', credential_id=uuid4())
     store, native = MagicMock(), MagicMock()
@@ -77,6 +93,12 @@ def test_edit_masks_only_native_confirmed_key(available):
 
 
 def test_api_version_edit_with_blank_key_keeps_native_credential():
+    """
+    GIVEN a provider source with a key confirmed for its endpoint.
+    WHEN the administrator clears the API version without supplying a replacement key.
+    THEN the source keeps its existing credential ID and native storage receives no new
+      key.
+    """
     source = ModelSource(uuid4(), 'openai', 'https://api.cohere.ai/compatibility/v1',
                          api_version='v1', credential_id=uuid4())
     store, native = MagicMock(), MagicMock()

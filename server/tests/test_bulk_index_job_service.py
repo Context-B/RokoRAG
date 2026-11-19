@@ -15,6 +15,11 @@ from app.services.native_file_service import source_path
 
 class BulkIndexJobServiceTests(unittest.TestCase):
     def test_item_event_identity_is_stable_within_a_job_run(self) -> None:
+        """
+        GIVEN the bulk index job service case configured with job ID and scan ID.
+        WHEN BulkIndexJobService._task() runs.
+        THEN item event identity is stable within a job run.
+        """
         job_id = UUID("11111111-1111-1111-1111-111111111111")
         scan_id = UUID("33333333-3333-3333-3333-333333333333")
         folder_id = UUID("22222222-2222-2222-2222-222222222222")
@@ -34,6 +39,11 @@ class BulkIndexJobServiceTests(unittest.TestCase):
         self.assertNotIn("completion_workflow_id", first)
 
     def test_preparation_preserves_scan_identity_and_orders_roots(self):
+        """
+        GIVEN the bulk index job service case configured with job ID and source ID.
+        WHEN service.prepare_scan() runs.
+        THEN preparation preserves scan identity and orders roots.
+        """
         job_id = UUID("11111111-1111-1111-1111-111111111111")
         source_id = UUID("33333333-3333-3333-3333-333333333333")
         job = BulkIndexJob(job_id=job_id, workflow_id="scan", run_number=1,

@@ -6,6 +6,8 @@ const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
 const {join} = require('node:path');
 
+// Keep approval disabled until the operator provides both valid input and explicit
+// confirmation.
 test('approval requires a valid code and confirmation, including after requests', () => {
   const handlers = {};
   const code = {value: '', get validity() { return {valid: /^[0-9a-fA-F]{32}$/.test(this.value)}; }};

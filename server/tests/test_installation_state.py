@@ -10,6 +10,11 @@ from scripts.setup import install_state
 
 class InstallationStateTests(unittest.TestCase):
     def test_runtime_routing_preserves_imported_settings_before_engine_access(self):
+        """
+        GIVEN the installation state fixtures used by this case.
+        WHEN install_state.migrate() runs.
+        THEN runtime routing preserves imported settings before engine access.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'extracted'
@@ -29,6 +34,12 @@ class InstallationStateTests(unittest.TestCase):
             self.assertEqual(docker.call_args.args[0], saved)
 
     def test_platform_state_locations(self):
+        """
+        GIVEN the installation state fixtures used by this case.
+        WHEN paths.installation_directory() runs.
+        THEN paths.installation_directory() equals Path() and paths.settings_path()
+          equals Path(expected) / 'settings.json'.
+        """
         for platform, expected in (
             ('win32', 'system-data/RokoRAG/installations/rokorag'),
             ('linux', '/var/lib/rokorag/installations/rokorag'),
@@ -45,6 +56,11 @@ class InstallationStateTests(unittest.TestCase):
                     self.assertEqual(paths.runtime_directory(root), root / '.local')
 
     def test_release_state_is_independent_of_extraction_and_config_path(self):
+        """
+        GIVEN the installation state fixtures used by this case.
+        WHEN ops.state_path() runs.
+        THEN release state is independent of extraction and config path.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             configs = [root / 'first.json', root / 'other.json']
@@ -67,6 +83,11 @@ class InstallationStateTests(unittest.TestCase):
         return docker
 
     def test_migration_checks_secret_volume_and_engine_identity(self):
+        """
+        GIVEN the installation state case configured with docker and state.
+        WHEN install_state.verify_state() runs.
+        THEN install_state.verify_state() equals 'engine-1'.
+        """
         docker = self.engine()
         state = self.state()
         self.assertEqual(install_state.verify_state(docker, state, 'rokorag'), 'engine-1')
@@ -83,6 +104,11 @@ class InstallationStateTests(unittest.TestCase):
             install_state.verify_state(docker, state, 'rokorag')
 
     def test_migration_preserves_original_and_journals(self):
+        """
+        GIVEN the installation state fixtures used by this case.
+        WHEN install_state.migrate() runs.
+        THEN migration preserves original and journals.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'extracted'
@@ -105,6 +131,11 @@ class InstallationStateTests(unittest.TestCase):
             self.assertEqual((target.parent / 'state.factory-reset.json').read_text(), journal.read_text())
 
     def test_management_blocks_wrong_engine(self):
+        """
+        GIVEN the installation state fixtures used by this case.
+        WHEN ops.verify_installation_engine() runs.
+        THEN management blocks wrong engine.
+        """
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / 'state.json'
             state.write_text('{"engine_id":"different"}')

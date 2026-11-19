@@ -9,6 +9,11 @@ from scripts.setup.lifecycle_launchers import write_launchers
 
 
 def test_stop_retry_preserves_counts_and_start_restores_disabled_service(tmp_path):
+    """
+    GIVEN the lifecycle state case configured with state and docker.
+    WHEN lifecycle.restore() runs.
+    THEN stop retry preserves counts and start restores disabled service.
+    """
     settings = tmp_path / 'settings.json'
     state = tmp_path / 'state.json'
     docker = Mock()
@@ -27,6 +32,11 @@ def test_stop_retry_preserves_counts_and_start_restores_disabled_service(tmp_pat
 
 
 def test_start_rejects_replaced_service_before_scaling(tmp_path):
+    """
+    GIVEN the lifecycle state case configured with docker and record.
+    WHEN pytest.raises() runs.
+    THEN start rejects replaced service before scaling.
+    """
     docker = Mock()
     docker.run.return_value = json.dumps({'ID': 'engine'})
     record = tmp_path / 'state.stopped.json'
@@ -39,6 +49,12 @@ def test_start_rejects_replaced_service_before_scaling(tmp_path):
 
 
 def test_launchers_use_permanent_runtime_without_setup(tmp_path):
+    """
+    GIVEN the lifecycle state fixtures used by this case.
+    WHEN (tmp_path / f'{action}.ps1').exists() runs.
+    THEN (tmp_path / f'{action}.ps1').exists() is truthy and b'/r' is absent from
+      (tmp_path / f'{action}.sh').read_bytes().
+    """
     write_launchers(tmp_path)
     for action in ('start', 'stop', 'restart', 'reset'):
         assert (tmp_path / f'{action}.ps1').exists()

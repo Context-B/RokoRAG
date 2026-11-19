@@ -21,6 +21,7 @@ public sealed class WindowsMcpAuthenticationTests
     private static string Session(WindowsMcpAuthentication.Reply reply) =>
         JsonSerializer.SerializeToElement(reply.Body).GetProperty("session").GetString()!;
 
+    // Discovers receiver from Windows rather than public MCP hostname.
     [Fact]
     public void DiscoversReceiverFromWindowsRatherThanPublicMcpHostname()
     {
@@ -32,6 +33,7 @@ public sealed class WindowsMcpAuthenticationTests
         Assert.Equal("HTTP/" + Environment.MachineName, body.GetProperty("target").GetString());
     }
 
+    // Rejects claims malformed input and unpaired callers.
     [Fact]
     public void RejectsClaimsMalformedInputAndUnpairedCallers()
     {
@@ -45,6 +47,7 @@ public sealed class WindowsMcpAuthenticationTests
         Assert.Equal(403, disabled.Process(Body()).Status);
     }
 
+    // Bounded exchanges expire revoke and cannot be reused after failure.
     [Fact]
     public void BoundedExchangesExpireRevokeAndCannotBeReusedAfterFailure()
     {
@@ -65,6 +68,7 @@ public sealed class WindowsMcpAuthenticationTests
         Assert.Equal(200, auth.Process(Body()).Status);
     }
 
+    // Sessions remain provider scoped and pairing gated.
     [Fact]
     public void SessionsRemainProviderScopedAndPairingGated()
     {
@@ -85,6 +89,7 @@ public sealed class WindowsMcpAuthenticationTests
         Assert.Null(auth.ResolveSid(token));
     }
 
+    // Existing paired o auth route needs no Windows listener configuration.
     [Fact]
     public async Task ExistingPairedOAuthRouteNeedsNoWindowsListenerConfiguration()
     {

@@ -59,6 +59,12 @@ class IngressTests(unittest.TestCase):
         cls.leaf, cls.key, cls.ca, cls.chain, cls.private, cls.trust = certificates()
 
     def test_manual_pem_and_pfx_validate_private_ca(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN import_certificate() runs.
+        THEN b'PRIVATE KEY' appears in key and info['days_remaining'] is greater than
+          50.
+        """
         chain, key, info = import_certificate('rokorag.example.com', self.chain, self.private, trust=self.trust)
         self.assertIn(b'PRIVATE KEY', key)
         self.assertGreater(info['days_remaining'], 50)
@@ -69,12 +75,22 @@ class IngressTests(unittest.TestCase):
                 import_certificate(host, pfx, password=password, trust=trust, pfx=True)
 
     def test_manual_rejects_mismatch_and_untrusted_chain(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN certificates() runs.
+        THEN manual rejects mismatch and untrusted chain.
+        """
         other = certificates()[4]
         for key, trust in [(other, self.trust), (self.private, b'')]:
             with self.assertRaises(ValueError):
                 import_certificate('rokorag.example.com', self.chain, key, trust=trust)
 
     def test_configuration_rejects_injected_host_and_unknown_fields(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN validate() runs.
+        THEN configuration rejects injected host and unknown fields.
+        """
         for host in ['host:443', 'https://example.com', 'example.com/path', 'example.com` || true']:
             with self.subTest(host=host), self.assertRaises(ValueError):
                 validate(dict(profile(), hostname=host))
@@ -91,6 +107,11 @@ class IngressTests(unittest.TestCase):
             return ops.render(config)[0]
 
     def test_manual_routes_share_443_and_preserve_authentication(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN self.render() runs.
+        THEN [p['published'] for p in edge['ports']] equals [443] and any() is false.
+        """
         stack = self.render()
         edge = stack['services']['traefik']
         self.assertEqual([p['published'] for p in edge['ports']], [443])
@@ -110,6 +131,12 @@ class IngressTests(unittest.TestCase):
         self.assertIn('--api.basepath=/gateway', edge['command'])
 
     def test_acme_http_and_dns_publish_only_required_ports(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN self.render() runs.
+        THEN [p['published'] for p in edge['ports']] equals ports and the expected value
+          equals 'websecure'.
+        """
         for challenge, ports in [('http', [443, 80]), ('cloudflare', [443])]:
             stack = self.render('acme', challenge)
             edge = stack['services']['traefik']
@@ -121,6 +148,11 @@ class IngressTests(unittest.TestCase):
                 self.assertEqual(edge['environment']['CF_DNS_API_TOKEN_FILE'], '/run/rokorag-dns/token')
 
     def test_staging_cannot_activate_and_disabled_services_stay_disabled(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN self.render() runs.
+        THEN staging cannot activate and disabled services stay disabled.
+        """
         config = configuration()
         config['ingress'] = dict(profile('acme'), staging=True)
         with self.assertRaises(ValueError):
@@ -128,11 +160,22 @@ class IngressTests(unittest.TestCase):
         self.assertNotIn('signoz', self.render(monitoring=False)['services'])
 
     def test_dynamic_config_uses_strict_tls_and_versioned_keys(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN ingress_render.dynamic() runs.
+        THEN dynamic config uses strict TLS and versioned keys.
+        """
         value = json.loads(ingress_render.dynamic(profile(), 'proof'))
         self.assertTrue(value['tls']['options']['rokorag']['sniStrict'])
         self.assertIn('a' * 32, value['tls']['certificates'][0]['keyFile'])
 
     def test_logs_redirect_only_normalizes_the_base_path(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN ingress_render.dynamic() runs.
+        THEN redirect['replacement'] equals 'https://${1}/logs/${2}' and match is
+          present.
+        """
         import re
         redirect = json.loads(ingress_render.dynamic(profile()))['http']['middlewares']['logs-slash']['redirectRegex']
         self.assertEqual(redirect['replacement'], 'https://${1}/logs/${2}')
@@ -144,6 +187,11 @@ class IngressTests(unittest.TestCase):
             self.assertIsNone(re.fullmatch(redirect['regex'], 'https://rokorag.example.com' + path))
 
     def test_console_requires_admin_and_transport_proof(self):
+        """
+        GIVEN the ingress case configured with app and client.
+        WHEN the client sends GET /admin/https.
+        THEN console requires admin and transport proof.
+        """
         from console.ingress import router
         app = FastAPI()
         app.include_router(router)
@@ -166,6 +214,12 @@ class IngressTests(unittest.TestCase):
             self.assertIn('Confirm the address change', response.text)
 
     def test_manager_stages_no_private_material_in_status(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN Manager() runs.
+        THEN 'PRIVATE KEY' is absent from json.dumps() and payload['key'] is absent from
+          json.dumps().
+        """
         from scripts.deployment.ingress_manager import Manager
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'settings.json'
@@ -185,6 +239,11 @@ class IngressTests(unittest.TestCase):
                 self.assertEqual(state['job']['state'], 'validated')
 
     def test_failed_https_replacement_restores_previous_revision(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN nullcontext() runs.
+        THEN failed HTTPS replacement restores previous revision.
+        """
         from scripts.deployment.ingress_manager import Manager
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'settings.json'
@@ -205,6 +264,11 @@ class IngressTests(unittest.TestCase):
                 self.assertEqual(deploy.call_args_list[1].args[1], old)
 
     def test_first_activation_failure_does_not_restore_http(self):
+        """
+        GIVEN the ingress fixtures used by this case.
+        WHEN nullcontext() runs.
+        THEN first activation failure does not restore HTTP.
+        """
         from scripts.deployment.ingress_manager import Manager
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'settings.json'
@@ -220,6 +284,12 @@ class IngressTests(unittest.TestCase):
                 self.assertEqual(deploy.call_count, 1)
 
     def test_legacy_config_unchanged_and_https_survives_setup(self):
+        """
+        GIVEN the ingress case configured with before.
+        WHEN ops.render() runs.
+        THEN config['settings'] equals before and 'CONSOLE_PUBLIC_URL' is absent from
+          json.loads(path.read_text())['settings'].
+        """
         from scripts.setup.public_urls import configure
         config = configuration()
         before = dict(config['settings'])

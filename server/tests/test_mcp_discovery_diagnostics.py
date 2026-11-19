@@ -18,6 +18,11 @@ LOGGER = 'mcp_service.discovery_diagnostics'
 
 class DiscoveryTests(unittest.TestCase):
     def test_authenticated_wire_discovery_and_unauthorized_denial(self):
+        """
+        GIVEN the MCP discovery diagnostics fixtures used by this case.
+        WHEN the client sends POST /mcp.
+        THEN denied.status_code equals 401 and response.status_code equals 200.
+        """
         for provider in ('openai', 'claude'):
             with self.subTest(provider=provider):
                 server = create_server(Settings('http://rokorag', issuer='https://rokorag.example.test', provider=provider))
@@ -53,12 +58,22 @@ class DiscoveryTests(unittest.TestCase):
 
 class DiagnosticsUnitTests(unittest.IsolatedAsyncioTestCase):
     async def test_local_inspection_and_sdk_cache_refresh_are_not_discovery(self):
+        """
+        GIVEN the MCP discovery diagnostics fixtures used by this case.
+        WHEN create_server() runs.
+        THEN local inspection and sdk cache refresh are not discovery.
+        """
         server = create_server(Settings('http://rokorag', issuer='https://rokorag.example.test'))
         with self.assertNoLogs(LOGGER, level='INFO'):
             await server.list_tools()
             await server._mcp_server.request_handlers[ListToolsRequest](None)
 
     async def test_failure_does_not_log_message_or_request(self):
+        """
+        GIVEN the MCP discovery diagnostics case configured with server and diagnostics.
+        WHEN diagnostics.install() runs.
+        THEN failure does not log message or request.
+        """
         server = create_server(Settings('http://rokorag', issuer='https://rokorag.example.test'))
         server._mcp_server.request_handlers[ListToolsRequest] = AsyncMock(side_effect=RuntimeError('private-secret'))
         diagnostics = DiscoveryDiagnostics(server, 'claude')
@@ -69,6 +84,12 @@ class DiagnosticsUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private-secret', str(logs.output))
 
     async def test_fingerprint_stable_across_instances_and_changes_with_manifest(self):
+        """
+        GIVEN MCP discovery diagnostics with manifest.
+        WHEN second.startup() runs.
+        THEN first.fingerprint equals second.fingerprint and first.instance differs from
+          second.instance.
+        """
         server = create_server(Settings('http://rokorag', issuer='https://rokorag.example.test'))
         first, second = DiscoveryDiagnostics(server, 'claude'), DiscoveryDiagnostics(server, 'claude')
         await first.startup()

@@ -69,6 +69,8 @@ function setup(address = false, activityStep = false, storage = new Map(), login
     async settled() { await new Promise(resolve => setImmediate(resolve)); }};
 }
 
+// Keep the verified continuation path usable when optional login guidance cannot be
+// loaded.
 test('login configuration warning does not stop tracking or verified Next', async () => {
   const ui = setup(false, true, new Map(), false);
   await ui.settled();
@@ -77,6 +79,8 @@ test('login configuration warning does not stop tracking or verified Next', asyn
   assert.equal(ui.ids['wizard-next'].disabled, false);
 });
 
+// Require the operator to save an edited setup before proceeding on the basis of
+// earlier evidence.
 test('dirty inputs block Next even when polling reports success', async () => {
   const ui = setup(); await ui.settled();
   assert.equal(ui.ids['wizard-next'].disabled, false);
@@ -93,6 +97,8 @@ const candidateEvidence = (attempt = 'attempt-a', event = 'event-a') => ({maximu
   checks: [], events: {}, message: '', attempt,
   activity: {id: event, operation: 'tools/list', at: '2026-10-31T03:00:00Z'}});
 
+// Require delivery evidence for the current attempt and preserve a matching user
+// confirmation across polls.
 test('Finish requires matching delivery and confirmation; polling does not clear it', async () => {
   const ui = setup(false, 4); await ui.settled();
   assert.equal(ui.ids['document-confirmation'].hidden, true);
@@ -110,6 +116,7 @@ test('Finish requires matching delivery and confirmation; polling does not clear
   assert.equal(ui.ids['wizard-complete'].disabled, true);
 });
 
+// Tie automatic display to the attempt so polling cannot repeatedly take focus.
 test('activity dialog opens once per attempt, survives polling, and can be reopened explicitly', async () => {
   const storage = new Map(), ui = setup(false, true, storage); await ui.settled();
   assert.equal(ui.requests.filter(r => r.url.endsWith('/track')).length, 1);
@@ -129,6 +136,8 @@ test('activity dialog opens once per attempt, survives polling, and can be reope
   assert.equal(reloaded.ids['activity-dialog'].open, true);
 });
 
+// Bind the confirmation request to the evidence the operator saw and wait for the
+// server to accept it.
 test('accept uses event and attempt IDs; Next waits for server verification', async () => {
   const ui = setup(false, true); await ui.settled(); await ui.poll(candidateEvidence());
   ui.ids['activity-accept'].emit('click'); await ui.settled();
@@ -143,6 +152,8 @@ test('accept uses event and attempt IDs; Next waits for server verification', as
   assert.equal(ui.location.href, '');
 });
 
+// Disable duplicate submissions during a slow request and dismiss the dialog once
+// confirmation succeeds.
 test('slow confirmation shows busy feedback, ignores repeated clicks, and closes on success', async () => {
   const ui = setup(false, true); await ui.settled(); await ui.poll(candidateEvidence());
   ui.holdDecision(); ui.ids['activity-accept'].emit('click');
@@ -160,6 +171,8 @@ test('slow confirmation shows busy feedback, ignores repeated clicks, and closes
   assert.equal(ui.ids['activity-progress'].textContent, '');
 });
 
+// Allow a retry after a transport timeout without reporting an unverified save
+// outcome.
 test('timed out confirmation restores controls without claiming it failed to save', async () => {
   const ui = setup(false, true); await ui.settled(); await ui.poll(candidateEvidence());
   ui.holdDecision(); ui.ids['activity-accept'].emit('click');
@@ -172,6 +185,8 @@ test('timed out confirmation restores controls without claiming it failed to sav
   assert.equal(ui.ids['activity-dialog'].open, false);
 });
 
+// After a rejection, keep listening for new activity without reopening the dialog
+// automatically.
 test('rejection waits for another request without another automatic popup', async () => {
   const ui = setup(false, true); await ui.settled(); await ui.poll(candidateEvidence());
   ui.ids['activity-reject'].emit('click'); await ui.settled();
@@ -187,6 +202,8 @@ test('rejection waits for another request without another automatic popup', asyn
   assert.equal(ui.ids['activity-dialog'].open, false);
 });
 
+// Normalize only the outer whitespace of a pasted token so malformed token interiors
+// cannot be submitted.
 test('pasted token rejects internal whitespace but permits trimmed surrounding whitespace', async () => {
   const ui = setup(); await ui.settled();
   ui.token.value = ' abc\ndef '; ui.token.emit('input');
@@ -197,6 +214,8 @@ test('pasted token rejects internal whitespace but permits trimmed surrounding w
   assert.equal(ui.token.validationMessage, '');
 });
 
+// Keep diagnostics readable during polling by preserving the selection and scroll
+// position.
 test('polling leaves diagnostic selection and scroll intact', async () => {
   const ui = setup(); await ui.settled();
   const log = ui.ids['wizard-log']; log.scrollTop = 42;
@@ -208,6 +227,8 @@ test('polling leaves diagnostic selection and scroll intact', async () => {
   assert.equal(ui.ids['wizard-copy'].dataset.copyValue, 'log B');
 });
 
+// Invalidate the earlier confirmation only when the proposed address differs from
+// the saved address.
 test('saved address retains confirmation; changing it requires fresh confirmation', async () => {
   const ui = setup(true); await ui.settled();
   const {origin, confirm} = ui.form.elements;
@@ -227,6 +248,8 @@ test('saved address retains confirmation; changing it requires fresh confirmatio
   assert.equal(ui.ids['verify-address'].textContent, 'Verify Public Address');
 });
 
+// Continue offering provider-specific suggestions while preserving an explicit user
+// edit.
 test('picker changes suggested names but preserves a custom name', () => {
   const picker = element();
   const provider = element(), method = element(), name = element(), next = element();

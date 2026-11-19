@@ -16,6 +16,11 @@ from tests.test_swarm_deploy import configuration
 
 class BackupTests(unittest.TestCase):
     def test_databasus_is_not_deployed_for_new_or_legacy_installations(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN swarm.render() runs.
+        THEN databasus is not deployed for new or legacy installations.
+        """
         for legacy in (None, 'false', 'true'):
             config = configuration()
             if legacy is not None:
@@ -26,12 +31,23 @@ class BackupTests(unittest.TestCase):
             self.assertIn('summarize_wal=on', stack['services']['postgres']['command'])
 
     def test_retired_service_is_not_in_rendered_stack(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN swarm.render() runs.
+        THEN retired service is not in rendered stack.
+        """
         config = configuration()
         stack, _, _ = swarm.render(config)
         self.assertNotIn('databasus', stack['services'])
         self.assertIn('max_slot_wal_keep_size=10240MB', stack['services']['postgres']['command'])
 
     def test_wal_limit_validation_and_override(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN swarm.render() runs.
+        THEN 'max_slot_wal_keep_size=20480MB' appears in the expected value and
+          swarm.DeploymentError is raised.
+        """
         config = configuration()
         config['settings'].update(BACKUPS_WAL_LIMIT_MB='20480')
         self.assertIn('max_slot_wal_keep_size=20480MB', swarm.render(config)[0]['services']['postgres']['command'])
@@ -41,6 +57,11 @@ class BackupTests(unittest.TestCase):
                 swarm.render(config)
 
     def test_prepare_restricts_replication_to_selected_network_and_uses_stdin(self):
+        """
+        GIVEN the backups case configured with docker and password.
+        WHEN all() runs.
+        THEN prepare restricts replication to selected network and uses stdin.
+        """
         docker = Mock()
         docker.run.side_effect = ['task123\n', json.dumps([{'IPAM': {'Config': [{'Subnet': '10.0.2.0/24'}]}}]),
                                   '', '/var/lib/postgresql/18/docker/pg_hba.conf\n', '', 't']
@@ -54,6 +75,11 @@ class BackupTests(unittest.TestCase):
         self.assertIn('pg_switch_wal()', calls[2].kwargs['input'])
 
     def test_missing_or_ambiguous_tasks_fail_before_provisioning(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN backups.prepare() runs.
+        THEN swarm.DeploymentError is raised and docker.run.call_count equals 1.
+        """
         for result in ('', 'task1\ntask2\n'):
             docker = Mock()
             docker.run.return_value = result
@@ -62,6 +88,11 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(docker.run.call_count, 1)
 
     def test_invalid_password_does_not_touch_docker(self):
+        """
+        GIVEN the backups case configured with docker.
+        WHEN backups.prepare() runs.
+        THEN invalid password does not touch docker.
+        """
         docker = Mock()
         for password in ('short', 'a' * 24 + '\n'):
             with self.assertRaises(ValueError):
@@ -69,6 +100,11 @@ class BackupTests(unittest.TestCase):
         docker.run.assert_not_called()
 
     def test_readiness_requires_setup_and_recent_passing_drill(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN backups.report_readiness() runs.
+        THEN readiness requires setup and recent passing drill.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'readiness.json'
             evidence = Path(directory) / 'evidence.json'
@@ -103,6 +139,11 @@ class BackupTests(unittest.TestCase):
                 self.assertNotIn('drill', json.loads(path.read_text()))
 
     def test_invalid_or_missing_verification_does_not_create_readiness(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN datetime.now(timezone.utc).isoformat() runs.
+        THEN invalid or missing verification does not create readiness.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'readiness.json'
             evidence = Path(directory) / 'evidence.json'
@@ -115,6 +156,11 @@ class BackupTests(unittest.TestCase):
                 self.assertFalse(path.exists())
 
     def test_healthy_service_without_evidence_is_not_backup_ready(self):
+        """
+        GIVEN the backups case configured with docker.
+        WHEN backups.main() runs.
+        THEN healthy service without evidence is not backup ready.
+        """
         config = configuration()
         config['settings']['BACKUPS_ENABLED'] = 'false'
         docker = Mock()
@@ -130,6 +176,11 @@ class BackupTests(unittest.TestCase):
             self.assertIn('INSTALLATION INCOMPLETE', output.getvalue())
 
     def test_corrupt_record_is_not_ready(self):
+        """
+        GIVEN the backups fixtures used by this case.
+        WHEN backups.report_readiness() runs.
+        THEN corrupt record is not ready.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'readiness.json'
             with patch.object(backups, 'readiness_path', return_value=path), contextlib.redirect_stdout(io.StringIO()):

@@ -11,12 +11,22 @@ from console.services.identity_maintenance import KEYCLOAK_DEFAULTS
 
 
 def test_console_without_machine_credentials_fails_closed():
+    """
+    GIVEN the identity maintenance case configured with admin.
+    WHEN pytest.raises() runs.
+    THEN console without machine credentials fails closed.
+    """
     admin = KeycloakAdminClient('http://keycloak:8080', '', '')
     with pytest.raises(IdentityBootstrapError, match='deployment host'):
         admin._token()
 
 
 def test_service_token_uses_client_credentials_without_human_password():
+    """
+    GIVEN the identity maintenance case configured with admin.
+    WHEN admin._token() runs.
+    THEN service token uses client credentials without human password.
+    """
     admin = KeycloakAdminClient('http://keycloak:8080', 'unused', 'unused',
                                client_id='service', client_secret='synthetic-secret')
     admin._open_json = Mock(return_value={'access_token': 'token', 'expires_in': 60})
@@ -28,6 +38,11 @@ def test_service_token_uses_client_credentials_without_human_password():
 
 
 def test_job_keeps_admin_secret_out_of_service_spec_and_console(monkeypatch):
+    """
+    GIVEN the identity maintenance case configured with calls and spec.
+    WHEN str() runs.
+    THEN job keeps admin secret out of service spec and console.
+    """
     calls = []
     spec = {'Spec': {'TaskTemplate': {'ContainerSpec': {'Image': 'app@sha256:test',
         'Env': ['KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=old', 'ROKORAG_SECRET_ENV=' + json.dumps({
@@ -61,6 +76,11 @@ def test_job_keeps_admin_secret_out_of_service_spec_and_console(monkeypatch):
 
 
 def test_failed_replacement_verification_keeps_old_credential_and_resumes(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with old and state.
+    WHEN pytest.raises() runs.
+    THEN failed replacement verification keeps old credential and resumes.
+    """
     old = {'client_id': 'old', 'client_secret': 'old-secret', 'created_at': 0}
     state = {'active': old}
     calls = []
@@ -85,6 +105,11 @@ def test_failed_replacement_verification_keeps_old_credential_and_resumes(monkey
 
 
 def test_interrupted_old_generation_cleanup_keeps_new_active(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with state.
+    WHEN pytest.raises() runs.
+    THEN interrupted old generation cleanup keeps new active.
+    """
     state = {'active': {'client_id': 'old', 'client_secret': 'old-secret', 'created_at': 0}}
     def job(docker, config, action, *args, **kwargs):
         if action == 'delete-client':
@@ -102,6 +127,11 @@ def test_interrupted_old_generation_cleanup_keeps_new_active(monkeypatch, tmp_pa
 
 
 def test_retirement_pending_does_not_touch_live_services(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with docker.
+    WHEN host.read(tmp_path).get() runs.
+    THEN retirement pending does not touch live services.
+    """
     from contextlib import contextmanager
     @contextmanager
     def locked(config):
@@ -116,6 +146,11 @@ def test_retirement_pending_does_not_touch_live_services(monkeypatch, tmp_path):
 
 
 def test_host_status_never_prints_credentials(monkeypatch, tmp_path, capsys):
+    """
+    GIVEN the identity maintenance fixtures used by this case.
+    WHEN capsys.readouterr() runs.
+    THEN 'generation' appears in output and 'synthetic-private' is absent from output.
+    """
     from contextlib import contextmanager
     @contextmanager
     def locked(config):
@@ -129,6 +164,11 @@ def test_host_status_never_prints_credentials(monkeypatch, tmp_path, capsys):
 
 
 def test_job_reports_the_failed_stage_instead_of_a_generic_error(monkeypatch):
+    """
+    GIVEN the identity maintenance case configured with spec.
+    WHEN pytest.raises() runs.
+    THEN job reports the failed stage instead of a generic error.
+    """
     spec = {'Spec': {'TaskTemplate': {'ContainerSpec': {'Image': 'app@sha256:test', 'Env': [], 'Secrets': []},
                                       'Networks': []}}}
     def run(*args, **kwargs):
@@ -149,6 +189,11 @@ def test_job_reports_the_failed_stage_instead_of_a_generic_error(monkeypatch):
 
 
 def test_revoke_removes_every_credential_generation(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with deleted.
+    WHEN any() runs.
+    THEN revoke removes every credential generation.
+    """
     from contextlib import contextmanager
     @contextmanager
     def locked(config):
@@ -176,6 +221,11 @@ def test_revoke_removes_every_credential_generation(monkeypatch, tmp_path):
 
 
 def test_timer_units_are_fixed_and_reject_injection():
+    """
+    GIVEN the identity maintenance fixtures used by this case.
+    WHEN host.timer_units() runs.
+    THEN timer units are fixed and reject injection.
+    """
     units = host.timer_units('/opt/rokorag/runtime/.venv/bin/python',
                              '/opt/rokorag/current/scripts/deploy.py',
                              '/var/lib/rokorag/installations/prod/settings.json')
@@ -190,6 +240,11 @@ def test_timer_units_are_fixed_and_reject_injection():
 
 
 def test_timer_is_not_rearmed_when_units_are_unchanged(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance scenario where units are unchanged.
+    WHEN host.install_timer() runs.
+    THEN timer is not rearmed when units are unchanged.
+    """
     calls, written = [], {}
     fixed = {'.service': 'unit-text', '.timer': 'timer-text'}
     monkeypatch.setattr(host, 'directory', lambda config: tmp_path)
@@ -230,6 +285,11 @@ def test_timer_is_not_rearmed_when_units_are_unchanged(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('load_state', ['loaded', 'not-found'])
 def test_timer_cleanup_is_idempotent(monkeypatch, tmp_path, load_state):
+    """
+    GIVEN identity maintenance with the supplied load state cases.
+    WHEN host.stop_timer() runs.
+    THEN timer cleanup is idempotent.
+    """
     from subprocess import CompletedProcess
     calls = []
 
@@ -250,6 +310,11 @@ def test_timer_cleanup_is_idempotent(monkeypatch, tmp_path, load_state):
 
 
 def test_timer_cleanup_preserves_units_on_systemd_failure(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with timer.
+    WHEN host.stop_timer() runs.
+    THEN timer cleanup preserves units on systemd failure.
+    """
     from subprocess import CalledProcessError, CompletedProcess
 
     def systemctl(command, **kwargs):
@@ -268,6 +333,11 @@ def test_timer_cleanup_preserves_units_on_systemd_failure(monkeypatch, tmp_path)
 
 
 def test_timer_is_removed_once_retirement_or_revocation_finishes(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with stopped.
+    WHEN host.install_timer() runs.
+    THEN timer is removed once retirement or revocation finishes.
+    """
     stopped = []
     monkeypatch.setattr(host, 'directory', lambda config: tmp_path)
     monkeypatch.setattr(host, 'stop_timer', lambda name: stopped.append(name))
@@ -334,6 +404,11 @@ def identity_state(**overrides):
 @pytest.mark.parametrize('case', ['ordinary-user', 'wrong-administrator', 'stale-login',
                                   'missing-identity-role', 'incomplete-mfa', 'no-authenticator'])
 def test_retirement_is_refused_until_the_administrator_is_genuinely_verified(monkeypatch, case):
+    """
+    GIVEN identity maintenance with the supplied case cases.
+    WHEN maintenance.execute() runs.
+    THEN retirement is refused until the administrator is genuinely verified.
+    """
     from datetime import datetime, timezone
     from console.services.identity_bootstrap_service import IDENTITY_ADMIN_ROLE
     verified = datetime.fromtimestamp(100, timezone.utc)
@@ -377,6 +452,11 @@ class HardeningClient:
 def test_realm_hardening_sets_limits_once_and_keeps_explicit_choices():
     # master carries Keycloak's built-in defaults; rokorag carries an explicit
     # operator choice that must survive in either direction.
+    """
+    GIVEN the identity maintenance case configured with realms and client.
+    WHEN maintenance.configure_realm_hardening() runs.
+    THEN realm hardening sets limits once and keeps explicit choices.
+    """
     realms = {'rokorag': {'ssoSessionMaxLifespan': 7200, 'failureFactor': 5},
               'master': dict(KEYCLOAK_DEFAULTS)}
     client = HardeningClient(realms)
@@ -402,6 +482,11 @@ def test_realm_hardening_sets_limits_once_and_keeps_explicit_choices():
 
 
 def test_realm_hardening_reports_a_value_keycloak_refused():
+    """
+    GIVEN the identity maintenance fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN realm hardening reports a value Keycloak refused.
+    """
     class Refusing(HardeningClient):
         def _request(self, method, path, body=None, expected=None):
             result = super()._request(method, path, body, expected)
@@ -414,6 +499,12 @@ def test_realm_hardening_reports_a_value_keycloak_refused():
 
 
 def test_personal_client_origins_follow_connection_state(monkeypatch):
+    """
+    GIVEN the identity maintenance fixtures used by this case.
+    WHEN maintenance.desired_personal_origins() runs.
+    THEN origins equals the expected value and maintenance.desired_personal_origins()
+      equals {'claude': 'https://claude.example.test'}.
+    """
     monkeypatch.setenv('ROKORAG_DIRECT_ORIGIN', 'https://direct.example.test')
     rows = [{'provider': 'claude', 'enabled': True, 'runtime_ready': True,
              'public_origin': 'https://claude.example.test'},
@@ -426,6 +517,11 @@ def test_personal_client_origins_follow_connection_state(monkeypatch):
     assert maintenance.desired_personal_origins(rows, {'enabled': False, 'ready': True}) == \
         {'claude': 'https://claude.example.test'}
 def test_retirement_verifies_the_administrator_then_deletes_the_bootstrap_account(monkeypatch):
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN maintenance.execute() runs.
+    THEN retirement verifies the administrator then deletes the bootstrap account.
+    """
     from datetime import datetime, timezone
     from console.services.identity_bootstrap_service import IDENTITY_ADMIN_ROLE
     client = RetirementClient(roles=[IDENTITY_ADMIN_ROLE])
@@ -440,6 +536,11 @@ def test_retirement_verifies_the_administrator_then_deletes_the_bootstrap_accoun
 
 
 def test_retirement_requires_the_public_address_for_broker_verification(monkeypatch):
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN pytest.raises() runs.
+    THEN retirement requires the public address for broker verification.
+    """
     from datetime import datetime, timezone
     from console.services.identity_bootstrap_service import IDENTITY_ADMIN_ROLE
     client = RetirementClient(roles=[IDENTITY_ADMIN_ROLE])
@@ -450,6 +551,12 @@ def test_retirement_requires_the_public_address_for_broker_verification(monkeypa
 
 
 def test_console_personal_sign_in_never_calls_keycloak_administration(monkeypatch):
+    """
+    GIVEN the identity maintenance fixtures used by this case.
+    WHEN personal_login.provisioned_personal_client() runs.
+    THEN personal_login.provisioned_personal_client() equals 'rokorag-personal-claude'
+      and personal_login.PersonalRoutingError is raised.
+    """
     from console import personal_login
     rows = {'claude': 'https://claude.example.test'}
 
@@ -587,6 +694,11 @@ def test_local_mfa_flow_keeps_the_password_branch_before_totp():
     # Promoting the conditional 2FA subflow to REQUIRED reorders it ahead of the
     # password form. The migration must put the password branch back in front,
     # otherwise Keycloak refuses the flow and every sign-in returns HTTP 400.
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN kinds.index() runs.
+    THEN local mfa flow keeps the password branch before totp.
+    """
     client = FlowClient()
     maintenance.configure_policy(client, require_totp=True)
     for realm in ('rokorag', 'master'):
@@ -599,6 +711,11 @@ def test_local_mfa_flow_keeps_the_password_branch_before_totp():
 def test_local_mfa_flow_is_rejected_when_it_cannot_be_ordered():
     # If the ordering write does not actually move anything, the migration must fail
     # loudly instead of leaving a realm whose sign-in is unusable.
+    """
+    GIVEN the identity maintenance scenario where it cannot be ordered.
+    WHEN pytest.raises() runs.
+    THEN local mfa flow is rejected when it cannot be ordered.
+    """
     client = FlowClient(raise_priority_moves=False)
     with pytest.raises(maintenance.IdentityBootstrapError,
                        match='password branch must precede the TOTP branch'):
@@ -610,6 +727,11 @@ def test_already_migrated_realm_with_a_broken_flow_is_repaired():
     # version marker recorded but an unusable flow, so the migration would skip it
     # forever and sign-in would keep returning HTTP 400. Re-running it must repair
     # the order without re-applying the rest of the migration.
+    """
+    GIVEN identity maintenance with a broken flow is repaired.
+    WHEN maintenance.configure_policy() runs.
+    THEN already migrated realm with a broken flow is repaired.
+    """
     client = FlowClient()
     maintenance.configure_policy(client, require_totp=True)
     for realm in ('rokorag', 'master'):
@@ -632,6 +754,11 @@ def test_policy_migration_does_not_require_advanced_administration_first():
     # configured. A fresh installation must still receive the policy instead of the
     # copy failing with 404 partway through, which left rokorag migrated and master
     # not, with no marker so the next run started from a half-applied state.
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN maintenance.configure_policy() runs.
+    THEN policy migration does not require advanced administration first.
+    """
     client = FlowClient(master_flows={'browser': _browser_flow()})
     maintenance.configure_policy(client, require_totp=True)
     assert 'rokorag-local-mfa' in client.flows['master']
@@ -668,6 +795,11 @@ def test_deployment_checks_realm_policy_even_when_no_rotation_is_due(monkeypatch
     # created or rotated. An installation that already had one, and whose credential
     # was young, never revisited the realm - so a sign-in flow left unusable by an
     # earlier release survived every redeploy and the Console kept returning HTTP 400.
+    """
+    GIVEN the identity maintenance scenario where no rotation is due.
+    WHEN host.initialize() runs.
+    THEN deployment checks realm policy even when no rotation is due.
+    """
     actions = _initialize_harness(monkeypatch, tmp_path, None)
     host.save(tmp_path, {'active': {'client_id': 'rokorag-host-maintenance-' + 'a' * 32,
                                     'client_secret': 'x', 'created_at': time.time()}})
@@ -677,6 +809,12 @@ def test_deployment_checks_realm_policy_even_when_no_rotation_is_due(monkeypatch
 
 
 def test_deployment_checks_realm_policy_on_a_fresh_installation(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with actions.
+    WHEN host.initialize() runs.
+    THEN actions[:3] equals ['bootstrap-id', 'prepare', 'rotate'] and 'policy' appears
+      in actions.
+    """
     actions = _initialize_harness(monkeypatch, tmp_path, None)
     host.initialize(object(), {'stack': 'rokorag'})
     assert actions[:3] == ['bootstrap-id', 'prepare', 'rotate'], actions
@@ -685,6 +823,11 @@ def test_deployment_checks_realm_policy_on_a_fresh_installation(monkeypatch, tmp
 
 
 def test_rotation_does_not_forget_previous_failed_cleanup(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with state and calls.
+    WHEN pytest.raises() runs.
+    THEN rotation does not forget previous failed cleanup.
+    """
     state = {'active': {'client_id': 'active', 'client_secret': 'secret'}, 'retiring': 'older'}
     host.save(tmp_path, state)
     calls = []
@@ -700,6 +843,12 @@ def test_rotation_does_not_forget_previous_failed_cleanup(monkeypatch, tmp_path)
 
 
 def test_revoke_persists_each_completed_deletion(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with deleted.
+    WHEN state.get() runs.
+    THEN credential equals {'client_id': 'active', 'client_secret': 'a'} and ValueError
+      is raised.
+    """
     from contextlib import contextmanager
     @contextmanager
     def locked(config):
@@ -728,6 +877,11 @@ def test_revoke_persists_each_completed_deletion(monkeypatch, tmp_path):
 
 
 def test_version_one_without_mfa_is_upgraded_without_changing_password_policy():
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN maintenance.configure_policy() runs.
+    THEN version one without mfa is upgraded without changing password policy.
+    """
     client = FlowClient()
     for current in client.realms.values():
         current['attributes'] = {'rokorag.local-policy-version': '1'}
@@ -740,6 +894,11 @@ def test_version_one_without_mfa_is_upgraded_without_changing_password_policy():
 
 
 def test_policy_action_enforces_local_mfa_in_enterprise_mode(monkeypatch):
+    """
+    GIVEN the identity maintenance case configured with client.
+    WHEN maintenance.execute() runs.
+    THEN maintenance.execute() equals {'status': 'ok'} and all() is truthy.
+    """
     from types import SimpleNamespace
     client = FlowClient()
     service = SimpleNamespace(keycloak=client, get_state=lambda: SimpleNamespace(identity_mode='enterprise_oidc'))
@@ -750,6 +909,11 @@ def test_policy_action_enforces_local_mfa_in_enterprise_mode(monkeypatch):
 
 
 def test_revoke_authentication_failure_preserves_generations(monkeypatch, tmp_path):
+    """
+    GIVEN the identity maintenance case configured with state.
+    WHEN pytest.raises() runs.
+    THEN revoke authentication failure preserves generations.
+    """
     from contextlib import contextmanager
     @contextmanager
     def locked(config):

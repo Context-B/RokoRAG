@@ -20,6 +20,11 @@ ORIGIN = 'https://chatgpt.example.com'
 
 
 def test_public_runtime_uses_saved_origin_and_expires_closed(tmp_path):
+    """
+    GIVEN the ChatGPT cloudflare case configured with connection and defaults.
+    WHEN resolve() runs.
+    THEN public runtime uses saved origin and expires closed.
+    """
     connection = Mock()
     connection.execute.return_value.fetchone.return_value = ('client-id', 4, True, ORIGIN)
     defaults = {'mode': 'native_single_user', 'issuer': 'https://pending.invalid',
@@ -40,6 +45,12 @@ def test_public_runtime_uses_saved_origin_and_expires_closed(tmp_path):
 
 
 def test_chatgpt_cloudflare_row_and_callback_validation():
+    """
+    GIVEN the ChatGPT cloudflare fixtures used by this case.
+    WHEN ChatClientStore.validate() runs.
+    THEN row['tunnel_id'] equals '70d7daea-ec45-4e70-aa0e-0c7ae6175ab2' and row['name']
+      equals 'ChatGPT'.
+    """
     row = ChatClientStore.validate({'id': 'b3f799b4-fad6-4df1-a761-f98352cfca4f',
         'name': ' ChatGPT ', 'tunnel_id': ' 70d7daea-ec45-4e70-aa0e-0c7ae6175ab2 ',
         'credential_id': '26ca6362-c760-4df8-bd08-e8544d917c55',
@@ -66,6 +77,11 @@ def test_chatgpt_cloudflare_row_and_callback_validation():
 
 
 def test_chatgpt_public_transport_requires_runtime_lease():
+    """
+    GIVEN the ChatGPT cloudflare fixtures used by this case.
+    WHEN public_chatgpt() runs.
+    THEN ChatGPT public transport requires runtime lease.
+    """
     assert public_chatgpt(Settings('http://rokorag', issuer=ORIGIN))
     app = FastAPI()
     app.include_router(router)
@@ -74,6 +90,12 @@ def test_chatgpt_public_transport_requires_runtime_lease():
 
 
 def test_public_mcp_discovery_and_browser_authorization_use_cloudflare_origin():
+    """
+    GIVEN the ChatGPT cloudflare case configured with real client and app.
+    WHEN the client sends GET /mcp.
+    THEN the expected value appears in client.get('/mcp').headers['www-authenticate']
+      and the expected value equals [ORIGIN].
+    """
     from mcp_service import oauth
     real_client = httpx.AsyncClient
     def backend(request):
@@ -106,6 +128,11 @@ def test_public_mcp_discovery_and_browser_authorization_use_cloudflare_origin():
 
 
 def test_add_chatgpt_opens_cloudflare_wizard():
+    """
+    GIVEN the ChatGPT cloudflare case configured with app.
+    WHEN the client sends GET /admin/chat-clients/new?provider=openai&method=cloudflare.
+    THEN page.status_code equals 200 and the expected text appears in page.text.
+    """
     app = FastAPI()
     app.include_router(chat_clients.router)
     with patch.object(chat_clients, 'ChatClientStore') as store:

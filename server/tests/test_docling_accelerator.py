@@ -16,6 +16,11 @@ class AcceleratorTests(unittest.TestCase):
             self.verify = runpy.run_path('deployment/docling/bounded_app.py')['verify_accelerator']
 
     def test_cpu_does_not_query_driver(self):
+        """
+        GIVEN the Docling accelerator fixtures used by this case.
+        WHEN self.verify() runs.
+        THEN CPU does not query driver.
+        """
         with patch.dict(os.environ, DOCLING_DEVICE='cpu'), patch('subprocess.check_output') as query:
             self.verify()
             query.assert_not_called()
@@ -37,11 +42,27 @@ class AcceleratorTests(unittest.TestCase):
         torch.ones.assert_called_once()
 
     def test_old_driver_names_installed_version_and_image_requirement(self):
+        """
+        GIVEN the Docling accelerator fixtures used by this case.
+        WHEN self.check() runs.
+        THEN the assertions verify old driver names installed version and image
+          requirement.
+        """
         with self.assertRaisesRegex(RuntimeError, '616.92 is too old.*image CUDA 13.0'):
             self.check(12070)
 
     def test_minor_compatibility_still_executes_kernel(self):
+        """
+        GIVEN the Docling accelerator fixtures used by this case.
+        WHEN self.check() runs.
+        THEN the assertions verify minor compatibility still executes kernel.
+        """
         self.check(13000, '13.4')
 
     def test_newer_driver_executes_kernel(self):
+        """
+        GIVEN the Docling accelerator fixtures used by this case.
+        WHEN self.check() runs.
+        THEN the assertions verify newer driver executes kernel.
+        """
         self.check(13040)

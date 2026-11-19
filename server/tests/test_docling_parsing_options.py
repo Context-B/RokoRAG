@@ -25,6 +25,11 @@ OFF = {'code': False, 'formula': False}
 
 class ParsingOptionsTests(unittest.TestCase):
     def test_defaults_and_atomic_timeout_write(self):
+        """
+        GIVEN the Docling parsing options case configured with connection.
+        WHEN service.get() runs.
+        THEN service.get() equals the expected value and connect.call_count equals 2.
+        """
         connection = MagicMock()
         connection.__enter__.return_value = connection
         connection.execute.return_value.fetchall.return_value = []
@@ -43,6 +48,11 @@ class ParsingOptionsTests(unittest.TestCase):
         self.assertEqual(writes[2].args[1], ('docling_enrichment_code', 'true'))
 
     def test_cpu_saves_ocr_without_changing_enrichments(self):
+        """
+        GIVEN the Docling parsing options case configured with connection.
+        WHEN service.save() runs.
+        THEN CPU saves OCR without changing enrichments.
+        """
         connection = MagicMock()
         connection.__enter__.return_value = connection
         service = DoclingParsingSettings('unused')
@@ -56,6 +66,12 @@ class ParsingOptionsTests(unittest.TestCase):
                 service.save(True, None, 0)
 
     def test_api_requires_boolean_and_complete_gpu_choices(self):
+        """
+        GIVEN GPU-backed Docling and a verified administrator session.
+        WHEN the client reads the settings and submits complete and malformed updates.
+        THEN the API saves valid OCR, timeout, and enrichment settings and rejects
+          malformed or unsupported choices.
+        """
         app = FastAPI()
         app.include_router(router)
         service = MagicMock()
@@ -76,6 +92,13 @@ class ParsingOptionsTests(unittest.TestCase):
                 'ocr_enabled': False, 'timeout_seconds': 3601, 'choices': OFF}).status_code, 422)
 
     def test_console_one_form_gpu_and_cpu(self):
+        """
+        GIVEN an authenticated Console with deployment-specific Docling settings.
+        WHEN an administrator opens and submits the parsing form in GPU and CPU
+          configurations.
+        THEN the form shows the relevant controls and sends settings appropriate to the
+          assigned device.
+        """
         service = MagicMock()
         service.docling_parsing_options.return_value = {'ocr_enabled': True, 'timeout_seconds': 300,
                                                         'choices': OFF, 'gpu_available': True}
@@ -119,6 +142,11 @@ class ParsingOptionsTests(unittest.TestCase):
             self.assertIn('Invalid parsing option', rejected.text)
 
     def test_console_put_body_omits_gpu_choices_on_cpu(self):
+        """
+        GIVEN the Docling parsing options fixtures used by this case.
+        WHEN save_docling_parsing_options() runs.
+        THEN console put body omits GPU choices on CPU.
+        """
         response = MagicMock()
         response.__enter__.return_value = response
         response.read.return_value = b'{"ocr_enabled":false,"choices":{},"gpu_available":false}'
@@ -128,6 +156,11 @@ class ParsingOptionsTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data), {'ocr_enabled': False, 'timeout_seconds': 600})
 
     def test_runtime_timeout_reads_saved_value_and_falls_back_to_config(self):
+        """
+        GIVEN the Docling parsing options case configured with connection.
+        WHEN service.effective() runs.
+        THEN service.effective() equals 300 and service.effective() equals 600.
+        """
         connection = MagicMock()
         connection.__enter__.return_value = connection
         service = DoclingTimeoutSettings('unused')
@@ -142,6 +175,11 @@ class ParsingOptionsTests(unittest.TestCase):
                 service.effective()
 
     def test_each_new_http_request_uses_current_runtime_timeout(self):
+        """
+        GIVEN the Docling parsing options case configured with connection.
+        WHEN client._post_multipart() runs.
+        THEN each new HTTP request uses current runtime timeout.
+        """
         connection = MagicMock()
         connection.getresponse.return_value.status = 200
         connection.getresponse.return_value.read.return_value = b'{}'

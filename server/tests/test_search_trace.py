@@ -26,6 +26,11 @@ def events(captured):
 @patch.dict(os.environ, {'ROKORAG_SEARCH_TRACE': 'true'})
 class TraceTests(unittest.TestCase):
     def test_long_content_round_trips_and_context_resets(self):
+        """
+        GIVEN the search trace case configured with text.
+        WHEN str() runs.
+        THEN len() is greater than 1 and all() is true.
+        """
         text = ('\nquoted "text" α' * 2000)
         identifier = str(uuid4())
         with self.assertLogs('rokorag.search_trace') as captured:
@@ -40,11 +45,21 @@ class TraceTests(unittest.TestCase):
             UUID(identifier)
 
     def test_disabled_trace_does_not_log(self):
+        """
+        GIVEN the search trace fixtures used by this case.
+        WHEN search_trace.emit() runs.
+        THEN disabled trace does not log.
+        """
         with patch.dict(os.environ, {'ROKORAG_SEARCH_TRACE': 'false'}), \
                 self.assertNoLogs('rokorag.search_trace'):
             search_trace.emit('candidate', text='private')
 
     def test_grpc_status_and_details_survive_without_token(self):
+        """
+        GIVEN the search trace case configured with error and stub.
+        WHEN search_trace.scope() runs.
+        THEN ChatAuthenticationError is raised and 'INVALID_ARGUMENT' appears in output.
+        """
         error = grpc.RpcError()
         error.code = lambda: grpc.StatusCode.INVALID_ARGUMENT
         error.details = lambda: 'Use a source-relative path or . for the root.'
@@ -61,6 +76,12 @@ class TraceTests(unittest.TestCase):
         self.assertNotIn('secret-test-bearer', output)
 
     def test_candidates_logged_before_authorization_failure(self):
+        """
+        GIVEN the search trace case configured with row and profile.
+        WHEN search_trace.scope() runs.
+        THEN ChatAuthenticationError is raised and
+          json.loads(candidate['payload'])['text'] equals 'SYP-3'.
+        """
         row = (uuid4(), uuid4(), 0, 'SYP-3', 'paper.pdf',
                '/data/rokorag/sources/native/' + str(uuid4()) + '/paper.pdf', .2)
         profile = {'route_type': 'local_fastembed', 'model_reference': 'test', 'vector_dimensions': 3, 'chunk_target_tokens': 400}
@@ -82,6 +103,12 @@ class TraceTests(unittest.TestCase):
 
 class ClientTraceTests(unittest.IsolatedAsyncioTestCase):
     async def test_backend_trace_header_and_api_response_correlation(self):
+        """
+        GIVEN the search trace case configured with identifier.
+        WHEN httpx.Response() runs.
+        THEN request.headers['X-RokoRAG-Search-Trace'] equals identifier and str()
+          equals identifier.
+        """
         from app.api.routes.search import search
         identifier = str(uuid4())
         result = {'request_id': identifier, 'results': [], 'truncated': False, 'subject_verified': True}

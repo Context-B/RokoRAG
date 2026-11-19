@@ -11,6 +11,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class DeploymentCapabilitiesTests
 {
+    // Capabilities advertises registration only when initialized.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

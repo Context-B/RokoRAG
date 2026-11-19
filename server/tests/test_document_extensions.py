@@ -19,6 +19,11 @@ from mcp_service.client import SearchInput, SearchClient
 
 @pytest.mark.parametrize('model', [SearchRequest, SearchInput, DocumentListInput])
 def test_extensions_normalize_consistently(model):
+    """
+    GIVEN document extensions with the supplied model cases.
+    WHEN model() runs.
+    THEN model(**extra).extensions equals [] and extensions equals ['jpeg', 'jpg'].
+    """
     extra = {} if model is DocumentListInput else {'query': 'RokoRAG'}
     assert model(**extra).extensions == []
     assert model(**extra, extensions=[' .JPG ', 'jpeg', 'JPG']).extensions == ['jpeg', 'jpg']
@@ -29,6 +34,11 @@ def test_extensions_normalize_consistently(model):
                                    ['a' * 33], ['jpg'] * 21, [1], None, 'jpg'])
 @pytest.mark.parametrize('model', [SearchRequest, SearchInput, DocumentListInput])
 def test_invalid_extensions_rejected(model, values):
+    """
+    GIVEN document extensions with the supplied values, model cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     extra = {} if model is DocumentListInput else {'query': 'RokoRAG'}
     with pytest.raises(ValueError):
         model(**extra, extensions=values)
@@ -36,6 +46,12 @@ def test_invalid_extensions_rejected(model, values):
 
 @pytest.mark.parametrize('provider', ['claude', 'openai', 'direct'])
 def test_mcp_schema_and_forwarding(provider):
+    """
+    GIVEN document extensions with the supplied provider cases.
+    WHEN asyncio.run() runs.
+    THEN request.headers['X-RokoRAG-Chat-Provider'] equals provider and
+      body['extensions'] equals ['jpeg', 'jpg'].
+    """
     from mcp_service.config import Settings
     from mcp_service.server import create_server
 
@@ -109,6 +125,11 @@ def database():
 
 @pytest.mark.postgres
 def test_postgres_exact_and_hnsw_filter_before_candidate_limit(database):
+    """
+    GIVEN the document extensions fixtures used by this case.
+    WHEN candidates() runs.
+    THEN len() equals 1001 and {row[4] for row in rows} equals expected.
+    """
     from app.services.search_candidates import candidates
     url, spec = database
     expected = {'RokoRAG.jpg', 'RokoRAG.JPEG', 'RokoRAG.scan.JPG'}
@@ -121,6 +142,11 @@ def test_postgres_exact_and_hnsw_filter_before_candidate_limit(database):
 
 @pytest.mark.postgres
 def test_postgres_listing_cursor_and_index(database):
+    """
+    GIVEN the document extensions case configured with repo and request.
+    WHEN conn.execute() runs.
+    THEN len() equals 3 and [r[0] for r in continued] equals [r[0] for r in rows[1:]].
+    """
     from app.services.document_listing_service import DocumentListingRepository, InvalidListingCursor, DocumentListingService
     from shared.document_filters import EXTENSION_SQL
     from unittest.mock import Mock
@@ -148,6 +174,11 @@ def test_postgres_listing_cursor_and_index(database):
 
 @pytest.mark.postgres
 def test_search_fallback_keeps_extensions_and_permission_checks(database):
+    """
+    GIVEN the document extensions case configured with auth.
+    WHEN SearchService().search_authorized() runs.
+    THEN search fallback keeps extensions and permission checks.
+    """
     from app.services.search_service import SearchService
     from app.services.search_candidates import candidates
     from unittest.mock import Mock

@@ -30,6 +30,12 @@ class LocalRegistryTests(unittest.TestCase):
         return Mock(side_effect=call)
 
     def test_automatic_registry_address_trust_and_persistent_storage(self):
+        """
+        GIVEN the local registry case configured with docker.
+        WHEN local_registry.start_registry() runs.
+        THEN prefix equals '172.20.0.2:5001/rokorag-dev' and registry['certificate']
+          equals CERT.
+        """
         docker = self.docker()
         prefix, registry = local_registry.start_registry(docker, {})
         self.assertEqual(prefix, '172.20.0.2:5001/rokorag-dev')
@@ -40,6 +46,11 @@ class LocalRegistryTests(unittest.TestCase):
         self.assertEqual(docker.run.call_args.kwargs['input'], CERT)
 
     def test_existing_registry_reused_and_foreign_container_preserved(self):
+        """
+        GIVEN the local registry case configured with existing and docker.
+        WHEN local_registry.start_registry() runs.
+        THEN docker receives the expected call and any() is false.
+        """
         existing = {'Config': {'Labels': {local_registry.LABEL: 'true',
                     local_registry.LABEL + '.endpoint': 'registry.test:5002'}}}
         docker = self.docker(existing)
@@ -52,6 +63,11 @@ class LocalRegistryTests(unittest.TestCase):
         self.assertFalse(any(call.args[:2] == ('container', 'rm') for call in docker.call_args_list))
 
     def test_changed_address_recreates_container_but_retains_data(self):
+        """
+        GIVEN the local registry case configured with docker.
+        WHEN local_registry.start_registry() runs.
+        THEN changed address recreates container but retains data.
+        """
         docker = self.docker({'Config': {'Labels': {local_registry.LABEL: 'true',
                              local_registry.LABEL + '.endpoint': '172.20.0.3:5001'}}})
         local_registry.start_registry(docker, {})
@@ -59,6 +75,11 @@ class LocalRegistryTests(unittest.TestCase):
         self.assertFalse(any(call.args[:2] == ('volume', 'rm') for call in docker.call_args_list))
 
     def test_invalid_options_fail_before_mutation(self):
+        """
+        GIVEN the local registry fixtures used by this case.
+        WHEN self.docker() runs.
+        THEN ValueError is raised and any() is false.
+        """
         for options in ({'port': 0}, {'port': '5001'}, {'host': 'bad/host'}, {'host': '../trust'}):
             docker = self.docker()
             with self.subTest(options=options), self.assertRaises(ValueError):
@@ -66,6 +87,12 @@ class LocalRegistryTests(unittest.TestCase):
             self.assertFalse(any(call.args[:2] == ('volume', 'create') for call in docker.call_args_list))
 
     def test_bundle_trust_checksums_and_no_external_registry_mutation(self):
+        """
+        GIVEN the local registry case configured with docker.
+        WHEN trust_bundle_registry() runs.
+        THEN docker.run receives no calls and docker.run.call_args.kwargs['input']
+          equals CERT.
+        """
         docker = Mock()
         trust_bundle_registry('.', docker, {})
         docker.run.assert_not_called()
@@ -81,6 +108,11 @@ class LocalRegistryTests(unittest.TestCase):
                 trust_bundle_registry(directory, docker, manifest)
 
     def test_explicit_registry_startup_does_not_start_local_registry(self):
+        """
+        GIVEN the local registry fixtures used by this case.
+        WHEN builder.main() runs.
+        THEN explicit registry startup does not start local registry.
+        """
         with patch.object(builder, 'configuration', return_value={'imageRepositoryPrefix': 'docker.io/team'}), \
              patch.object(builder, 'start_registry') as start, \
              patch('sys.argv', ['build_release.py', '--registry-only']):
@@ -88,5 +120,10 @@ class LocalRegistryTests(unittest.TestCase):
         start.assert_not_called()
 
     def test_trust_rejects_invalid_endpoint(self):
+        """
+        GIVEN the local registry fixtures used by this case.
+        WHEN install_trust() runs.
+        THEN trust rejects invalid endpoint.
+        """
         with self.assertRaises(ValueError):
             install_trust(Mock(), '../../trust', CERT)

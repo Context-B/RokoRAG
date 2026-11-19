@@ -55,6 +55,12 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.store.save(self.source)
 
     def test_credential_epoch_invalidation_and_run_lifecycle(self):
+        """
+        GIVEN the model source store case configured with job ID and key.
+        WHEN self.store.credential_cache_states() runs.
+        THEN self.store.credential_cache_states([key])[key] equals 0 and
+          self.store.credential_cache_states() equals {}.
+        """
         job_id = str(uuid4())
         self.source.credential_id = str(uuid4())
         self.store.save(self.source)
@@ -81,6 +87,12 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.credential_cache_states([key]), {})
 
     def test_embedding_profiles_save_update_and_load_on_current_schema(self):
+        """
+        GIVEN the model source store case configured with profiles and cloud.
+        WHEN profiles.get_cloud_selection() runs.
+        THEN profiles.get_cloud_selection().embedding_batch_size equals 64 and
+          profiles.get_cloud_selection().vector_dimensions equals 768.
+        """
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
 
         profiles = EmbeddingProfileService(self.store.database_url)
@@ -103,6 +115,11 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.assertEqual(Reader().get_active_profile().litellm_model_id, cloud.model_id)
 
     def test_clear_missing_cloud_model_preserves_local_selection(self):
+        """
+        GIVEN the model source store case configured with profiles and cloud.
+        WHEN profiles.get_model_usage() runs.
+        THEN clear missing cloud model preserves local selection.
+        """
         profiles = EmbeddingProfileService(self.store.database_url)
         cloud = SimpleNamespace(model_id=str(uuid4()), model_name='missing', litellm_params={'model':'openai/text-embedding-3-small'})
         profiles.set_cloud_selection(cloud, 1536)
@@ -114,6 +131,12 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.assertEqual(profiles.get_active_route(), 'local_fastembed')
 
     def test_manual_chunk_size_round_trips_to_worker_profile(self):
+        """
+        GIVEN the model source store case configured with profiles and cloud.
+        WHEN profiles.get_cloud_selection() runs.
+        THEN profiles.get_cloud_selection().chunk_chars equals 1200 and
+          Reader().get_active_profile().chunk_chars equals 1200.
+        """
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
         profiles = EmbeddingProfileService(self.store.database_url)
         cloud = SimpleNamespace(model_id=str(uuid4()), model_name='unknown', litellm_params={'model': 'provider/unknown'})
@@ -125,6 +148,12 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.assertEqual(Reader().get_active_profile().chunk_chars, 1200)
 
     def test_chunk_token_target_round_trips_for_both_routes(self):
+        """
+        GIVEN the model source store case configured with profiles and cloud.
+        WHEN profiles.get_cloud_selection() runs.
+        THEN profiles.get_cloud_selection().chunk_target_tokens equals 800 and
+          Reader().get_active_profile().chunk_target_tokens equals 800.
+        """
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
         profiles = EmbeddingProfileService(self.store.database_url)
         cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', litellm_params={'model':'openai/text-embedding-3-small'})
@@ -139,6 +168,11 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.assertEqual(Reader().get_active_profile().chunk_target_tokens, 800)
 
     def test_clear_active_cloud_does_not_choose_fallback_or_clear_new_selection(self):
+        """
+        GIVEN the model source store case configured with profiles and cloud.
+        WHEN profiles.set_cloud_selection() runs.
+        THEN clear active cloud does not choose fallback or clear new selection.
+        """
         profiles = EmbeddingProfileService(self.store.database_url)
         profiles.set_local_selection('local-model', 384)
         cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', litellm_params={'model':'openai/text-embedding-3-small'})
@@ -151,6 +185,12 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.assertIsNotNone(profiles.get_local_selection())
 
     def test_source_crud_and_referenced_delete(self):
+        """
+        GIVEN the model source store case configured with model.
+        WHEN self.store.delete() runs.
+        THEN self.store.source(self.source.id).endpoint equals self.source.endpoint and
+          ModelSourceError is raised.
+        """
         self.source.endpoint = 'http://llm:9000/v1'
         self.store.save(self.source)
         self.assertEqual(self.store.source(self.source.id).endpoint, self.source.endpoint)
@@ -160,12 +200,22 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.store.delete(self.source.id)
 
     def test_provider_cannot_change_in_place(self):
+        """
+        GIVEN the model source store fixtures used by this case.
+        WHEN str() runs.
+        THEN provider cannot change in place.
+        """
         self.source.provider = 'openai'; self.source.credential_id = str(uuid4())
         with self.assertRaises(ModelSourceError):
             self.store.save(self.source)
         self.assertEqual(self.store.source(self.source.id).provider, 'local')
 
     def test_failed_application_is_retryable_and_key_free(self):
+        """
+        GIVEN the model source store fixtures used by this case.
+        WHEN str() runs.
+        THEN failed application is retryable and key free.
+        """
         class Service(LiteLlmModelService):
             failed = True
             payloads = []
@@ -187,10 +237,20 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.assertEqual(service.payloads[0], {})
 
     def test_no_key_columns(self):
+        """
+        GIVEN the model source store fixtures used by this case.
+        WHEN self.store.query() runs.
+        THEN 'api_key' is absent from [row['column_name'] for row in columns].
+        """
         columns = self.store.query("SELECT column_name FROM information_schema.columns WHERE table_schema='ai' AND table_name IN ('model_sources','model_deployments')")
         self.assertNotIn('api_key', [row['column_name'] for row in columns])
 
     def test_local_provider_name_is_required_and_unique_in_database(self):
+        """
+        GIVEN the model source store fixtures used by this case.
+        WHEN self.store.source() runs.
+        THEN local provider name is required and unique in database.
+        """
         with self.assertRaisesRegex(ModelSourceError, 'unique local provider name'):
             self.store.save(ModelSource(str(uuid4()), 'local', 'http://other:8000'))
         with self.assertRaisesRegex(ModelSourceError, 'already exists'):
@@ -201,6 +261,11 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.assertEqual(self.store.source(self.source.id).local_name, 'Renamed server')
 
     def test_used_provider_removal_reports_count_and_retains_models(self):
+        """
+        GIVEN the model source store case configured with model ID.
+        WHEN self.store.delete() runs.
+        THEN used provider removal reports count and retains models.
+        """
         model_id = str(uuid4())
         self.store.save_deployment(model_id, LiteLlmModelInput('test-model', self.source.id, 'model'))
         self.assertEqual(self.store.usage_counts()[self.source.id], 1)
@@ -213,6 +278,11 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.store.source(self.source.id)
 
     def test_stale_synchronization_cannot_report_new_edit_applied(self):
+        """
+        GIVEN the model source store case configured with model ID and model.
+        WHEN self.store.save_deployment() runs.
+        THEN stale synchronization cannot report new edit applied.
+        """
         model_id = str(uuid4())
         model = LiteLlmModelInput('fixture', self.source.id, 'model')
         self.store.save_deployment(model_id, model)

@@ -25,6 +25,11 @@ class LoginForm(HTMLParser):
 
 
 def test_keycloak_preserves_two_origins_through_login_and_exchange():
+    """
+    GIVEN the Keycloak connection origins live case configured with base and realm.
+    WHEN client.delete() runs.
+    THEN Keycloak preserves two origins through login and exchange.
+    """
     base = os.environ.get('ROKORAG_TEST_KEYCLOAK_URL')
     if not base:
         pytest.skip('Requires an isolated Keycloak test instance')

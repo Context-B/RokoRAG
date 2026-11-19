@@ -16,6 +16,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 [SupportedOSPlatform("windows")]
 public sealed class LocalIdentityServiceTests
 {
+    // Repeated local readers receive only public identity.
     [Fact]
     public async Task Repeated_local_readers_receive_only_public_identity()
     {
@@ -48,6 +49,7 @@ public sealed class LocalIdentityServiceTests
         finally { await service.StopAsync(CancellationToken.None); }
     }
 
+    // Pipe ACL allows local public reads but denies network access.
     [Fact]
     public void Pipe_acl_allows_local_public_reads_but_denies_network_access()
     {

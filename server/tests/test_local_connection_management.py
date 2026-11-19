@@ -23,6 +23,13 @@ def integration(client):
     (LocalClaudeStore, 'claude', 'chatgpt'), (LocalChatgptStore, 'chatgpt', 'claude')])
 @pytest.mark.parametrize('action', ['remove', 'revoke', 'disable', 'enable'])
 def test_management_changes_only_selected_integration(store_type, selected, other, action):
+    """
+    GIVEN local connection management with the supplied store type, selected, other,
+      action cases.
+    WHEN integration() runs.
+    THEN connect.return_value.__exit__.call_args.args[0] is None and next() equals
+      second.
+    """
     first, second = integration(selected), integration(other)
     identifier = str(uuid4())
     database = MagicMock()
@@ -49,6 +56,11 @@ def test_management_changes_only_selected_integration(store_type, selected, othe
 
 @pytest.mark.parametrize('stale_id,revision', [(True, 7), (False, 6)])
 def test_stale_page_cannot_remove_recreated_connection(stale_id, revision):
+    """
+    GIVEN local connection management with the supplied stale ID, revision cases.
+    WHEN pytest.raises() runs.
+    THEN stale page cannot remove recreated connection.
+    """
     identifier = str(uuid4())
     database = MagicMock()
     database.execute.side_effect = [Mock(fetchone=lambda: dict(revision=7)),
@@ -62,6 +74,13 @@ def test_stale_page_cannot_remove_recreated_connection(stale_id, revision):
 
 @pytest.mark.parametrize('client,base', [('claude', '/admin/chat-clients/local'), ('chatgpt', '/admin/chat-clients/local-chatgpt')])
 def test_remove_redirects_only_after_success_and_manage_explains_installation(monkeypatch, client, base):
+    """
+    GIVEN a configured local Claude or ChatGPT connection whose installation is
+      unfinished.
+    WHEN the administrator opens Manage and attempts removal.
+    THEN the page explains the setup state and only confirmed removal redirects to the
+      connection list.
+    """
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
     app = FastAPI()
     add_audit_context(app)
@@ -87,6 +106,11 @@ def test_remove_redirects_only_after_success_and_manage_explains_installation(mo
 
 
 def test_four_connections_have_manage_and_remove_controls(monkeypatch):
+    """
+    GIVEN the local connection management case configured with template and local.
+    WHEN template.render() runs.
+    THEN html.count() equals 4 and label appears in html.
+    """
     monkeypatch.chdir(Path(__file__).resolve().parents[1])
     template = local_claude.templates.env.get_template('admin/partials/chat_clients.html')
     local = dict(name='Local', complete=False, current=True, enabled=True, installation_id=str(uuid4()), direct_revision=7)

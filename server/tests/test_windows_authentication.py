@@ -10,10 +10,20 @@ def settings():
 
 
 def test_disabled_by_default():
+    """
+    GIVEN the Windows authentication fixtures used by this case.
+    WHEN windows_authentication() runs.
+    THEN windows_authentication() is None.
+    """
     assert windows_authentication({}) is None
 
 
 def test_explicit_windows_paths_and_provider():
+    """
+    GIVEN the Windows authentication fixtures used by this case.
+    WHEN windows_authentication() runs.
+    THEN provider equals 'direct' and options['port'] equals 7451.
+    """
     provider, options = windows_authentication(settings())
     assert provider == 'direct'
     assert options['port'] == 7451
@@ -21,6 +31,13 @@ def test_explicit_windows_paths_and_provider():
 
 
 def test_options_reach_paired_claude_configuration():
+    """
+    GIVEN the Windows authentication fixtures used by this case.
+    WHEN settings() runs.
+    THEN result['claude']['windowsAuthentication']['publicUrl'] equals
+      settings()['ROKORAG_WINDOWS_AUTH_URL'] and 'windowsAuthentication' is absent from
+      result.
+    """
     from shared.chat_configuration import chat_configuration
     config = dict(stack='test', settings=settings() | dict(
         MCP_IDENTITY_MODE='native_single_user', MCP_ENABLED='true',
@@ -31,6 +48,11 @@ def test_options_reach_paired_claude_configuration():
 
 
 def test_listener_collision_rejected():
+    """
+    GIVEN the Windows authentication fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     from shared.chat_configuration import chat_configuration
     config = dict(stack='test', settings=settings() | dict(
         MCP_IDENTITY_MODE='native_single_user', ROKORAG_WINDOWS_AUTH_PROVIDER='claude',
@@ -48,5 +70,10 @@ def test_listener_collision_rejected():
     ('ROKORAG_WINDOWS_AUTH_KEY', 'relative.pem'),
 ])
 def test_invalid_configuration(key, value):
+    """
+    GIVEN Windows authentication with the supplied key, value cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     with pytest.raises(ValueError):
         windows_authentication(settings() | {key: value})

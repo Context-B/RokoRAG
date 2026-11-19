@@ -20,6 +20,12 @@ from shared.document_listing import DocumentListInput
 @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class ListingPostgresTests(unittest.TestCase):
     def test_filters_pagination_expiry_and_fresh_authorization(self):
+        """
+        GIVEN the document listing PostgreSQL case configured with URL.
+        WHEN self.fail() runs.
+        THEN [r[0] for r in repo.candidates(request)] equals [UUID(int=i) for i in (1,
+          2, 3)] and [d.document_id for d in first.results] equals [UUID(int=2)].
+        """
         url = os.environ['PIPELINE_TEST_DATABASE_URL']
         if not conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'):
             self.fail('Only isolated rokorag_pipeline_test_ databases may be used')

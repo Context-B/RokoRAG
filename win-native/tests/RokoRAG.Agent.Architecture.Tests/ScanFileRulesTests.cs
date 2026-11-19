@@ -7,6 +7,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class ScanFileRulesTests
 {
+    // Preserves file and relative path glob semantics.
     [Theory]
     [InlineData("*.pdf", "nested/REPORT.PDF", true)]
     [InlineData("*.pdf", "nested/readme.txt", false)]
@@ -23,6 +24,7 @@ public sealed class ScanFileRulesTests
         Assert.Equal(expected, rules.IncludesFile("JigWeb/" + path));
     }
 
+    // Pushes safe masks into enumeration.
     [Fact]
     public void PushesSafeMasksIntoEnumeration()
     {
@@ -31,6 +33,7 @@ public sealed class ScanFileRulesTests
         Assert.Equal(["README"], new ScanFileRules(Guid.Empty, ".", ["README"], []).SearchPatterns);
     }
 
+    // Prunes only directories that cannot contain an included file.
     [Fact]
     public void PrunesOnlyDirectoriesThatCannotContainAnIncludedFile()
     {

@@ -29,6 +29,8 @@ async function fixture(action='confirm') {
   await new Promise(setImmediate);
   return {ids, button, page, state, async poll(){await next();}, fail(){fail=true;}};
 }
+// Require observed activity and explicit confirmation, and preserve the confirmation
+// through polling.
 test('confirmation requires observed activity and checkbox; polling preserves confirmation', async()=>{
   const f = await fixture();
   assert.equal(f.button.disabled,true);
@@ -39,6 +41,8 @@ test('confirmation requires observed activity and checkbox; polling preserves co
   await f.poll(); assert.equal(f.button.disabled,false);
   f.state.row.attempt='other'; await f.poll(); assert.equal(f.button.disabled,true);
 });
+// Gate completion on required delivery evidence and disable it when current status
+// cannot be verified.
 test('finish needs search, document delivery and confirmation; disabled on refresh failure',async()=>{
   const f=await fixture('complete');
   f.state.events.search={at:'now'}; await f.poll(); assert.equal(f.button.disabled,true);

@@ -37,6 +37,12 @@ class SetupHttpsTests(unittest.TestCase):
         return prompt
 
     def test_generated_first_setup_and_no_changes_preserve_keys(self):
+        """
+        GIVEN the setup HTTPS case configured with saved and manager.
+        WHEN ops.render() runs.
+        THEN saved['ingress']['validity_days'] equals 120 and 'CONSOLE_PUBLIC_URL' is
+          absent from saved['settings'].
+        """
         self.run_setup(['ubrr', '3', '120'])
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved['ingress']['validity_days'], 120)
@@ -60,6 +66,11 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertEqual([p['published'] for p in stack['services']['traefik']['ports']], [443])
 
     def test_ca_reused_and_replacement_requires_confirmation(self):
+        """
+        GIVEN the setup HTTPS case configured with ca and original.
+        WHEN self.run_setup() runs.
+        THEN ca reused and replacement requires confirmation.
+        """
         self.run_setup(['ubrr', '3', '30'])
         ca = self.root / 'ingress/local-ca.pem'
         original = ca.read_bytes()
@@ -73,6 +84,11 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertNotEqual(ca.read_bytes(), original)
 
     def test_cancel_certificate_menu_preserves_saved_configuration_and_keys(self):
+        """
+        GIVEN the setup HTTPS case configured with before and files.
+        WHEN self.run_setup() runs.
+        THEN cancel certificate menu preserves saved configuration and keys.
+        """
         self.run_setup(['ubrr', '3', '30'])
         before = self.path.read_bytes()
         files = {p: p.read_bytes() for p in (self.root / 'ingress').rglob('*') if p.is_file()}
@@ -86,6 +102,11 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertIn('C) Cancel', self.output.getvalue())
 
     def test_cancel_requires_valid_saved_certificate_and_is_not_first_setup_option(self):
+        """
+        GIVEN the setup HTTPS fixtures used by this case.
+        WHEN self.output.getvalue() runs.
+        THEN cancel requires valid saved certificate and is not first setup option.
+        """
         self.run_setup(['ubrr', 'c', '3', '30'])
         self.assertNotIn('C) Cancel', self.output.getvalue())
         revision = json.loads(self.path.read_text())['ingress']['revision']
@@ -94,6 +115,11 @@ class SetupHttpsTests(unittest.TestCase):
             self.run_setup(['y', '', 'c'])
 
     def test_unattended_missing_or_broken_certificate_stops(self):
+        """
+        GIVEN the setup HTTPS case configured with revision.
+        WHEN prepare() runs.
+        THEN unattended missing or broken certificate stops.
+        """
         with self.assertRaisesRegex(ValueError, 'interactively'):
             prepare(self.path, unattended=True)
         self.run_setup(['ubrr', '3', ''])
@@ -104,6 +130,11 @@ class SetupHttpsTests(unittest.TestCase):
             prepare(self.path, unattended=True)
 
     def test_failed_validation_preserves_existing_configuration(self):
+        """
+        GIVEN the setup HTTPS fixtures used by this case.
+        WHEN self.run_setup() runs.
+        THEN failed validation preserves existing configuration.
+        """
         self.run_setup(['ubrr', '3', ''])
         before = self.path.read_bytes()
         tls_before = (self.root / 'ingress/dynamic/tls.yml').read_bytes()
@@ -114,6 +145,12 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertEqual((self.root / 'ingress/dynamic/tls.yml').read_bytes(), tls_before)
 
     def test_manual_and_acme_choices(self):
+        """
+        GIVEN the setup HTTPS fixtures used by this case.
+        WHEN self.path.read_text() runs.
+        THEN json.loads(self.path.read_text())['ingress']['mode'] equals 'manual' and
+          provision receives the expected call.
+        """
         chain, key, ca, _ = generate_certificate('server.example.com', 30)
         for name, data in [('chain', chain), ('key', key), ('ca', ca)]:
             (self.root / name).write_bytes(data)
@@ -128,6 +165,13 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertNotIn('dns-secret', self.output.getvalue())
 
     def test_generated_dns_ip_lifetimes_and_trust(self):
+        """
+        GIVEN the setup HTTPS fixtures used by this case.
+        WHEN validate() runs.
+        THEN remaining.days equals 13 and
+          x509.load_pem_x509_certificate(ca).not_valid_after_utc is greater than
+          leaf.not_valid_after_utc.
+        """
         for host in ('ubrr', '192.168.13.151', '::1'):
             chain, key, ca, _ = generate_certificate(host, 14)
             import_certificate(host, chain, key, trust=ca)
@@ -143,6 +187,11 @@ class SetupHttpsTests(unittest.TestCase):
             validate(dict(version=1, hostname='ubrr', mode='acme'))
 
     def test_certificate_failure_prevents_deployment_workflow(self):
+        """
+        GIVEN the setup HTTPS case configured with operations and flow.
+        WHEN flow.run() runs.
+        THEN certificate failure prevents deployment workflow.
+        """
         from contextlib import nullcontext
         from scripts.deployment.deploy_workflow import DeploymentWorkflow
         from scripts.deployment.requests import DeploymentRequest
@@ -159,6 +208,11 @@ class SetupHttpsTests(unittest.TestCase):
         operations.deploy_subset.assert_not_called()
 
     def test_expired_certificates_are_rejected(self):
+        """
+        GIVEN the setup HTTPS case configured with actual datetime and clock.
+        WHEN generate_certificate() runs.
+        THEN expired certificates are rejected.
+        """
         actual_datetime = dt.datetime
         class Yesterday(actual_datetime):
             @classmethod

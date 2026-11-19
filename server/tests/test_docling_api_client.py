@@ -21,6 +21,12 @@ class DoclingApiClientLoggingTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_success_logs_single_line_summary_without_document_content(self) -> None:
+        """
+        GIVEN the Docling API client case configured with response body.
+        WHEN client.convert_source() runs.
+        THEN result.status equals 200 and [payload['event'] for payload in payloads]
+          equals the expected value.
+        """
         response_body = json.dumps(
             {
                 "chunks": [
@@ -59,6 +65,11 @@ class DoclingApiClientLoggingTests(unittest.TestCase):
         self.assertNotIn("sensitive document content", json.dumps(payloads))
 
     def test_parse_completion_is_structured_info(self) -> None:
+        """
+        GIVEN the Docling API client case configured with parser.
+        WHEN parser.parse() runs.
+        THEN parse completion is structured info.
+        """
         parser = DoclingParserService()
         parser.api_client = type(
             "FakeDoclingClient",

@@ -33,6 +33,11 @@ def render_config(models, saved_selection=None, job=None, *, via_page=False, **e
 
 @pytest.mark.parametrize('reported_dimensions', [None, 1536, 384])
 def test_cohere_defaults_to_verified_dimensions(reported_dimensions):
+    """
+    GIVEN embedding config display with the supplied reported dimensions cases.
+    WHEN render_config() runs.
+    THEN cohere defaults to verified dimensions.
+    """
     model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0',
                          output_vector_size=reported_dimensions)
     context, html = render_config([model])
@@ -43,6 +48,11 @@ def test_cohere_defaults_to_verified_dimensions(reported_dimensions):
 
 
 def test_unknown_dimensions_are_blank_instead_of_openai_default():
+    """
+    GIVEN the embedding config display case configured with model.
+    WHEN render_config() runs.
+    THEN unknown dimensions are blank instead of openai default.
+    """
     model = LiteLlmModel('unknown-id', 'Unknown', 'cohere', 'unknown')
     context, html = render_config([model])
     assert context['vector_dimensions'] == ''
@@ -53,6 +63,12 @@ def test_unknown_dimensions_are_blank_instead_of_openai_default():
 @pytest.mark.parametrize('status', ['queued', 'running', 'failed'])
 @pytest.mark.parametrize('via_page', [False, True])
 def test_pending_cohere_rebuild_distinguished_from_active_openai(status, via_page):
+    """
+    GIVEN embedding config display with the supplied status, via page cases.
+    WHEN render_config() runs.
+    THEN context['selection'].model_id equals 'cohere-id' and
+      context['saved_selection'].model_id equals 'openai-id'.
+    """
     models = [LiteLlmModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536),
               LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')]
     selection = CloudEmbeddingSelection('openai-id', 'OpenAI', 1536)
@@ -77,6 +93,11 @@ def test_pending_cohere_rebuild_distinguished_from_active_openai(status, via_pag
 
 
 def test_source_wait_shows_removal_count_and_blocks_partial_switch():
+    """
+    GIVEN the embedding config display case configured with job.
+    WHEN render_config() runs.
+    THEN source wait shows removal count and blocks partial switch.
+    """
     job = dict(id='job',status='review',completed_count=99,total_count=105,
                deleted_count=5,waiting_count=1,failed_count=0,pending_count=0,error=None,
                target_profile=dict(route_type='cloud_litellm',model_reference='model',vector_dimensions=384))
@@ -89,6 +110,11 @@ def test_source_wait_shows_removal_count_and_blocks_partial_switch():
 
 
 def test_cancelled_rebuild_returns_to_active_selection():
+    """
+    GIVEN the embedding config display case configured with model.
+    WHEN render_config() runs.
+    THEN cancelled rebuild returns to active selection.
+    """
     model = LiteLlmModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536)
     context, _ = render_config([model], CloudEmbeddingSelection('openai-id', 'OpenAI', 1536),
                                dict(status='cancelled'))
@@ -97,6 +123,12 @@ def test_cancelled_rebuild_returns_to_active_selection():
 
 
 def test_submitted_edit_takes_precedence_over_pending_rebuild():
+    """
+    GIVEN the embedding config display case configured with model and job.
+    WHEN render_config() runs.
+    THEN context['embedding_batch_size'] equals 16 and
+      context['chosen_selection'].embedding_batch_size equals 32.
+    """
     model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status='failed', completed_count=7, total_count=10, error=None,
                target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id',
@@ -108,6 +140,12 @@ def test_submitted_edit_takes_precedence_over_pending_rebuild():
 
 
 def test_completed_rebuild_displays_saved_cohere_as_active():
+    """
+    GIVEN the embedding config display case configured with model and selection.
+    WHEN render_config() runs.
+    THEN context['selection'].model_id equals 'cohere-id' and 'Rebuild target:' is
+      absent from html.
+    """
     model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     selection = CloudEmbeddingSelection('cohere-id', 'Cohere', 384)
     context, html = render_config([model], selection, dict(status='completed'))
@@ -119,6 +157,11 @@ def test_completed_rebuild_displays_saved_cohere_as_active():
 
 @pytest.mark.parametrize('activated', [None, False, True])
 def test_completed_operation_has_no_pending_controls(activated):
+    """
+    GIVEN embedding config display with the supplied activated cases.
+    WHEN render_config() runs.
+    THEN completed operation has no pending controls.
+    """
     model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status='completed', completed_count=10, total_count=10,
                target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id', vector_dimensions=384))
@@ -141,6 +184,12 @@ def test_completed_operation_has_no_pending_controls(activated):
     ('paused', 'paused'), ('failed', 'paused'), ('review', 'awaiting review'),
 ])
 def test_replacement_prompt_describes_actual_operation_state(status, wording):
+    """
+    GIVEN embedding config display with the supplied status, wording cases.
+    WHEN render_config() runs.
+    THEN the expected value appears in html and f'data-rebuild-state="{wording}"'
+      appears in html.
+    """
     model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status=status, completed_count=7, total_count=10,
                target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id', vector_dimensions=384))

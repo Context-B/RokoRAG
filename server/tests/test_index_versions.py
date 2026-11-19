@@ -22,6 +22,11 @@ def profile(name='A'):
 
 class FailurePolicyTests(unittest.TestCase):
     def test_native_presence_requires_explicit_missing_confirmation(self):
+        """
+        GIVEN the index versions case configured with path.
+        WHEN EmbeddingRebuildService._file_exists() runs.
+        THEN native presence requires explicit missing confirmation.
+        """
         from app.services.native_file_service import source_path
         from app.services.native_storage_service import NativeStorageError
         path=source_path(str(uuid4()),'screenshots/file.jpg')
@@ -42,13 +47,28 @@ class FailurePolicyTests(unittest.TestCase):
                     EmbeddingRebuildService._file_exists(path)
 
     def test_missing_text_is_terminal_and_not_a_source_retry(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN failure_policy() runs.
+        THEN missing text is terminal and not a source retry.
+        """
         self.assertEqual(failure_policy(MissingStoredText('missing'),1),('failed',False,None,'missing_text'))
 
     def test_source_backoff_is_bounded(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN failure_policy() runs.
+        THEN source backoff is bounded.
+        """
         self.assertEqual(failure_policy(WaitingForSource('offline'),1)[2],60)
         self.assertEqual(failure_policy(WaitingForSource('offline'),100)[2],3600)
 
     def test_individual_retries_and_service_pause(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN failure_policy() runs.
+        THEN individual retries and service pause.
+        """
         self.assertEqual(failure_policy(RuntimeError('document'),1)[:3],('pending',False,60))
         self.assertEqual(failure_policy(RuntimeError('document'),2)[:3],('pending',False,300))
         self.assertEqual(failure_policy(RuntimeError('document'),3)[0],'failed')
@@ -126,6 +146,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
                 'SELECT %s,id,embedding_generation_id FROM indexing.documents ON CONFLICT DO NOTHING',(job['id'],))
 
     def test_99_percent_switch_and_oldest_retention(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.versions.overview() runs.
+        THEN prior['id'] equals self.active and prior['documents'] equals 100.
+        """
         self.seed(100)
         job=self.service.schedule(profile('B'));self.complete(job,fail=1);self.service.work_once()
         state=self.versions.overview();prior=next(v for v in state['versions'] if v['role']=='prior')
@@ -138,6 +163,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(prior['id'],self.active);self.assertGreater(prior['expires_at'],first_expiry)
 
     def test_same_model_operations_replace_in_active_index_without_prior(self):
+        """
+        GIVEN the index versions case configured with docs.
+        WHEN c.execute() runs.
+        THEN job['in_place'] is true and job['index_id'] equals self.active.
+        """
         docs=self.seed(2)
         for operation in ('reindex','full'):
             job=self.service.schedule(profile(),operation=operation)
@@ -162,6 +192,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(self.service.latest()['failed_count'],0)
 
     def test_same_model_cancel_keeps_completed_document(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN c.execute() runs.
+        THEN same model cancel keeps completed document.
+        """
         self.seed()
         job=self.service.schedule(profile())
         self.complete(job)
@@ -171,6 +206,12 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT t.chunk_text FROM indexing.index_vectors v JOIN indexing.index_text_chunks t ON (t.document_id,t.generation_id,t.chunk_index)=(v.document_id,v.generation_id,v.chunk_index) WHERE v.index_id=%s",(self.active,)).fetchone()[0],'replacement')
 
     def test_same_model_worker_publishes_one_document_at_a_time(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN c.execute() runs.
+        THEN sorted() equals ['original', 'replacement'] and
+          self.service.latest()['status'] equals 'completed'.
+        """
         self.seed(2)
         self.service.schedule(profile())
         with patch.object(self.service,'_source',side_effect=lambda *args:(t for t in ['replacement'])), \
@@ -186,6 +227,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(len(self.versions.overview()['versions']),1)
 
     def test_same_model_unavailable_source_keeps_searchable_document(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN self.service.latest() runs.
+        THEN same model unavailable source keeps searchable document.
+        """
         self.seed()
         self.service.schedule(profile())
         self.file_exists.side_effect=WaitingForSource('source unavailable')
@@ -196,12 +242,22 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual([(v['role'],v['documents']) for v in self.versions.overview()['versions']],[('active',1)])
 
     def test_below_threshold_requires_explicit_switch(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.service.latest() runs.
+        THEN below threshold requires explicit switch.
+        """
         self.seed(100);job=self.service.schedule(profile('B'));self.complete(job,fail=2);self.service.work_once()
         self.assertEqual(self.service.latest()['status'],'review')
         self.service.activate_partial(job['id'])
         self.assertTrue(self.service.latest()['activated'])
 
     def test_activation_rate_limit_retries_after_delay(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.service.latest() runs.
+        THEN activation rate limit retries after delay.
+        """
         from urllib.error import HTTPError
         self.seed();job=self.service.schedule(profile('B'));self.complete(job)
         with patch('app.services.search_service.query_vector',side_effect=HTTPError('test',429,'rate limit',{'Retry-After':'120'},None)):
@@ -215,6 +271,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertTrue(self.service.latest()['activated'])
 
     def test_retained_prior_recovery_cannot_be_resumed(self):
+        """
+        GIVEN the index versions case configured with first.
+        WHEN self.versions.delete_prior() runs.
+        THEN retained prior recovery cannot be resumed.
+        """
         self.seed();first=self.service.schedule(profile('B'));self.complete(first);self.service.work_once()
         # Remove A so the next switch retains B and its completed operation.
         self.versions.delete_prior(self.active)
@@ -223,6 +284,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.service.resume(first['id'])
 
     def test_missing_text_does_not_read_source_or_stop_other_documents(self):
+        """
+        GIVEN the index versions case configured with docs and job.
+        WHEN c.execute() runs.
+        THEN missing text does not read source or stop other documents.
+        """
         docs=self.seed(2);job=self.service.schedule(profile('B'))
         with psycopg.connect(self.url) as c:
             # Simulate corruption without destroying the retained prior vector test fixture.
@@ -237,6 +303,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(result['errors'][0]['kind'],'missing_text')
 
     def test_waiting_source_blocks_99_percent_and_manual_switch_until_recovery(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN c.execute() runs.
+        THEN waiting source blocks 99 percent and manual switch until recovery.
+        """
         self.seed(100);job=self.service.schedule(profile('B'),operation='full');self.complete(job,fail=1)
         with psycopg.connect(self.url) as c:
             c.execute("UPDATE indexing.embedding_rebuild_items SET status='waiting',retry_after=now()+interval '1 hour' WHERE job_id=%s AND status='failed'",(job['id'],))
@@ -254,6 +325,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.service.work_once();self.assertTrue(self.service.latest()['activated'])
 
     def test_confirmed_missing_is_deleted_from_all_versions_without_embedding(self):
+        """
+        GIVEN the index versions case configured with job and replacement.
+        WHEN c.execute() runs.
+        THEN confirmed missing is deleted from all versions without embedding.
+        """
         missing, surviving = self.seed(2)
         job=self.service.schedule(profile('B')); self.complete(job); self.service.work_once()
         replacement=self.service.schedule(profile('C'))
@@ -277,6 +353,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(self.versions.overview()['versions'][0]['documents'],1)
 
     def test_all_missing_finishes_empty_and_does_not_double_count(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.service.latest() runs.
+        THEN all missing finishes empty and does not double count.
+        """
         self.seed(2);job=self.service.schedule(profile('B'),operation='full');self.freeze_full_inventory(job)
         self.file_exists.return_value=False
         with patch.object(self.service,'_source',side_effect=AssertionError('must not read or embed missing files')):
@@ -287,6 +368,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertTrue(all(v['documents']==0 for v in self.versions.overview()['versions']))
 
     def test_existing_copies_keep_separate_ids(self):
+        """
+        GIVEN the index versions case configured with docs.
+        WHEN c.execute() runs.
+        THEN existing copies keep separate IDs.
+        """
         docs=self.seed(2)
         with psycopg.connect(self.url) as c:
             c.execute("UPDATE indexing.documents SET file_name='same.jpg',file_hash='same-content' WHERE id=ANY(%s)",(docs,))
@@ -300,6 +386,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(self.service.latest()['deleted_count'],0)
 
     def test_deletion_rolls_back_with_counter_if_processing_is_interrupted(self):
+        """
+        GIVEN index versions with counter if processing is interrupted.
+        WHEN self.service.latest() runs.
+        THEN deletion rolls back with counter if processing is interrupted.
+        """
         doc=self.seed()[0];job=self.service.schedule(profile('B'))
         self.file_exists.return_value=False
         process=self.service._process
@@ -314,6 +405,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(self.service.latest()['deleted_count'],1)
 
     def test_source_check_failure_preserves_inventory_and_retries(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.service.latest() runs.
+        THEN source check failure preserves inventory and retries.
+        """
         self.seed();job=self.service.schedule(profile('B'))
         self.file_exists.side_effect=WaitingForSource('source unavailable')
         self.service.work_once();self.service.work_once()
@@ -327,6 +423,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertTrue(self.service.latest()['activated'])
 
     def test_replace_and_cancel_retain_source_text(self):
+        """
+        GIVEN the index versions case configured with first and second.
+        WHEN c.execute() runs.
+        THEN first['index_id'] differs from second['index_id'] and len() equals 1.
+        """
         self.seed();first=self.service.schedule(profile('B'));self.complete(first)
         second=self.service.schedule(profile('C'),replace=True)
         self.assertNotEqual(first['index_id'],second['index_id'])
@@ -336,6 +437,12 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertGreater(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],1)
 
     def test_manual_delete_expiry_and_restore(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.versions.overview() runs.
+        THEN len() equals 1 and self.versions.overview()['versions'][0]['id'] equals
+          self.active.
+        """
         self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
         with patch('app.services.search_service.query_vector',return_value=[1.,0.]):
             self.versions.restore(self.active)
@@ -349,6 +456,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertGreater(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],1)
 
     def test_confirmed_deletion_cascades_all_indexes(self):
+        """
+        GIVEN the index versions case configured with docs and job.
+        WHEN c.execute() runs.
+        THEN the expected value equals 0.
+        """
         docs=self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
         with psycopg.connect(self.url) as c:
             c.execute('DELETE FROM indexing.documents WHERE id=%s',(docs[0],))
@@ -356,6 +468,12 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],0)
 
     def test_capacity_unknown_and_verified_mount(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN self.versions.estimate() runs.
+        THEN self.versions.estimate(profile())['free_bytes'] is absent and
+          self.versions.estimate(profile())['insufficient'] is true.
+        """
         self.seed()
         with patch.dict(os.environ,{},clear=True):
             self.assertIsNone(self.versions.estimate(profile())['free_bytes'])
@@ -365,6 +483,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertTrue(self.versions.estimate(profile())['insufficient'])
 
     def test_failed_normal_file_update_retains_searchable_generation(self):
+        """
+        GIVEN the index versions case configured with doc and gen.
+        WHEN c.execute() runs.
+        THEN failed normal file update retains searchable generation.
+        """
         from app.services.persistence_service import PersistenceService
         from shared.embedding_space import embedding_space
         doc=self.seed()[0]
@@ -383,6 +506,12 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT generation_id FROM indexing.index_documents WHERE document_id=%s',(doc,)).fetchone()[0],gen)
 
     def test_search_snapshot_survives_switch_and_cleanup(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN SearchService().search_authorized() runs.
+        THEN result['results'][0]['text'] equals 'original' and repo.chunks(doc, (0, 0),
+          100)[0][3] equals 'replacement'.
+        """
         from types import SimpleNamespace
         from unittest.mock import Mock
         from app.services.search_service import SearchService
@@ -404,6 +533,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(repo.chunks(doc,(0,0),100)[0][3],'replacement')
 
     def test_expiry_removes_vectors_but_not_retry_text(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN c.execute() runs.
+        THEN expiry removes vectors but not retry text.
+        """
         self.seed();job=self.service.schedule(profile('B'));self.complete(job);self.service.work_once()
         with psycopg.connect(self.url) as c:
             c.execute("UPDATE indexing.index_versions SET expires_at=now()-interval '1 second' WHERE role='prior'")
@@ -413,6 +547,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_text_chunks').fetchone()[0],2)
 
     def test_full_rebuild_waits_for_source_without_losing_prior(self):
+        """
+        GIVEN the index versions case configured with job.
+        WHEN self.service.latest() runs.
+        THEN full rebuild waits for source without losing prior.
+        """
         self.seed();job=self.service.schedule(profile('B'),operation='full');self.freeze_full_inventory(job)
         with patch('app.services.pipeline_steps._normalize_file_change',side_effect=FileNotFoundError('offline')):
             self.service.work_once()
@@ -420,6 +559,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.assertEqual(next(v for v in self.versions.overview()['versions'] if v['role']=='active')['documents'],1)
 
     def test_service_pause_never_exhausts_document_or_switches(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN self.service.latest() runs.
+        THEN job['status'] equals 'paused' and job['failed_count'] equals 0.
+        """
         self.seed();self.service.schedule(profile('B'))
         with patch.object(self.service,'_process',side_effect=TimeoutError('provider outage')):
             self.service.work_once()
@@ -428,6 +572,11 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         self.service.work_once();self.assertEqual(self.service.latest()['status'],'paused')
 
     def test_z_migration_adopts_pending_work_and_prior_vectors(self):
+        """
+        GIVEN the index versions fixtures used by this case.
+        WHEN c.execute() runs.
+        THEN the expected value equals 2 and the expected value equals 0.
+        """
         from shared.embedding_space import embedding_space
         self.create_schema(before_versions=True)
         doc,gen,job=uuid4(),uuid4(),uuid4()

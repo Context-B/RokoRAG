@@ -7,6 +7,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class RuntimeConfigurationRequestTests
 {
+    // Scan waits for hydration before accessing sources.
     [Fact]
     public async Task ScanWaitsForHydrationBeforeAccessingSources()
     {
@@ -20,6 +21,7 @@ public sealed class RuntimeConfigurationRequestTests
         Assert.Equal("Native root configuration is required.", error.Status.Detail);
     }
 
+    // Startup requests all components and duplicate pushes are harmless.
     [Fact]
     public void StartupRequestsAllComponentsAndDuplicatePushesAreHarmless()
     {
@@ -35,6 +37,7 @@ public sealed class RuntimeConfigurationRequestTests
         Assert.Equal(2, restarted.Required.Length);
     }
 
+    // Unknown components cannot acknowledge recovery.
     [Fact]
     public void UnknownComponentsCannotAcknowledgeRecovery()
     {

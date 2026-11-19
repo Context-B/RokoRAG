@@ -18,6 +18,12 @@ from app.services.crawl_authorization_service import (
 
 class CrawlAuthorizationServiceTests(unittest.TestCase):
     def test_authorizes_matching_file_using_current_folder_identity(self) -> None:
+        """
+        GIVEN the crawl authorization service fixtures used by this case.
+        WHEN service.authorize() runs.
+        THEN result equals folder and identity_service.inspect receives the expected
+          call.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "scope"
             root.mkdir()
@@ -45,6 +51,11 @@ class CrawlAuthorizationServiceTests(unittest.TestCase):
             identity_service.inspect.assert_called_once_with("scope")
 
     def test_nested_folder_cannot_be_claimed_by_parent(self) -> None:
+        """
+        GIVEN the crawl authorization service fixtures used by this case.
+        WHEN str() runs.
+        THEN nested folder cannot be claimed by parent.
+        """
         with tempfile.TemporaryDirectory() as directory:
             parent_root = Path(directory) / "parent"
             child_root = parent_root / "child"
@@ -78,6 +89,11 @@ class CrawlAuthorizationServiceTests(unittest.TestCase):
                 service.authorize(parent_id, str(file_path))
 
     def test_rejects_file_excluded_by_database_rules(self) -> None:
+        """
+        GIVEN the crawl authorization service fixtures used by this case.
+        WHEN str() runs.
+        THEN the assertions verify rejects file excluded by database rules.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "scope"
             root.mkdir()
@@ -100,6 +116,11 @@ class CrawlAuthorizationServiceTests(unittest.TestCase):
                 service.authorize(folder_id, str(file_path))
 
     def test_rejects_reserved_legacy_sentinel(self) -> None:
+        """
+        GIVEN the crawl authorization service fixtures used by this case.
+        WHEN str() runs.
+        THEN the assertions verify rejects reserved legacy sentinel.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "scope"
             root.mkdir()

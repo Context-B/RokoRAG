@@ -12,6 +12,8 @@ import (
 	"testing"
 )
 
+// Verify that the bridge forwards a bearer token, redacts it from diagnostics, and
+// leaves a failed request for the caller to retry.
 func TestBearerForwardingRedactionAndNoReplay(t *testing.T) {
 	calls := 0
 	invalidated := 0

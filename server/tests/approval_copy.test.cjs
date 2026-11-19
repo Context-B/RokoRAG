@@ -10,6 +10,7 @@ const scripts = [browser.match(/COPY_APPROVAL = """([\s\S]*?)"""/)[1],
     native.match(/<script nonce="[^\n]+">([\s\S]*?)<\/script>/)[1]];
 for (const [index, script] of scripts.entries()) {
     for (const available of [true, false]) {
+        // Check the copy path with and without the asynchronous clipboard API.
         test(`approval page ${index}: clipboard available=${available}`, async () => {
             let click, copied, focused = false, selected = false;
             const code = {value: 'A'.repeat(32), focus() { focused = true; }, select() { selected = true; }};

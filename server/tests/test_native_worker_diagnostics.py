@@ -6,6 +6,11 @@ from shared.native_enrollment import connection_error, EnrollmentError
 
 
 def test_dependency_failure_preserves_liveness_but_not_readiness(tmp_path, monkeypatch):
+    """
+    GIVEN the native worker diagnostics case configured with stopped.
+    WHEN worker.main() runs.
+    THEN dependency failure preserves liveness but not readiness.
+    """
     from unittest.mock import Mock
     from app.workers import native_configuration_worker as worker
     for name in ('HEALTH', 'READY', 'FAILURE'):
@@ -29,6 +34,11 @@ def test_dependency_failure_preserves_liveness_but_not_readiness(tmp_path, monke
 
 class NativeWorkerDiagnosticsTests(unittest.TestCase):
     def test_dns_failure_names_endpoint_and_container_resolution(self):
+        """
+        GIVEN the native worker diagnostics case configured with error.
+        WHEN log_sync_failure() runs.
+        THEN expected appears in output and 'private diagnostic' is absent from output.
+        """
         error = connection_error('https://examplehost:7446', socket.gaierror(-2, 'private diagnostic'))
         with self.assertLogs(level='WARNING') as captured:
             log_sync_failure(error)
@@ -39,6 +49,11 @@ class NativeWorkerDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('private diagnostic', output)
 
     def test_unknown_error_does_not_leak_message(self):
+        """
+        GIVEN the native worker diagnostics fixtures used by this case.
+        WHEN log_sync_failure() runs.
+        THEN unknown error does not leak message.
+        """
         with self.assertLogs(level='WARNING') as captured:
             log_sync_failure(ValueError('password=secret'))
         output = '\n'.join(captured.output)
@@ -46,6 +61,11 @@ class NativeWorkerDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('password', output)
 
     def test_reviewed_sync_errors_are_actionable(self):
+        """
+        GIVEN the native worker diagnostics fixtures used by this case.
+        WHEN log_sync_failure() runs.
+        THEN reviewed sync errors are actionable.
+        """
         for message in (*SYNC_ERRORS, 'NATIVE_RECOVERY_HTTP_403',
                         'ROOT_CONFIGURATION_HTTP_500', 'CHAT_CONFIGURATION_HTTP_409'):
             with self.subTest(message=message), self.assertLogs(level='WARNING') as captured:
@@ -53,6 +73,11 @@ class NativeWorkerDiagnosticsTests(unittest.TestCase):
             self.assertIn(message.split(':', 1)[0], '\n'.join(captured.output))
 
     def test_unknown_enrollment_error_keeps_location_without_sensitive_text(self):
+        """
+        GIVEN the native worker diagnostics fixtures used by this case.
+        WHEN log_sync_failure() runs.
+        THEN unknown enrollment error keeps location without sensitive text.
+        """
         try:
             raise EnrollmentError('CHAT_CONFIGURATION_HTTP_403 password=secret')
         except EnrollmentError as error:

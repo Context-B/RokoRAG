@@ -25,6 +25,11 @@ def client(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('purpose', [keys.messages.DATABASE_TDE_KEYRING, keys.messages.BACKUP_REPOSITORY_PASSPHRASE])
 def test_mtls_requests_and_responses(client, purpose):
+    """
+    GIVEN encryption keys with the supplied purpose cases.
+    WHEN bytes() runs.
+    THEN the expected value is truthy and timeout equals 15.
+    """
     api, stub, tls, channel, factory = client
     submitted = []
 
@@ -58,6 +63,11 @@ def test_mtls_requests_and_responses(client, purpose):
     (grpc.StatusCode.UNIMPLEMENTED, 'Update Native'), (grpc.StatusCode.UNAVAILABLE, 'connectivity'),
     (grpc.StatusCode.DEADLINE_EXCEEDED, 'connectivity')])
 def test_rpc_errors_are_sanitized_without_retry(client, code, text):
+    """
+    GIVEN encryption keys with the supplied code, text cases.
+    WHEN pytest.raises() runs.
+    THEN rpc errors are sanitized without retry.
+    """
     api, stub, *_ = client
 
     class Failure(grpc.RpcError):
@@ -73,6 +83,11 @@ def test_rpc_errors_are_sanitized_without_retry(client, code, text):
 
 
 def test_invalid_input_and_response(client):
+    """
+    GIVEN the encryption keys fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and stub.StoreOnce receives no calls.
+    """
     api, stub, *_ = client
     for secret in (b'', b'x' * 2561, 'text'):
         with pytest.raises(ValueError):
@@ -90,6 +105,11 @@ def test_invalid_input_and_response(client):
 
 
 def test_ipv6_and_missing_identity(client, tmp_path):
+    """
+    GIVEN the encryption keys fixtures used by this case.
+    WHEN api.status() runs.
+    THEN api.status() is truthy and channel.call_args.args[0] equals '[::1]:7444'.
+    """
     api, stub, tls, channel, _ = client
     api.config['native_pairing']['identity']['endpoint'] = 'https://[::1]:7446'
     stub.Status.return_value = keys.messages.EncryptionKeyStatus(available=True)
@@ -103,6 +123,13 @@ def test_ipv6_and_missing_identity(client, tmp_path):
 
 
 def test_generated_contract_exposes_only_approved_operations():
+    """
+    GIVEN the encryption keys fixtures used by this case.
+    WHEN keys.messages.EncryptionKeyPurpose.keys() runs.
+    THEN [method.name for method in service.methods] equals ['StoreOnce', 'Status',
+      'Resolve'] and keys.messages.EncryptionKeyPurpose.keys() equals the expected
+      value.
+    """
     service = keys.messages.DESCRIPTOR.services_by_name['EncryptionKey']
     assert [method.name for method in service.methods] == ['StoreOnce', 'Status', 'Resolve']
     assert keys.messages.EncryptionKeyPurpose.keys() == [

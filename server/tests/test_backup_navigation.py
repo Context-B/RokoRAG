@@ -12,6 +12,11 @@ from tests.test_ingress import profile
 
 
 def test_exports_replace_retired_ui_without_calling_databasus():
+    """
+    GIVEN the backup navigation case configured with bootstrap and auth.
+    WHEN client.post() runs.
+    THEN page.status_code equals 200 and 'Backup exports' appears in page.text.
+    """
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
     auth = Mock()
@@ -40,6 +45,12 @@ def test_exports_replace_retired_ui_without_calling_databasus():
 
 
 def test_no_databasus_service_listener_or_control_mount():
+    """
+    GIVEN the backup navigation fixtures used by this case.
+    WHEN docker_operations.render() runs.
+    THEN 'databasus' is absent from stack['services'] and 'databasus_data' is absent
+      from stack['volumes'].
+    """
     config = configuration()
     config['ingress'] = profile()
     stack, _, _ = docker_operations.render(config)
@@ -53,6 +64,12 @@ def test_no_databasus_service_listener_or_control_mount():
 
 
 def test_export_mutations_require_administrator_and_csrf():
+    """
+    GIVEN the backup navigation case configured with bootstrap and auth.
+    WHEN the client sends POST /services/backups.
+    THEN status_code equals 403 and client.get('/services/backups/status').status_code
+      equals 403.
+    """
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False)
     auth = Mock()

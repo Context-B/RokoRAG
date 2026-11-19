@@ -33,6 +33,8 @@ public sealed class NativeTrustAuthorityTests : IDisposable
     }
     private NativeTrustAuthority Open() => new(directory, Key, time, audit: new(auditSink));
 
+    // Audit outage blocks pairing but allows revocation and existing identity
+    // startup.
     [Fact]
     public void AuditOutageBlocksPairingButAllowsRevocationAndExistingIdentityStartup()
     {
@@ -52,6 +54,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.NotNull(certificate);
     }
 
+    // Blocked renewal reuses unexpired serving certificate.
     [Fact]
     public void BlockedRenewalReusesUnexpiredServingCertificate()
     {
@@ -65,6 +68,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.True(first.NotAfter.ToUniversalTime() > DateTime.UtcNow);
     }
 
+    // Pairing outcome failure does not return secret or pretend rollback.
     [Fact]
     public void PairingOutcomeFailureDoesNotReturnSecretOrPretendRollback()
     {
@@ -78,6 +82,8 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.DoesNotContain("rokorag-pair:", JsonSerializer.Serialize(auditSink.Entries));
     }
 
+    // Pairing address survives restart and unused replacement does not change active
+    // address.
     [Fact]
     public void PairingAddressSurvivesRestartAndUnusedReplacementDoesNotChangeActiveAddress()
     {
@@ -93,6 +99,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Equal("https://replacement.example:7446", status.GetProperty("last_pairing_endpoint").GetString());
     }
 
+    // Older pairing without address still loads.
     [Fact]
     public void OlderPairingWithoutAddressStillLoads()
     {
@@ -112,6 +119,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Equal(JsonValueKind.Null, status.GetProperty("controllers")[0].GetProperty("endpoint").ValueKind);
     }
 
+    // Interrupted initialization resumes same keys.
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -140,6 +148,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Equal(expected, restarted.InstanceId);
     }
 
+    // Legacy lock requires explicit authorization and completed identity never does.
     [Fact]
     public void LegacyLockRequiresExplicitAuthorizationAndCompletedIdentityNeverDoes()
     {
@@ -158,6 +167,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
             authorizeIncompleteInitialization: () => throw new Exception("Must not offer to replace established identity")));
     }
 
+    // Corrupt initialization journal cannot create keys.
     [Fact]
     public void CorruptInitializationJournalCannotCreateKeys()
     {
@@ -173,6 +183,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
     private static NativeTrustAuthority.Credential Enroll(NativeTrustAuthority trust, JsonElement code, Guid id, RSA key) =>
         trust.Enroll(code.GetProperty("authorization_id").GetGuid(), code.GetProperty("secret").GetString()!, id, Csr(key));
 
+    // HTTPS bootstrap accepts no client certificate and binds snake case enrollment.
     [Fact]
     public async Task HttpsBootstrapAcceptsNoClientCertificateAndBindsSnakeCaseEnrollment()
     {
@@ -235,6 +246,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         public void Dispose() => stop.Dispose();
     }
 
+    // Revocation aborts active request without waiting for certificate expiry.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -269,6 +281,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.True(reached);
     }
 
+    // Lost response is retryable after restart and cannot be reused by another key.
     [Fact]
     public void LostResponseIsRetryableAfterRestartAndCannotBeReusedByAnotherKey()
     {
@@ -283,6 +296,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<RegistrationException>(() => Enroll(reopened, code, id, key));
     }
 
+    // Application revocation cancels the only pairing.
     [Fact]
     public void ApplicationRevocationCancelsTheOnlyPairing()
     {
@@ -298,6 +312,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Empty(trust.ControllerIds());
     }
 
+    // Expired controller renews using same key but replay and revocation fail.
     [Fact]
     public void ExpiredControllerRenewsUsingSameKeyButReplayAndRevocationFail()
     {
@@ -319,6 +334,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<RegistrationException>(() => trust.CreateChallenge(id));
     }
 
+    // Issuer overlap and missing state fail closed.
     [Fact]
     public void IssuerOverlapAndMissingStateFailClosed()
     {
@@ -336,6 +352,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Open());
     }
 
+    // New code invalidates unused codes and cannot resurrect a replaced pairing.
     [Fact]
     public void NewCodeInvalidatesUnusedCodesAndCannotResurrectAReplacedPairing()
     {
@@ -351,6 +368,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<RegistrationException>(() => Enroll(trust, current, id, key));
     }
 
+    // Explicit replacement revokes old controller and transfers ownership.
     [Fact]
     public void ExplicitReplacementRevokesOldControllerAndTransfersOwnership()
     {
@@ -368,6 +386,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.Throws<RegistrationException>(() => trust.CreateChallenge(firstId));
     }
 
+    // Enrollment assigns application identity ignoring requested san.
     [Fact]
     public void EnrollmentAssignsApplicationIdentityIgnoringRequestedSan()
     {
@@ -386,6 +405,7 @@ public sealed class NativeTrustAuthorityTests : IDisposable
         Assert.DoesNotContain("evil.example", cert.Extensions["2.5.29.17"]!.Format(false));
     }
 
+    // Development protocol upgrade retains root and requires explicit new pairing.
     [Fact]
     public void DevelopmentProtocolUpgradeRetainsRootAndRequiresExplicitNewPairing()
     {

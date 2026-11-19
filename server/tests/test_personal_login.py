@@ -21,6 +21,12 @@ def broker():
 
 
 def test_authorize_validates_native_request_before_login(broker):
+    """
+    GIVEN the personal login case configured with pending and location.
+    WHEN dispatch() runs.
+    THEN response.status_code equals 303 and response.headers['location'] equals
+      'https://login.example.test/authorize'.
+    """
     service, native = broker
     pending = 'A' * 32
     location = '/oauth/authorize?client_id=client&approval=' + pending
@@ -38,6 +44,11 @@ def test_authorize_validates_native_request_before_login(broker):
 @pytest.mark.parametrize('location', ['https://evil.test/oauth/authorize?approval=' + 'A' * 32,
                                      '//evil.test/oauth/authorize', '/oauth/authorize?approval=bad'])
 def test_invalid_native_redirect_cannot_start_login(broker, location):
+    """
+    GIVEN personal login with the supplied location cases.
+    WHEN pytest.raises() runs.
+    THEN invalid native redirect cannot start login.
+    """
     service, native = broker
     native._exchange.return_value = {'status': 302, 'location': location}
     with pytest.raises(OidcAuthError):
@@ -46,6 +57,11 @@ def test_invalid_native_redirect_cannot_start_login(broker, location):
 
 
 def test_document_login_keeps_both_browser_cookies(broker):
+    """
+    GIVEN the personal login case configured with document.
+    WHEN response.headers.getlist() runs.
+    THEN document login keeps both browser cookies.
+    """
     service, native = broker
     native._exchange.return_value = {'approval': 'B' * 32, 'session': 'C' * 64}
     document = 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa'
@@ -57,6 +73,11 @@ def test_document_login_keeps_both_browser_cookies(broker):
 
 
 def test_callback_consumes_bound_login_and_returns_to_stored_document(broker):
+    """
+    GIVEN the personal login fixtures used by this case.
+    WHEN dispatch() runs.
+    THEN callback consumes bound login and returns to stored document.
+    """
     service, native = broker
     service.finish.return_value = PersonalGrant('document', 'claude', 'B' * 32, '/d/document')
     response = dispatch('claude', 'callback', LoginRequest(origin='https://chat.example.test', cookie='cookie', state='state', code='code'))

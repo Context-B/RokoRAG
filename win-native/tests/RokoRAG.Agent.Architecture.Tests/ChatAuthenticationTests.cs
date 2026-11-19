@@ -28,6 +28,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class ChatAuthenticationTests
 {
+    // Console approval cannot replace an existing Windows owner.
     [Fact]
     public void ConsoleApprovalCannotReplaceAnExistingWindowsOwner()
     {
@@ -39,6 +40,8 @@ public class ChatAuthenticationTests
         Assert.Null(approval.Consume(code, "request-digest"));
     }
 
+    // Deployment starts local o auth and persists configuration without native
+    // settings.
     [Fact]
     public async Task DeploymentStartsLocalOAuthAndPersistsConfigurationWithoutNativeSettings()
     {
@@ -155,6 +158,7 @@ public class ChatAuthenticationTests
         finally { await runtime.StopAsync(default); }
     }
 
+    // Rejects invalid issuer.
     [Theory]
     [InlineData("http://auth.example.test")]
     [InlineData("https://localhost")]
@@ -164,6 +168,7 @@ public class ChatAuthenticationTests
         { Enabled = true, Issuer = issuer, RedirectUri = "https://chatgpt.com/connector_platform_oauth_redirect" }.Validate());
     }
 
+    // Chat gpt requires public o auth and rejects legacy tunnel resource.
     [Fact]
     public void ChatGptRequiresPublicOAuthAndRejectsLegacyTunnelResource()
     {
@@ -177,6 +182,7 @@ public class ChatAuthenticationTests
         { Enabled = true, Issuer = "https://auth.example.test", TunnelResource = tunnel, PublicOAuth = true }.Validate());
     }
 
+    // Real o auth requires Windows approval pkce and active session.
     [Fact]
     public async Task RealOAuthRequiresWindowsApprovalPkceAndActiveSession()
     {

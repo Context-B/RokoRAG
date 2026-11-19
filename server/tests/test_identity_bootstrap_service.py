@@ -104,6 +104,11 @@ class _Keycloak:
 
 class IdentityBootstrapServiceTests(unittest.TestCase):
     def test_unconfigured_console_has_no_browser_account_creation(self):
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN self.render_setup() runs.
+        THEN unconfigured console has no browser account creation.
+        """
         html = self.render_setup()
         self.assertIn('Finish server setup', html)
         self.assertNotIn('<form', html)
@@ -111,6 +116,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertIn('federation is not required', html)
 
     def test_provisioned_console_offers_sign_in(self):
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN self.render_setup() runs.
+        THEN 'href="/auth/login"' appears in html and 'Sign in' appears in html.
+        """
         html = self.render_setup(state=IdentityBootstrapState(
             status='awaiting_login_verification', identity_mode='local'))
         self.assertIn('href="/auth/login"', html)
@@ -153,6 +163,12 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         return service, repository, keycloak
 
     def test_local_setup_provisions_temporary_admin_and_awaits_login(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_local() runs.
+        THEN state.status equals 'awaiting_login_verification' and state.identity_mode
+          equals 'local'.
+        """
         service, repository, keycloak = self.service()
 
         state = service.configure_local(
@@ -166,6 +182,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertNotIn("temporary-password", repr(repository.saved))
 
     def test_enterprise_secret_trims_pasted_whitespace(self):
+        """
+        GIVEN the identity bootstrap service case configured with values.
+        WHEN service._validate_enterprise() runs.
+        THEN service._validate_enterprise(values).client_secret equals 'secret'.
+        """
         service, _, _ = self.service()
         values = EnterpriseOidcInput(
             issuer_url='https://id.example.test', client_id='client', client_secret=' \tsecret\r\n',
@@ -173,6 +194,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(service._validate_enterprise(values).client_secret, 'secret')
 
     def test_verified_administrator_completes_the_bootstrap_boundary(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.complete_after_verified_administrator() runs.
+        THEN state.status equals 'complete' and state.identity_mode equals 'local'.
+        """
         service, repository, _ = self.service()
         repository.state = IdentityBootstrapState(
             status="awaiting_login_verification", identity_mode="local"
@@ -187,6 +213,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertIsNone(state.identity_admin_granted_at)
 
     def test_enterprise_setup_records_only_non_secret_mapping_metadata(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_enterprise() runs.
+        THEN enterprise setup records only non secret mapping metadata.
+        """
         service, repository, keycloak = self.service()
 
         state = service.configure_enterprise(
@@ -206,6 +237,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertNotIn("upstream-secret", repr(repository.saved))
 
     def test_no_auth_is_rejected_outside_development(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_no_auth() runs.
+        THEN no auth is rejected outside development.
+        """
         service, repository, _ = self.service(environment="production")
 
         with self.assertRaisesRegex(IdentityBootstrapError, "Sign-in is required"):
@@ -214,12 +250,22 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(repository.state.status, "pending")
 
     def test_no_auth_is_rejected_in_development(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_no_auth() runs.
+        THEN no auth is rejected in development.
+        """
         service, _, _ = self.service()
 
         with self.assertRaisesRegex(IdentityBootstrapError, 'Sign-in is required'):
             service.configure_no_auth()
 
     def test_provisioning_failure_is_retryable_and_sanitized(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN self.service() runs.
+        THEN provisioning failure is retryable and sanitized.
+        """
         service, repository, _ = self.service(failure="Keycloak unavailable")
 
         with self.assertRaisesRegex(IdentityBootstrapError, "Keycloak unavailable"):
@@ -231,6 +277,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(repository.state.last_error, "Keycloak unavailable")
 
     def test_local_password_policy_is_checked_before_state_changes(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_local() runs.
+        THEN local password policy is checked before state changes.
+        """
         service, repository, _ = self.service()
 
         with self.assertRaisesRegex(IdentityBootstrapError, "at least 14"):
@@ -239,6 +290,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(repository.saved, [])
 
     def test_production_enterprise_issuer_requires_https(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN service.configure_enterprise() runs.
+        THEN production enterprise issuer requires HTTPS.
+        """
         service, repository, _ = self.service(environment="production")
 
         with self.assertRaisesRegex(IdentityBootstrapError, "must use HTTPS"):
@@ -255,6 +311,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(repository.saved, [])
 
     def test_completed_setup_cannot_be_reconfigured(self) -> None:
+        """
+        GIVEN the identity bootstrap service fixtures used by this case.
+        WHEN self.service() runs.
+        THEN completed setup cannot be reconfigured.
+        """
         service, repository, _ = self.service()
         repository.state = IdentityBootstrapState(status="complete", identity_mode="no_auth")
 
@@ -262,6 +323,12 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
             service.configure_no_auth()
 
     def test_console_client_maps_realm_roles_into_the_verified_id_token(self) -> None:
+        """
+        GIVEN the identity bootstrap service case configured with client.
+        WHEN client._ensure_console_client() runs.
+        THEN mapper_call.args[0] equals 'POST' and '/protocol-mappers/models' appears in
+          mapper_call.args[1].
+        """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[
@@ -285,6 +352,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(mapper_call.args[2]["config"]["id.token.claim"], "true")
 
     def test_existing_console_role_mapper_preserves_its_id_on_update(self) -> None:
+        """
+        GIVEN the identity bootstrap service case configured with client.
+        WHEN client._ensure_console_role_mapper() runs.
+        THEN existing console role mapper preserves its ID on update.
+        """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[
@@ -300,6 +372,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(update.args[2]["id"], "existing-mapper")
 
     def test_gateway_client_has_explicit_role_and_audience_mappers(self) -> None:
+        """
+        GIVEN the identity bootstrap service case configured with client.
+        WHEN client._ensure_gateway_client() runs.
+        THEN gateway client has explicit role and audience mappers.
+        """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[
@@ -324,6 +401,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         )
 
     def test_litellm_client_uses_its_native_sso_callback(self) -> None:
+        """
+        GIVEN the identity bootstrap service case configured with client.
+        WHEN client._ensure_litellm_client() runs.
+        THEN LiteLLM client uses its native sso callback.
+        """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[
@@ -354,6 +436,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(mapper["config"]["userinfo.token.claim"], "true")
 
     def test_existing_litellm_role_mapper_preserves_its_id_on_update(self) -> None:
+        """
+        GIVEN the identity bootstrap service case configured with client.
+        WHEN client._ensure_litellm_role_mapper() runs.
+        THEN existing LiteLLM role mapper preserves its ID on update.
+        """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[

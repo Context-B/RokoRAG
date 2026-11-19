@@ -14,6 +14,11 @@ from shared.native_agent import NativeAgentInfo, NativeStorageSource
 
 class NativeAgentDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_reports_authenticated_compatible_agent(self) -> None:
+        """
+        GIVEN the native agent diagnostics case configured with now and source.
+        WHEN service.check() runs.
+        THEN result.status equals 'connected' and result.health equals 'SERVING'.
+        """
         now = datetime.now(timezone.utc)
         source = NativeStorageSource(
             source_id="e0f30d40-d2e4-4fb0-a783-a190bd79dcaa",
@@ -46,6 +51,12 @@ class NativeAgentDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.sources, (source,))
 
     async def test_reports_contract_mismatch_as_degraded(self) -> None:
+        """
+        GIVEN the native agent diagnostics case configured with now.
+        WHEN service.check() runs.
+        THEN result.status equals 'degraded' and result.failure_stage equals 'contract
+          compatibility'.
+        """
         now = datetime.now(timezone.utc)
         service = NativeAgentDiagnosticsService(
             _FakeClient(

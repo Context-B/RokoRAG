@@ -12,6 +12,11 @@ from shared.provider_credentials import ProviderCredentialClient, ProviderCreden
 
 class CredentialTransportTests(unittest.TestCase):
     def test_resolve_retries_transient_errors_only_with_bounded_backoff(self):
+        """
+        GIVEN provider credential client with bounded backoff.
+        WHEN client.resolve() runs.
+        THEN resolve retries transient errors only with bounded backoff.
+        """
         class Server(services.ProviderCredentialServicer):
             calls = 0
             fail_count = 2
@@ -47,6 +52,11 @@ class CredentialTransportTests(unittest.TestCase):
             server.stop(0).wait()
 
     def test_store_and_replace_use_wire_contract_without_returning_secret(self):
+        """
+        GIVEN the provider credential client case configured with values and server.
+        WHEN server.start() runs.
+        THEN response.available is true and key is absent from str().
+        """
         values = {}
 
         class Server(services.ProviderCredentialServicer):
@@ -71,6 +81,11 @@ class CredentialTransportTests(unittest.TestCase):
             server.stop(0).wait()
 
     def test_transport_error_is_sanitized(self):
+        """
+        GIVEN the provider credential client case configured with server.
+        WHEN server.start() runs.
+        THEN transport error is sanitized.
+        """
         class Server(services.ProviderCredentialServicer):
             def Store(self, request, context):
                 context.abort(grpc.StatusCode.UNAVAILABLE, 'fixture-secret-should-not-escape')

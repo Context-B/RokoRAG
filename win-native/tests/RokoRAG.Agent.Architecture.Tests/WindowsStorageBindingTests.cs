@@ -9,6 +9,8 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class WindowsStorageBindingTests
 {
+    // Empty directory passes without write permission and denied enumeration is
+    // reported.
     [Fact]
     public async Task Empty_directory_passes_without_write_permission_and_denied_enumeration_is_reported()
     {

@@ -8,6 +8,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class PortBoundaryTests
 {
+    // Pairing listener is isolated from management and workload routes.
     [Theory]
     [InlineData("/controller/v1/gateway-trust", 7446, "application/json", true)]
     [InlineData("/controller/v1/gateway-trust", 7443, "application/json", false)]

@@ -51,6 +51,11 @@ class NativeIdentityTests(unittest.TestCase):
         cls.identity, cls.key = make_identity()
 
     def test_discovery_validates_protocol_port_and_certificate(self):
+        """
+        GIVEN the native identity case configured with metadata and executable.
+        WHEN native_identity.discover_identity() runs.
+        THEN native_identity.discover_identity() equals self.identity.
+        """
         metadata = {'protocol_version': 1, 'process_id': 123, 'management_port': 7443,
                     'certificate_der': base64.b64encode(ssl.PEM_cert_to_DER_cert(self.identity.certificate_pem)).decode()}
         executable = Path(__file__)
@@ -66,12 +71,22 @@ class NativeIdentityTests(unittest.TestCase):
                         native_identity.discover_identity('https://localhost:7443', executable, 'development-process')
 
     def test_failed_local_authentication_never_accepts_returned_certificate(self):
+        """
+        GIVEN the native identity case configured with executable.
+        WHEN native_identity.discover_identity() runs.
+        THEN failed local authentication never accepts returned certificate.
+        """
         executable = Path(__file__)
         with patch.object(native_identity.os, 'name', 'nt'), patch.object(native_identity.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stdout='untrusted data', stderr='private diagnostics')):
             with self.assertRaisesRegex(ValueError, 'Cannot authenticate'):
                 native_identity.discover_identity('https://localhost:7443', executable, 'development-process')
 
     def test_management_requires_verified_identity(self):
+        """
+        GIVEN the native identity fixtures used by this case.
+        WHEN installer.check_native_health() runs.
+        THEN management requires verified identity.
+        """
         with patch.object(installer, 'build_opener') as opener:
             with self.assertRaisesRegex(ValueError, 'verified local Native Agent identity'):
                 installer.check_native_health('https://localhost:7443')
@@ -109,6 +124,11 @@ class NativeIdentityTests(unittest.TestCase):
                     worker.join()
 
     def test_tls_accepts_registered_certificate_and_rejects_substitution_before_http(self):
+        """
+        GIVEN the native identity fixtures used by this case.
+        WHEN installer.check_native_health() runs.
+        THEN TLS accepts registered certificate and rejects substitution before HTTP.
+        """
         other, _ = make_identity()
         with self.tls_server() as (endpoint, requests):
             installer.check_native_health(endpoint, self.identity)
@@ -120,6 +140,11 @@ class NativeIdentityTests(unittest.TestCase):
                 self.assertEqual(requests, [])
 
     def test_tls_does_not_follow_redirects(self):
+        """
+        GIVEN the native identity fixtures used by this case.
+        WHEN self.tls_server() runs.
+        THEN TLS does not follow redirects.
+        """
         with self.tls_server(status=302) as (endpoint, requests):
             with self.assertRaisesRegex(ValueError, 'HTTP 302'):
                 installer.check_native_health(endpoint, self.identity)
@@ -131,6 +156,11 @@ class NativeIdentityTests(unittest.TestCase):
 class NativeIdentityIntegrationTests(unittest.TestCase):
     def test_pipe_owned_by_another_process_is_rejected(self):
         # This process owns the TCP listener; a child attempts to impersonate its identity pipe.
+        """
+        GIVEN the native identity fixtures used by this case.
+        WHEN impostor.stdout.readline() runs.
+        THEN pipe owned by another process is rejected.
+        """
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             listener.listen()
@@ -156,6 +186,11 @@ try {
                     impostor.wait(timeout=10)
 
     def test_running_agent_identity_and_readiness(self):
+        """
+        GIVEN the native identity case configured with executable and data directory.
+        WHEN self.fail() runs.
+        THEN management('GET', '', authorized=False)[0] equals 401 and code equals 201.
+        """
         executable = Path(os.environ['ROKORAG_TEST_NATIVE_HOST']).resolve()
         data_directory = Path(os.environ['ROKORAG_TEST_NATIVE_DATA']).absolute()
         with socket.socket() as reservation, socket.socket() as grpc_reservation, socket.socket() as pairing_reservation:

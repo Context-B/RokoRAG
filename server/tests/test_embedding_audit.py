@@ -5,6 +5,11 @@ from app.services.embedding_audit import audit
 
 
 def test_audit_reports_matching_stale_and_missing_document_revisions():
+    """
+    GIVEN the embedding audit case configured with connection and cursor.
+    WHEN audit() runs.
+    THEN audit reports matching stale and missing document revisions.
+    """
     connection = MagicMock()
     connection.execute.return_value.fetchone.return_value = ('active-index', {})
     cursor = connection.cursor.return_value.__enter__.return_value

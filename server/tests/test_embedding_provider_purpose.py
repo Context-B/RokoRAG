@@ -5,6 +5,11 @@ from app.services.embedding_service import EmbeddingService
 
 
 def test_search_query_purpose_reaches_gateway_without_changing_document_default():
+    """
+    GIVEN the embedding provider purpose case configured with model and client.
+    WHEN service.embed_cloud() runs.
+    THEN service.embed_cloud() equals [0.1, 0.2] and body['input'] equals ['hello'].
+    """
     model = LiteLlmModelReference('fixture-id', 'cohere/embed-english-light-v3.0', 'embedding', 2, True)
     client = LiteLlmModelService()
     client.get_model = Mock(return_value=model)

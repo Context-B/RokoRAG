@@ -11,11 +11,21 @@ from console.services.embedding_profile_service import EmbeddingProfileService, 
 
 @pytest.mark.parametrize('size', [0, -1, 31, 32769, 100.5, True])
 def test_unknown_model_requires_valid_explicit_character_limit(size):
+    """
+    GIVEN manual embedding chunks with the supplied size cases.
+    WHEN pytest.raises() runs.
+    THEN unknown model requires valid explicit character limit.
+    """
     with pytest.raises(EmbeddingPolicyError, match='characters per chunk'):
         cloud_preparation('provider/new-embedding-model', size)
 
 
 def test_manual_chunks_preserve_unicode_and_change_preparation_identity():
+    """
+    GIVEN the manual embedding chunks fixtures used by this case.
+    WHEN cloud_preparation() runs.
+    THEN 0 <= start <= covered is truthy and len() is at most 80.
+    """
     model = cloud_preparation('provider/new-embedding-model', 80)
     text = ''.join(f'Paragraph {i} contains résumé 日本語 😀 and text.\n\n' for i in range(25))
     chunks = list(model.split(text))
@@ -34,11 +44,21 @@ def test_manual_chunks_preserve_unicode_and_change_preparation_identity():
 
 
 def test_known_model_keeps_verified_settings():
+    """
+    GIVEN the manual embedding chunks case configured with automatic.
+    WHEN cloud_preparation() runs.
+    THEN known model keeps verified settings.
+    """
     automatic = cloud_preparation('cohere/embed-english-light-v3.0')
     assert automatic.policy == cloud_preparation('cohere/embed-english-light-v3.0', 1000).policy
 
 
 def test_snapshot_chunking_uses_saved_fallback_without_network():
+    """
+    GIVEN the manual embedding chunks case configured with target.
+    WHEN resolve_preparation() runs.
+    THEN snapshot chunking uses saved fallback without network.
+    """
     from app.services.embedding_preparation import resolve_preparation, prepare_chunks
     target = dict(route_type='cloud_litellm', model_reference='id', vector_dimensions=384,
                   embedding_batch_size=64, chunk_chars=100)
@@ -53,6 +73,12 @@ def test_snapshot_chunking_uses_saved_fallback_without_network():
 
 
 def test_selection_stages_manual_size_instead_of_changing_active_profile():
+    """
+    GIVEN the manual embedding chunks case configured with model.
+    WHEN service.set_cloud_selection() runs.
+    THEN selection.chunk_chars equals 1000 and stage.call_args.args[0]['chunk_chars']
+      equals 1000.
+    """
     model = SimpleNamespace(model_id='id', model_name='New model', provider='provider',
                             provider_model_name='unknown', litellm_params={'model': 'provider/unknown'})
     service = EmbeddingProfileService('unused')
@@ -63,6 +89,11 @@ def test_selection_stages_manual_size_instead_of_changing_active_profile():
 
 
 def test_apply_preserves_fallback_in_rebuild_confirmation():
+    """
+    GIVEN the manual embedding chunks case configured with request and model.
+    WHEN asyncio.run() runs.
+    THEN apply preserves fallback in rebuild confirmation.
+    """
     from console.main import apply_embedding_config
     request = SimpleNamespace(form=AsyncMock(return_value={
         'route_type': 'cloud_litellm', 'cloud_model_id': 'id',
@@ -85,6 +116,11 @@ def test_apply_preserves_fallback_in_rebuild_confirmation():
 
 
 def test_editor_renders_manual_field_and_keeps_saved_value():
+    """
+    GIVEN the manual embedding chunks case configured with model and selection.
+    WHEN render() runs.
+    THEN editor renders manual field and keeps saved value.
+    """
     from console.main import templates
     model = SimpleNamespace(model_id='id', model_name='New model', output_vector_size=384)
     selection = CloudEmbeddingSelection('id', 'New model', 384, 64, 1000)

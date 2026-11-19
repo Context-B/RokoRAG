@@ -33,6 +33,11 @@ def capacity(monkeypatch):
 
 
 def test_retention_preserves_last_and_unrelated(tmp_path, capacity):
+    """
+    GIVEN the backup exports case configured with entries and unrelated.
+    WHEN entries[0].exists() runs.
+    THEN retention preserves last and unrelated.
+    """
     entries = [package(tmp_path, day) for day in (1, 2, 3)]
     unrelated = tmp_path / 'customer-file'
     unrelated.write_text('keep')
@@ -48,6 +53,11 @@ def test_retention_preserves_last_and_unrelated(tmp_path, capacity):
 
 
 def test_space_rollover_never_deletes_last(tmp_path, monkeypatch):
+    """
+    GIVEN the backup exports case configured with entries and p.
+    WHEN pytest.raises() runs.
+    THEN space rollover never deletes last.
+    """
     entries = [package(tmp_path, day) for day in (1, 2)]
     monkeypatch.setattr(storage.shutil, 'disk_usage', lambda path: SimpleNamespace(total=100 * storage.GIB, free=0))
     p = policy()
@@ -58,6 +68,11 @@ def test_space_rollover_never_deletes_last(tmp_path, monkeypatch):
 
 
 def test_manual_and_disabled_space_rollover_preserve_files(tmp_path, capacity):
+    """
+    GIVEN the backup exports case configured with entries and p.
+    WHEN all() runs.
+    THEN all() is truthy.
+    """
     entries = [package(tmp_path, day) for day in (1, 2, 3)]
     p = policy()
     p.update(retention='manual')
@@ -66,6 +81,11 @@ def test_manual_and_disabled_space_rollover_preserve_files(tmp_path, capacity):
 
 
 def test_links_are_not_owned_packages(tmp_path, capacity):
+    """
+    GIVEN the backup exports case configured with target and link.
+    WHEN link.is_symlink() runs.
+    THEN links are not owned packages.
+    """
     target = tmp_path / 'customer'
     target.write_text('keep')
     link = tmp_path / f'backup-{IDENTITY}-20260101T020000Z-{"a" * 32}.tar.age'
@@ -81,6 +101,11 @@ def test_links_are_not_owned_packages(tmp_path, capacity):
 
 
 def test_publication_roundtrip_and_no_plaintext_in_export_folder(tmp_path):
+    """
+    GIVEN the backup exports case configured with source.
+    WHEN output.exists() runs.
+    THEN output.exists() is false or empty and all() is truthy.
+    """
     exports, staging = tmp_path / 'exports', tmp_path / 'staging'
     exports.mkdir(); staging.mkdir()
     source = staging / 'database.tar'
@@ -100,6 +125,11 @@ def test_publication_roundtrip_and_no_plaintext_in_export_folder(tmp_path):
 
 
 def test_failed_publication_removes_partial_only(tmp_path):
+    """
+    GIVEN the backup exports case configured with source and prior.
+    WHEN pytest.raises() runs.
+    THEN failed publication removes partial only.
+    """
     source = tmp_path / 'database.tar'
     source.write_bytes(b'fixture')
     prior = tmp_path / 'previous.age'
@@ -114,6 +144,11 @@ def test_failed_publication_removes_partial_only(tmp_path):
 
 
 def test_schedule_catches_up_once_and_uses_utc():
+    """
+    GIVEN the backup exports case configured with now.
+    WHEN due() runs.
+    THEN schedule catches up once and uses utc.
+    """
     now = datetime(2026, 11, 11, 4, tzinfo=timezone.utc)
     assert due(policy(), (now - timedelta(days=4)).isoformat(), now)
     assert not due(policy(), now.isoformat(), now)
@@ -123,6 +158,11 @@ def test_schedule_catches_up_once_and_uses_utc():
 @pytest.mark.parametrize('key,value', [('hour','25:00'), ('retention','unknown'), ('keep',0),
     ('reserve_gib',float('nan')), ('reserve_percent',101), ('recipient','AGE-SECRET-KEY-EXAMPLE')])
 def test_invalid_policy_rejected(key, value):
+    """
+    GIVEN backup exports with the supplied key, value cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     raw = dict(recipient=backup_package.generate_key()[0])
     raw[key] = value
     with pytest.raises(ValueError):
@@ -145,6 +185,11 @@ def manager(tmp_path):
 
 
 def test_alerts_deduplicate_and_recover(tmp_path, capacity):
+    """
+    GIVEN the backup exports case configured with m.
+    WHEN m.store.put() runs.
+    THEN m.email.call_count equals 1 and m.email.call_count equals 2.
+    """
     m = manager(tmp_path)
     m.store.put('policy', policy())
     m.store.put('last_attempt', datetime.now(timezone.utc).isoformat())
@@ -159,6 +204,11 @@ def test_alerts_deduplicate_and_recover(tmp_path, capacity):
 
 
 def test_disabled_monitor_does_not_schedule(tmp_path):
+    """
+    GIVEN the backup exports case configured with m.
+    WHEN m.store.active() runs.
+    THEN disabled monitor does not schedule.
+    """
     m = manager(tmp_path)
     m.monitor()
     assert m.store.active() is None
@@ -166,6 +216,11 @@ def test_disabled_monitor_does_not_schedule(tmp_path):
 
 
 def test_job_uniqueness_and_private_status(tmp_path):
+    """
+    GIVEN the backup exports case configured with m.
+    WHEN m.store.put() runs.
+    THEN ValueError is raised and the expected value is truthy.
+    """
     m = manager(tmp_path)
     m.store.enqueue('backup', {})
     with pytest.raises(ValueError):
@@ -178,6 +233,11 @@ def test_job_uniqueness_and_private_status(tmp_path):
 
 @pytest.mark.parametrize('filesystem', ['cifs', 'nfs4', 'overlay', 'tmpfs'])
 def test_unsupported_storage_rejected(tmp_path, monkeypatch, filesystem):
+    """
+    GIVEN backup exports with the supplied filesystem cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     monkeypatch.setattr(storage.subprocess, 'run', lambda *a, **kw:
         SimpleNamespace(stdout=json.dumps({'filesystems': [{'fstype': filesystem}]})))
     with pytest.raises(ValueError, match='ext4'):
@@ -186,6 +246,11 @@ def test_unsupported_storage_rejected(tmp_path, monkeypatch, filesystem):
 
 @pytest.mark.parametrize('verification_fails', [False, True, 'key-changed'])
 def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, monkeypatch, capacity, verification_fails):
+    """
+    GIVEN backup exports with the supplied verification fails cases.
+    WHEN kwargs.get() runs.
+    THEN kwargs.get() is True and the expected value is truthy.
+    """
     from scripts.deployment.export_engine import Engine, CONTAINER_ROOT
     import scripts.deployment.export_engine as module
     snapshots = [(b'keyring-fixture', (1, 2)), (b'changed-key', (1, 3))] if verification_fails == 'key-changed' else None
@@ -249,6 +314,12 @@ def test_engine_exports_from_bound_directory_and_cleans_own_staging(tmp_path, mo
 
 
 def test_alert_reminder_and_email_failure_do_not_change_success(tmp_path, capacity):
+    """
+    GIVEN the backup exports case configured with m and now.
+    WHEN m.store.put() runs.
+    THEN m.email.call_count equals 1 and m.store.get('last_success')['name'] equals
+      'good'.
+    """
     m = manager(tmp_path)
     now = datetime.now(timezone.utc)
     m.store.put('policy', policy())
@@ -264,6 +335,11 @@ def test_alert_reminder_and_email_failure_do_not_change_success(tmp_path, capaci
 
 
 def test_email_tls_and_secret_not_in_status(tmp_path, monkeypatch):
+    """
+    GIVEN the backup exports case configured with m and connection.
+    WHEN m.email() runs.
+    THEN m.email() is truthy and connection.starttls receives the expected call.
+    """
     import scripts.deployment.export_manager as module
     m = manager(tmp_path)
     del m.email  # Exercise the real method, not the monitoring fake.
@@ -284,6 +360,11 @@ def test_email_tls_and_secret_not_in_status(tmp_path, monkeypatch):
 
 
 def test_disappeared_mount_is_not_adopted(tmp_path, monkeypatch):
+    """
+    GIVEN the backup exports case configured with m.
+    WHEN m.store.put() runs.
+    THEN disappeared mount is not adopted.
+    """
     m = manager(tmp_path)
     m.store.put('storage', {'filesystem': {'source': '/dev/backup', 'target': str(tmp_path)}})
     monkeypatch.setattr(storage, 'inspect', lambda path: {'source': '/dev/root', 'target': '/'})
@@ -293,6 +374,11 @@ def test_disappeared_mount_is_not_adopted(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('uid,mode', [(1000, 0o711), (0, 0o777)])
 def test_writable_or_unowned_backup_root_rejected(tmp_path, monkeypatch, uid, mode):
+    """
+    GIVEN backup exports with the supplied uid, mode cases.
+    WHEN m.store.put() runs.
+    THEN ValueError is raised.
+    """
     m = manager(tmp_path)
     monkeypatch.setattr(storage, 'inspect', lambda path: {'source': '/dev/backup'})
     m.root = SimpleNamespace(stat=lambda: SimpleNamespace(st_uid=uid, st_mode=mode))

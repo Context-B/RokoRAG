@@ -15,6 +15,12 @@ from app.dataservices.crawl_scope_service import (
 
 class CrawlScopeServiceTests(unittest.TestCase):
     def test_database_rows_become_independent_folder_scopes(self) -> None:
+        """
+        GIVEN the crawl scope service case configured with first ID and second ID.
+        WHEN service.get_scope() runs.
+        THEN scope.source equals 'database' and scope.roots equals
+          [f'/data/rokorag/sources/{source_id}/Legal'].
+        """
         first_id = UUID("11111111-1111-1111-1111-111111111111")
         second_id = UUID("22222222-2222-2222-2222-222222222222")
         source_id = UUID("33333333-3333-3333-3333-333333333333")
@@ -63,6 +69,11 @@ class CrawlScopeServiceTests(unittest.TestCase):
         self.assertEqual(scope.folders[1].include_patterns, ("*",))
 
     def test_runtime_path_is_resolved_beneath_canonical_root(self) -> None:
+        """
+        GIVEN the crawl scope service fixtures used by this case.
+        WHEN service._runtime_path() runs.
+        THEN runtime path is resolved beneath canonical root.
+        """
         service = CrawlScopeService(
             "postgresql://unused",
             runtime_root="/data/rokorag",
@@ -74,6 +85,11 @@ class CrawlScopeServiceTests(unittest.TestCase):
         )
 
     def test_folder_snapshot_round_trips_through_json_representation(self) -> None:
+        """
+        GIVEN the crawl scope service case configured with original.
+        WHEN CrawlFolder.from_dict() runs.
+        THEN CrawlFolder.from_dict() equals original.
+        """
         original = CrawlFolder(
             root_path="/data/legal",
             relative_path="legal",
@@ -88,6 +104,12 @@ class CrawlScopeServiceTests(unittest.TestCase):
         self.assertEqual(CrawlFolder.from_dict(original.to_dict()), original)
 
     def test_source_scope_contains_only_folders_from_that_source(self) -> None:
+        """
+        GIVEN the crawl scope service case configured with first source and second
+          source.
+        WHEN CrawlScopeService._select_folders() runs.
+        THEN [folder.root_path for folder in selected] equals ['/one/a'].
+        """
         first_source = UUID("11111111-1111-1111-1111-111111111111")
         second_source = UUID("22222222-2222-2222-2222-222222222222")
         folders = [
@@ -102,6 +124,11 @@ class CrawlScopeServiceTests(unittest.TestCase):
         self.assertEqual([folder.root_path for folder in selected], ["/one/a"])
 
     def test_folder_scope_preserves_nested_folders_as_inactive_boundaries(self) -> None:
+        """
+        GIVEN the crawl scope service case configured with source ID and parent ID.
+        WHEN CrawlScopeService._select_folders() runs.
+        THEN folder scope preserves nested folders as inactive boundaries.
+        """
         source_id = UUID("11111111-1111-1111-1111-111111111111")
         parent_id = UUID("22222222-2222-2222-2222-222222222222")
         child_id = UUID("33333333-3333-3333-3333-333333333333")

@@ -16,6 +16,13 @@ from mcp_service.server import create_server
 
 class OAuthForwardingTests(unittest.TestCase):
     def test_approval_script_nonce_survives_forwarding_without_loosening_csp(self):
+        """
+        GIVEN the chat OAuth fixtures used by this case.
+        WHEN authorization_response() runs.
+        THEN "script-src 'nonce-" + 'A' * 32 + "'" appears in
+          response.headers['content-security-policy'] and 'unsafe-inline' is absent from
+          response.headers['content-security-policy'].
+        """
         from shared.chat_providers import authorization_response
         value = {'status': 200, 'text': '<html>approval</html>', 'contentType': 'text/html',
                  'location': None, 'scriptNonce': 'A'*32}
@@ -27,6 +34,11 @@ class OAuthForwardingTests(unittest.TestCase):
                 authorization_response(dict(value, scriptNonce=nonce), 'https://rag.example')
 
     def test_backend_oauth_works_without_mcp_service_package(self):
+        """
+        GIVEN the chat OAuth case configured with original import and app.
+        WHEN client.post() runs.
+        THEN backend OAuth works without MCP service package.
+        """
         import builtins
         original_import = builtins.__import__
         def backend_import(name, *args, **kwargs):
@@ -45,6 +57,11 @@ class OAuthForwardingTests(unittest.TestCase):
                 self.assertEqual(response.headers['retry-after'], '12')
 
     def test_console_approval_requires_real_admin_session_and_csrf(self):
+        """
+        GIVEN the chat OAuth case configured with app and connection.
+        WHEN the client sends POST /api/v1/chat/approve.
+        THEN console approval requires real admin session and CSRF.
+        """
         app = FastAPI()
         app.include_router(router)
         connection = Mock()
@@ -77,6 +94,11 @@ class OAuthForwardingTests(unittest.TestCase):
             self.assertNotIn('private', result.text)
 
     def test_console_approval_rejects_development_without_session(self):
+        """
+        GIVEN the chat OAuth case configured with app and connection.
+        WHEN the client sends POST /api/v1/chat/approve.
+        THEN console approval rejects development without session.
+        """
         app = FastAPI()
         app.include_router(router)
         connection = Mock()
@@ -90,6 +112,11 @@ class OAuthForwardingTests(unittest.TestCase):
             exchange.assert_not_called()
 
     def test_backend_uses_fixed_paired_operation_and_preserves_oauth_errors(self):
+        """
+        GIVEN the chat OAuth case configured with app.
+        WHEN the client sends POST /api/v1/chat/oauth/token.
+        THEN backend uses fixed paired operation and preserves OAuth errors.
+        """
         app = FastAPI()
         app.include_router(router)
         with TestClient(app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
@@ -109,6 +136,12 @@ class OAuthForwardingTests(unittest.TestCase):
             self.assertNotIn('private diagnostics', result.text)
 
     def test_cloudflare_metadata_and_token_forwarding_leave_search_protected(self):
+        """
+        GIVEN the chat OAuth case configured with real client and requests.
+        WHEN the client sends POST /oauth/register.
+        THEN challenge.status_code equals 401 and the expected text appears in
+          challenge.headers['www-authenticate'].
+        """
         from mcp_service import oauth
         real_client = httpx.AsyncClient
         requests = []

@@ -11,6 +11,11 @@ from scripts.deployment import docker_operations as ops
 
 @pytest.mark.parametrize('runtime_name', ['runtime-8f176306af04041560bd', 'runtime with space%'])
 def test_timer_uses_unquoted_working_directory_and_quoted_command(tmp_path, monkeypatch, runtime_name):
+    """
+    GIVEN native maintenance v2 with the supplied runtime name cases.
+    WHEN credentials.install_timer() runs.
+    THEN timer uses unquoted working directory and quoted command.
+    """
     from pathlib import PurePosixPath
     from types import SimpleNamespace
     settings = tmp_path / 'settings.json'
@@ -38,6 +43,11 @@ def test_timer_uses_unquoted_working_directory_and_quoted_command(tmp_path, monk
 
 
 def test_disk_full_keeps_previously_committed_identity(tmp_path, monkeypatch):
+    """
+    GIVEN the native maintenance v2 case configured with target.
+    WHEN pytest.raises() runs.
+    THEN disk full keeps previously committed identity.
+    """
     target = tmp_path / 'identity.json'
     target.write_text('previous identity')
     monkeypatch.setattr(enrollment.os, 'fsync', Mock(side_effect=OSError('disk full')))
@@ -48,6 +58,12 @@ def test_disk_full_keeps_previously_committed_identity(tmp_path, monkeypatch):
 
 
 def test_interrupted_replacement_finishes_before_using_keys(tmp_path, monkeypatch):
+    """
+    GIVEN the native maintenance v2 case configured with staged and real.
+    WHEN pytest.raises() runs.
+    THEN OSError is raised and (tmp_path / 'identity.json').read_text() equals 'old
+      metadata'.
+    """
     staged = tmp_path / 'replacement'
     staged.mkdir()
     for role in ('',):
@@ -79,6 +95,11 @@ def test_interrupted_replacement_finishes_before_using_keys(tmp_path, monkeypatc
 
 
 def test_maintenance_retains_rollback_secrets_and_retry_journal(tmp_path, monkeypatch):
+    """
+    GIVEN the native maintenance v2 case configured with saved and deployed.
+    WHEN pytest.raises() runs.
+    THEN maintenance retains rollback secrets and retry journal.
+    """
     from contextlib import nullcontext
     config = {'stack': 'test', 'docker_context': 'test', 'native_agent': True, 'native_pairing': {'protocol_version': 3, 'retired_secrets': ['rollback', 'unused']}}
     settings = tmp_path / 'settings.json'
@@ -131,6 +152,11 @@ def test_maintenance_retains_rollback_secrets_and_retry_journal(tmp_path, monkey
 
 
 def test_image_load_failure_on_stderr_is_not_treated_as_success(monkeypatch):
+    """
+    GIVEN the native maintenance v2 fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN image load failure on stderr is not treated as success.
+    """
     monkeypatch.setattr(ops.subprocess, 'run', Mock(return_value=Mock(
         returncode=0, stdout='Loaded image: example\n', stderr='Error unpacking image: no space left on device')))
     with pytest.raises(ops.DeploymentError, match='could not unpack'):
@@ -138,6 +164,11 @@ def test_image_load_failure_on_stderr_is_not_treated_as_success(monkeypatch):
 
 
 def test_endpoint_change_verifies_existing_identity_before_saving(tmp_path, monkeypatch):
+    """
+    GIVEN the native maintenance v2 case configured with identity and path.
+    WHEN pytest.raises() runs.
+    THEN enrollment.EnrollmentError is raised and json.loads() equals identity.
+    """
     identity = {'endpoint':'https://old.example:7446', 'root':'pinned-root',
                 'server_name':'stable.rokorag.invalid', 'controller_id':'same-id'}
     path = tmp_path / 'identity.json'
@@ -157,6 +188,11 @@ def test_endpoint_change_verifies_existing_identity_before_saving(tmp_path, monk
 
 
 def test_topology_rejects_unexpected_gateway_network_members():
+    """
+    GIVEN the native maintenance v2 case configured with docker.
+    WHEN pytest.raises() runs.
+    THEN topology rejects unexpected gateway network members.
+    """
     docker = Mock()
     docker.run.return_value = 'gateway parser'
     def inspect(kind, name):

@@ -31,6 +31,12 @@ ORIGIN = 'https://rokorag.example.test'
 
 class ClaudeDeploymentTests(unittest.TestCase):
     def test_all_provider_combinations_keep_separate_chat_listeners(self):
+        """
+        GIVEN the Claude chat fixtures used by this case.
+        WHEN render() runs.
+        THEN 'mcp' in stack['services'] equals openai == 'true' and 'mcp-claude' appears
+          in stack['services'].
+        """
         for openai in ('true', 'false'):
             for claude in ('true', 'false'):
                 with self.subTest(openai=openai, claude=claude):
@@ -53,6 +59,11 @@ class ClaudeDeploymentTests(unittest.TestCase):
                         self.assertIn('mcp-claude', builds)
 
     def test_both_contexts_must_report_exact_readiness(self):
+        """
+        GIVEN the Claude chat case configured with desired and client.
+        WHEN configure_chat() runs.
+        THEN both contexts must report exact readiness.
+        """
         config = configuration()
         config['settings'].update(MCP_ENABLED='true', MCP_CLAUDE_ENABLED='true', ROKORAG_CLAUDE_ORIGIN=ORIGIN)
         desired = chat_configuration(config)
@@ -67,9 +78,21 @@ class ClaudeDeploymentTests(unittest.TestCase):
             configure_chat(client, desired)
 
     def test_missing_settings_explicitly_disable_claude(self):
+        """
+        GIVEN the Claude chat fixtures used by this case.
+        WHEN chat_configuration() runs.
+        THEN chat_configuration(configuration())['claude']['mode'] equals 'disabled'.
+        """
         self.assertEqual(chat_configuration(configuration())['claude']['mode'], 'disabled')
 
     def test_pending_runtime_deploys_with_a_single_writer_and_no_public_ports(self):
+        """
+        GIVEN Claude chat with a single writer and no public ports.
+        WHEN render() runs.
+        THEN services['mcp-claude']['command'] equals ['python', '-m',
+          'mcp_service.claude_supervisor'] and services['mcp']['command'] equals
+          ['python', '-m', 'mcp_service.openai_supervisor'].
+        """
         config = configuration()
         config['native_agent'] = True
         config['settings'].update(MCP_ENABLED='true', MCP_CLAUDE_ENABLED='false', ROKORAG_CLAUDE_ORIGIN='')
@@ -86,6 +109,11 @@ class ClaudeDeploymentTests(unittest.TestCase):
         self.assertIn('claude_runtime', stack['volumes'])
 
     def test_rejects_unsafe_origin_and_shared_listener(self):
+        """
+        GIVEN the Claude chat fixtures used by this case.
+        WHEN public_origin() runs.
+        THEN ValueError is raised.
+        """
         for value in ['http://example.test', 'https://user@example.test', 'https://127.0.0.1',
                       'https://example.test/path', 'https://example.test?x=1', 'https://example.test:8443']:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -99,6 +127,11 @@ class ClaudeDeploymentTests(unittest.TestCase):
 
 class ClaudeOAuthTests(unittest.TestCase):
     def test_public_discovery_and_bounded_browser_forwarding(self):
+        """
+        GIVEN the Claude chat case configured with real client and requests.
+        WHEN client.post() runs.
+        THEN request.url.path.startswith() is true and response.status_code equals 401.
+        """
         from mcp_service import oauth
         real_client = httpx.AsyncClient
         requests = []
@@ -133,6 +166,11 @@ class ClaudeOAuthTests(unittest.TestCase):
                 self.assertEqual(client.post(path).status_code, 404)
 
     def test_redirects_cannot_escape_authorization_flow(self):
+        """
+        GIVEN the Claude chat fixtures used by this case.
+        WHEN authorization_response() runs.
+        THEN redirects cannot escape authorization flow.
+        """
         for location in ['https://evil.test', '//evil.test', '/admin',
                          'https://claude.ai.evil.test/api/mcp/auth_callback',
                          'https://claude.ai/api/mcp/auth_callback#fragment', '/oauth/authorize?x=1\r\nInjected:1']:
@@ -140,6 +178,11 @@ class ClaudeOAuthTests(unittest.TestCase):
                 authorization_response(dict(status=302, text='', location=location, contentType='text/plain'), ORIGIN)
 
     def test_backend_selects_fixed_native_context(self):
+        """
+        GIVEN the Claude chat case configured with app.
+        WHEN the client sends POST /api/v1/chat/claude/oauth/token.
+        THEN backend selects fixed native context.
+        """
         app = FastAPI()
         app.include_router(router)
         with TestClient(app) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as exchange:
@@ -161,6 +204,11 @@ class CloudflareManagerTests(unittest.TestCase):
             test_requested=0, test_completed=0)
 
     def test_token_is_only_in_child_environment_and_bound_to_tunnel(self):
+        """
+        GIVEN the Claude chat case configured with item and secret.
+        WHEN manager.start() runs.
+        THEN token is only in child environment and bound to tunnel.
+        """
         item = self.item()
         secret = base64.b64encode(json.dumps({'t': item['tunnel_id'], 'a': 'account', 's': 'synthetic'}).encode()).decode()
         credentials = Mock()
@@ -184,6 +232,12 @@ class CloudflareManagerTests(unittest.TestCase):
                 manager.start(item, (1, 0, 0), False)
 
     def test_global_gate_and_pending_tunnel(self):
+        """
+        GIVEN the Claude chat case configured with item and store.
+        WHEN manager.tick() runs.
+        THEN start receives no calls and store.report.call_args.args[1] equals
+          'disabled'.
+        """
         item = self.item()
         store = Mock()
         store.clients.return_value = [item]
@@ -202,6 +256,12 @@ class CloudflareManagerTests(unittest.TestCase):
 
 class ClaudeConsoleTests(unittest.TestCase):
     def test_identity_form_displays_deployment_mode_without_switch_control(self):
+        """
+        GIVEN the Claude chat case configured with app.
+        WHEN the client sends POST /admin/chat-clients/identity.
+        THEN response.status_code equals 200 and 'MCP_IDENTITY_MODE' appears in
+          response.text.
+        """
         from console import chat_clients as ui
         app = FastAPI()
         app.include_router(ui.router)
@@ -221,6 +281,11 @@ class ClaudeConsoleTests(unittest.TestCase):
             self.assertEqual(post.call_count, 2)
 
     def test_identity_form_allows_provider_details_only_in_enterprise_mode(self):
+        """
+        GIVEN the Claude chat case configured with app.
+        WHEN the client sends POST /admin/chat-clients/identity.
+        THEN identity form allows provider details only in enterprise mode.
+        """
         from console import chat_clients as ui
         app = FastAPI()
         app.include_router(ui.router)
@@ -237,6 +302,12 @@ class ClaudeConsoleTests(unittest.TestCase):
             self.assertTrue(post.call_args.args[0].endswith('/api/v1/chat/identity/configure'))
 
     def test_form_renders_provider_and_never_returns_submitted_secret(self):
+        """
+        GIVEN a Claude connection with a new tunnel key.
+        WHEN an administrator opens the form and submits the credentials.
+        THEN the form identifies Claude, forwards the key to native storage, and never
+          echoes it.
+        """
         from console import chat_clients as ui
         app = FastAPI()
         add_audit_context(app)
@@ -265,6 +336,12 @@ class ClaudeConsoleTests(unittest.TestCase):
             self.assertEqual(store.save_client.call_args.args[0]['provider'], 'claude')
 
     def test_revoke_requires_admin_and_csrf_then_routes_to_selected_provider(self):
+        """
+        GIVEN revocation requests with missing or invalid session roles or CSRF values.
+        WHEN the requests reach the chat revocation endpoint.
+        THEN only a pipeline administrator with valid CSRF can revoke access for the
+          selected provider.
+        """
         app = FastAPI()
         app.include_router(router)
         connection = Mock()

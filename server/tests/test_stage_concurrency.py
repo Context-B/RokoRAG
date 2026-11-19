@@ -16,6 +16,11 @@ from tests.test_swarm_deploy import configuration
 
 class ConfigurationTests(unittest.TestCase):
     def test_independent_choices_and_validation(self):
+        """
+        GIVEN the stage concurrency fixtures used by this case.
+        WHEN validate() runs.
+        THEN result equals the expected value and ValueError is raised.
+        """
         with patch('builtins.input', side_effect=['3', '8', '9', '6', '']):
             result = configure({})
         self.assertEqual(result, {'PIPELINE_QUEUE_COUNT': '8', 'PARSING_CONCURRENCY': '6', 'EMBEDDING_CONCURRENCY': '1'})
@@ -27,6 +32,11 @@ class ConfigurationTests(unittest.TestCase):
             validate({'PARSING_CONCURRENCY': '3', 'PIPELINE_QUEUE_COUNT': '2'})
 
     def test_replica_layout_preserves_all_supported_totals(self):
+        """
+        GIVEN the stage concurrency fixtures used by this case.
+        WHEN replica_layout() runs.
+        THEN replica layout preserves all supported totals.
+        """
         for total in range(1, 65):
             replicas, workers = replica_layout(total)
             self.assertEqual(replicas * workers, total)
@@ -34,6 +44,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(replica_layout(10), (5, 2))
 
     def test_pipeline_limits_and_reduced_defaults(self):
+        """
+        GIVEN the stage concurrency fixtures used by this case.
+        WHEN validate() runs.
+        THEN pipeline limits and reduced defaults.
+        """
         for value in ('0', '3', '65', '-1', '4.5'):
             with self.assertRaises(ValueError):
                 validate({'PIPELINE_QUEUE_COUNT': value})
@@ -44,6 +59,11 @@ class ConfigurationTests(unittest.TestCase):
         validate(result)
 
     def test_render_sets_stage_limits_and_pipeline_replicas(self):
+        """
+        GIVEN the stage concurrency fixtures used by this case.
+        WHEN render() runs.
+        THEN render sets stage limits and pipeline replicas.
+        """
         config = configuration()
         config['settings'].update(PIPELINE_QUEUE_COUNT='8', PARSING_CONCURRENCY='6', EMBEDDING_CONCURRENCY='2')
         stack, _, _ = render(config)
@@ -64,6 +84,11 @@ class ConfigurationTests(unittest.TestCase):
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_requests_admitted_third_rejected_and_cancellation_releases_slot(self):
+        """
+        GIVEN the stage concurrency case configured with scope.
+        WHEN asyncio.create_task() runs.
+        THEN app.busy equals 2 and receive receives no calls.
+        """
         with patch.dict(os.environ, DOCLING_DEVICE='cpu', DOCLING_SERVE_ENG_LOC_NUM_WORKERS='2'), \
                 patch.dict(sys.modules, {'docling_serve.app': SimpleNamespace(create_app=lambda: None)}):
             Admission = runpy.run_path('deployment/docling/bounded_app.py')['Admission']

@@ -5,6 +5,12 @@ from console.services.litellm_navigation_service import open_litellm
 
 class ModelNavigationTests(unittest.TestCase):
     def test_models_open_in_console(self):
+        """
+        GIVEN the LiteLLM navigation fixtures used by this case.
+        WHEN open_litellm() runs.
+        THEN response.status_code equals 303 and response.headers['location'] equals
+          '/admin/ai?tab=models'.
+        """
         for mode in ('no_auth', 'local'):
             response = open_litellm(IdentityBootstrapState(status='complete', identity_mode=mode))
             self.assertEqual(response.status_code, 303)
@@ -12,4 +18,9 @@ class ModelNavigationTests(unittest.TestCase):
             self.assertNotIn('set-cookie', response.headers)
 
     def test_pending_setup_is_rejected(self):
+        """
+        GIVEN the LiteLLM navigation fixtures used by this case.
+        WHEN open_litellm() runs.
+        THEN pending setup is rejected.
+        """
         self.assertEqual(open_litellm(IdentityBootstrapState(status='pending')).status_code, 403)

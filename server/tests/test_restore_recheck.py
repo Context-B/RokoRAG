@@ -35,6 +35,11 @@ def fixture(tmp_path, monkeypatch):
 
 
 def test_old_record_rechecks_without_overwrite_and_ignores_jobs(fixture):
+    """
+    GIVEN the restore recheck fixtures used by this case.
+    WHEN path.read_text() runs.
+    THEN json.loads(path.read_text())['state'] equals 'completed' and all() is truthy.
+    """
     config, docker, path, record, wait = fixture
     recovery.recheck('settings', yes=True)
     assert json.loads(path.read_text())['state'] == 'completed'
@@ -46,6 +51,11 @@ def test_old_record_rechecks_without_overwrite_and_ignores_jobs(fixture):
 
 @pytest.mark.parametrize('database_failure', [True, False])
 def test_failed_checks_record_phase_and_stop_services(fixture, database_failure):
+    """
+    GIVEN restore recheck with the supplied database failure cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and saved['state'] equals 'failed'.
+    """
     config, docker, path, record, wait = fixture
     wait.side_effect = [ValueError('database unavailable')] if database_failure else [None, ValueError('console unavailable')]
     with pytest.raises(ValueError, match='Recheck failed'):
@@ -59,6 +69,11 @@ def test_failed_checks_record_phase_and_stop_services(fixture, database_failure)
 
 @pytest.mark.parametrize('field,value', [('installation_id', 'other'), ('image', 'other'), ('volume', 'other')])
 def test_mismatched_record_refused_before_changes(fixture, field, value):
+    """
+    GIVEN restore recheck with the supplied field, value cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and docker.run receives no calls.
+    """
     config, docker, path, record, wait = fixture
     record[field] = value; path.write_text(json.dumps(record))
     with pytest.raises(ValueError, match='does not match'):
@@ -67,6 +82,11 @@ def test_mismatched_record_refused_before_changes(fixture, field, value):
 
 
 def test_running_verifier_refused(fixture):
+    """
+    GIVEN the restore recheck fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and docker.run receives no calls.
+    """
     config, docker, path, record, wait = fixture
     docker.inspect.side_effect = lambda kind, name: {'CreatedAt': 'date'} if kind == 'volume' else {'State': {'Running': True}}
     with pytest.raises(ValueError, match='Verifier is running'):
@@ -75,6 +95,12 @@ def test_running_verifier_refused(fixture):
 
 
 def test_stopped_verifier_removed_only_after_matching_volume(fixture):
+    """
+    GIVEN the restore recheck case configured with original.
+    WHEN recovery.recheck() runs.
+    THEN docker.run receives the expected call and json.loads(path.read_text())['state']
+      equals 'completed'.
+    """
     config, docker, path, record, wait = fixture
     original = docker.inspect.side_effect
     def inspect(kind, name):

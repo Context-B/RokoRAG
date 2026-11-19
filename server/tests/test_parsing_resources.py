@@ -14,6 +14,11 @@ from tests.console_auth_fixtures import administrator_session
 
 class ParsingResourcesTests(unittest.TestCase):
     def test_reads_deployment_assignment_and_capacity(self):
+        """
+        GIVEN the parsing resources fixtures used by this case.
+        WHEN parsing_resources() runs.
+        THEN resources.gpu_uuid equals 'GPU-123' and resources.capacity equals 6.
+        """
         resources = parsing_resources({'ROKORAG_PARSING_GPU_UUID': 'GPU-123',
                                        'ROKORAG_PARSING_REPLICAS': '2',
                                        'ROKORAG_PARSING_WORKERS': '3'})
@@ -21,6 +26,11 @@ class ParsingResourcesTests(unittest.TestCase):
         self.assertEqual(resources.capacity, 6)
 
     def test_missing_and_invalid_deployment_values_are_errors(self):
+        """
+        GIVEN the parsing resources fixtures used by this case.
+        WHEN parsing_resources() runs.
+        THEN missing and invalid deployment values are errors.
+        """
         for values in ({},
                        {'ROKORAG_PARSING_GPU_UUID': '', 'ROKORAG_PARSING_REPLICAS': '0', 'ROKORAG_PARSING_WORKERS': '1'},
                        {'ROKORAG_PARSING_GPU_UUID': '', 'ROKORAG_PARSING_REPLICAS': '2', 'ROKORAG_PARSING_WORKERS': 'five'},
@@ -29,6 +39,12 @@ class ParsingResourcesTests(unittest.TestCase):
                 parsing_resources(values)
 
     def test_tab_shows_cpu_gpu_and_redeployment_guidance(self):
+        """
+        GIVEN CPU, GPU, and invalid parsing deployment configurations.
+        WHEN the administrator opens the parsing tab for each.
+        THEN the page shows the device and configured capacity with redeployment
+          guidance, or an error for missing settings.
+        """
         identity = MagicMock()
         identity.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
         with TestClient(app) as client, administrator_session(), patch('console.main.identity_bootstrap_service', return_value=identity):

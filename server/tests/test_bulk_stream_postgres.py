@@ -73,6 +73,12 @@ class BulkStreamPostgresTests(unittest.TestCase):
         asyncio.run(write(), loop_factory=asyncio.SelectorEventLoop if sys.platform == "win32" else None)
 
     def test_observed_pending_file_never_gets_an_absence_check(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with found and missing.
+        WHEN self.service.get() runs.
+        THEN self.service.get(self.job.job_id).discovered equals 1 and
+          self.service.get(self.job.job_id).completed equals 0.
+        """
         found = self.insert_document("found.py")
         missing = self.insert_document("gone.py")
         still_exists = self.insert_document("excluded.py")
@@ -93,6 +99,11 @@ class BulkStreamPostgresTests(unittest.TestCase):
         self.assertEqual(self.service.get(self.job.job_id).queued, 2)
 
     def test_repeated_preparation_preserves_observation_window_and_counts(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with prepared.
+        WHEN self.service.prepare_scan() runs.
+        THEN repeated preparation preserves observation window and counts.
+        """
         prepared = self.service.prepare_scan(self.job.job_id)
         self.observe(prepared, "test.py")
         self.assertEqual(self.service.prepare_scan(self.job.job_id)["scan_id"], prepared["scan_id"])
@@ -103,6 +114,11 @@ class BulkStreamPostgresTests(unittest.TestCase):
                 (self.job.job_id,)).fetchone()[0])
 
     def test_direct_completion_receipts_are_idempotent_across_deliveries(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with prepared and event.
+        WHEN self.service.get_message_result() runs.
+        THEN direct completion receipts are idempotent across deliveries.
+        """
         prepared = self.service.prepare_scan(self.job.job_id)
         from uuid import UUID
         event = self.service._task(self.job.job_id, 1, UUID(prepared["scan_id"]), self.root + "/a.txt",
@@ -119,6 +135,11 @@ class BulkStreamPostgresTests(unittest.TestCase):
         self.assertEqual(self.service.get(self.job.job_id).completed, 0)
 
     def test_direct_delete_reconciliation_cannot_mark_an_incomplete_scan_complete(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with prepared.
+        WHEN self.service.get() runs.
+        THEN direct delete reconciliation cannot mark an incomplete scan complete.
+        """
         prepared = self.service.prepare_scan(self.job.job_id)
         with patch("shared.rabbitmq.TaskPublisher"):
             self.service.check_scan_deletes({**prepared, "direct_submission": True, "discovered": 0})
@@ -128,6 +149,12 @@ class BulkStreamPostgresTests(unittest.TestCase):
         self.assertEqual(job.status, "preparing")
 
     def test_receipt_before_reconciliation_finishes_job_only_after_consumer_drain(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with prepared and path.
+        WHEN self.service.get() runs.
+        THEN self.service.get(self.job.job_id).status equals 'preparing' and
+          self.service.get(self.job.job_id).status equals 'completed'.
+        """
         from uuid import UUID
         prepared = self.service.prepare_scan(self.job.job_id)
         path = self.root + '/complete.txt'
@@ -143,6 +170,12 @@ class BulkStreamPostgresTests(unittest.TestCase):
         self.assertEqual(self.service.get(self.job.job_id).completed, 1)
 
     def test_cancelled_traversal_never_reconciles(self):
+        """
+        GIVEN the bulk stream PostgreSQL case configured with prepared.
+        WHEN self.service.get() runs.
+        THEN publisher.return_value.start_file_change receives no calls and job.status
+          equals 'cancelled'.
+        """
         prepared = self.service.prepare_scan(self.job.job_id)
         self.observe(prepared, self.root + '/pending.txt')
         self.service.cancel(self.job.job_id)

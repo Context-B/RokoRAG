@@ -20,6 +20,11 @@ from tests.test_swarm_deploy import configuration
 
 class RunnerTests(unittest.TestCase):
     def test_skip_defer_and_cancel_stop_without_running_later_steps(self):
+        """
+        GIVEN the deployment workflow case configured with calls.
+        WHEN run() runs.
+        THEN calls equals ['observe'] and result.outcome equals Outcome.CANCELLED.
+        """
         calls = []
         result = run([
             Step('skip', lambda: calls.append('skip'), lambda: when(False)),
@@ -34,18 +39,33 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.steps[1][1], Outcome.DEFERRED)
 
     def test_missing_observations_cannot_silently_skip_real_execution(self):
+        """
+        GIVEN the deployment workflow case configured with action.
+        WHEN run() runs.
+        THEN missing observations cannot silently skip real execution.
+        """
         action = Mock()
         with self.assertRaisesRegex(WorkflowError, 'Required observations are unavailable'):
             run([Step('services', action, lambda: when(None))])
         action.assert_not_called()
 
     def test_preview_never_applies_mutations(self):
+        """
+        GIVEN the deployment workflow case configured with change.
+        WHEN run() runs.
+        THEN preview never applies mutations.
+        """
         change = Mock()
         result = run([Step('change', change, mutates=True)], preview=True)
         change.assert_not_called()
         self.assertEqual(result.steps, (('change', Outcome.DEFERRED),))
 
     def test_failure_has_step_and_remedy_but_not_invalid_json_content(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN run() runs.
+        THEN failure has step and remedy but not invalid JSON content.
+        """
         def broken():
             raise json.JSONDecodeError('secret token value', 'secret token value', 0)
         with self.assertRaises(WorkflowError) as error:
@@ -128,6 +148,11 @@ class DeploymentPaths(unittest.TestCase):
         return result
 
     def test_all_running_compose_services_are_conflicts(self):
+        """
+        GIVEN the deployment workflow case configured with original and services.
+        WHEN self.execute() runs.
+        THEN all running compose services are conflicts.
+        """
         original = self.engine.run.side_effect
         services = ['old-infrastructure']
         def docker(*args, **kwargs):
@@ -142,6 +167,11 @@ class DeploymentPaths(unittest.TestCase):
             self.execute()
 
     def test_setup_update_repair_follow_dependencies_and_verify_before_record(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN self.execute() equals 0 and names.index() is less than names.index().
+        """
         for operation in ('setup', 'update', 'repair'):
             with self.subTest(operation=operation):
                 self.events.clear()
@@ -158,6 +188,11 @@ class DeploymentPaths(unittest.TestCase):
                 self.assertLess(groups.index(['rabbitmq', 'keycloak', 'fastembed', 'docling', 'docling-model-worker']), groups.index(['litellm', 'oauth2-proxy', 'signoz-authz']))
 
     def test_unchanged_deployment_still_verifies_without_restarting_services(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN self.execute() equals 0 and self.ops.deploy_subset receives no calls.
+        """
         self.ops.unchanged.return_value = True
         self.assertEqual(self.execute(), 0)
         self.ops.deploy_subset.assert_not_called()
@@ -167,12 +202,22 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.cleanup_replaced_containers.assert_called_once()
 
     def test_live_drift_restores_services_even_when_saved_definition_matches(self):
+        """
+        GIVEN the deployment workflow scenario where saved definition matches.
+        WHEN self.execute() runs.
+        THEN live drift restores services even when saved definition matches.
+        """
         self.ops.unchanged.return_value = True
         self.ops.live_service_drift.return_value = ['console']
         self.assertEqual(self.execute(), 0)
         self.ops.deploy_subset.assert_called()
 
     def test_declining_preparation_never_creates_engine_or_writes_settings(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN declining preparation never creates engine or writes settings.
+        """
         self.ops.confirm_continue.return_value = False
         self.assertEqual(self.execute(), 0)
         self.ops.Docker.assert_not_called()
@@ -180,6 +225,11 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.build_images.assert_not_called()
 
     def test_declining_cutover_keeps_prepared_resources_and_running_services(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN declining cutover keeps prepared resources and running services.
+        """
         self.ops.confirm_continue.side_effect = [True, True, False]
         self.assertEqual(self.execute(), 0)
         self.ops.build_images.assert_called_once()
@@ -188,6 +238,11 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.cleanup_replaced_containers.assert_not_called()
 
     def test_preview_never_probes_or_mutates_engine_and_only_writes_preview(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN preview never probes or mutates engine and only writes preview.
+        """
         self.assertEqual(self.execute('plan'), 0)
         self.engine.run.assert_not_called()
         self.ops.build_images.assert_not_called()
@@ -198,6 +253,11 @@ class DeploymentPaths(unittest.TestCase):
         self.assertEqual(self.ops.write_json.call_args.args[0].name, 'state.preview.json')
 
     def test_failed_job_stops_consumers_and_rerun_rechecks_engine(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN failed job stops consumers and rerun rechecks engine.
+        """
         self.ops.run_job.side_effect = swarm.DeploymentError('migration failed')
         with self.assertRaisesRegex(WorkflowError, 'database: migration failed'):
             self.execute()
@@ -209,12 +269,22 @@ class DeploymentPaths(unittest.TestCase):
         self.assertEqual(len(probes), 2)
 
     def test_monitoring_is_optional_and_schema_precedes_signoz(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN monitoring is optional and schema precedes signoz.
+        """
         self.config['observability'] = True
         self.assertEqual(self.execute(), 0)
         jobs = [args[3] for name, args in self.events if name == 'run_job']
         self.assertEqual(jobs, ['one-time-db-migrate', 'one-time-clickhouse-user-scripts', 'one-time-signoz-schema-migrator'])
 
     def test_failed_verification_never_records_success_or_cleans_up(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN failed verification never records success or cleans up.
+        """
         self.ops.verify_native.side_effect = swarm.DeploymentError('Native unavailable')
         with self.assertRaisesRegex(WorkflowError, 'verification: Native unavailable'):
             self.execute()
@@ -222,6 +292,11 @@ class DeploymentPaths(unittest.TestCase):
         self.ops.cleanup_replaced_containers.assert_not_called()
 
     def test_gpu_execution_checks_precede_resource_preparation(self):
+        """
+        GIVEN the deployment workflow fixtures used by this case.
+        WHEN self.execute() runs.
+        THEN self.execute() equals 0 and len() equals 2.
+        """
         self.config['settings']['FASTEMBED_GPU_UUID'] = 'gpu-embedding'
         self.config['settings']['DOCLING_GPU_UUID'] = 'gpu-parsing'
         self.stack['services'].update(fastembed={'image': 'embedding'}, docling={'image': 'parsing'})

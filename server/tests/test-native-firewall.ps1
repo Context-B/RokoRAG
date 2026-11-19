@@ -1,3 +1,5 @@
+# Exercise firewall and monitoring setup with mocked Windows commands to verify
+# rules, task registration, and operator choices.
 # Mocked Windows operations: does not change firewall rules, tasks or containers.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

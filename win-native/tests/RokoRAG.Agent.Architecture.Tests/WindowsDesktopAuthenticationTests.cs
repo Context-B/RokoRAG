@@ -18,6 +18,7 @@ public sealed class WindowsDesktopAuthenticationTests
         public DateTimeOffset Now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
     }
+    // Sessions expire revoke and separate stores.
     [Fact]
     public void SessionsExpireRevokeAndSeparateStores()
     {
@@ -44,6 +45,7 @@ public sealed class WindowsDesktopAuthenticationTests
             Assert.Equal(identity.User, lease.User);
         });
     }
+    // Invalid endpoint configuration rejected.
     [Fact]
     public void InvalidEndpointConfigurationRejected()
     {
@@ -51,6 +53,7 @@ public sealed class WindowsDesktopAuthenticationTests
             new("http://host/auth/windows/token", "0.0.0.0", 17443, @"C:\cert.pem", @"C:\key.pem")));
     }
 
+    // Pairing gate and disposal invalidate session authorization.
     [Fact]
     public async Task PairingGateAndDisposalInvalidateSessionAuthorization()
     {

@@ -13,6 +13,8 @@ function setup(clipboard = true) {
     navigator: clipboard ? {clipboard: {writeText: async text => copied.push(text)}} : {}});
   return {handlers, copied, document, window};
 }
+// Trim visible token inputs while preserving the exact content of passwords and
+// hidden fields.
 test('pasted tokens trim surrounding whitespace but passwords and hidden tokens do not', () => {
   const {handlers} = setup();
   for (const name of ['api_key', 'client_secret', 'managedSecret', 'secret', 'code', 'tunnel_id']) {
@@ -27,6 +29,8 @@ test('pasted tokens trim surrounding whitespace but passwords and hidden tokens 
   }
 });
 for (const available of [true, false]) {
+  // Exercise both the browser clipboard API and its fallback for the same copy
+  // control.
   test(`copy button supports clipboard available=${available}`, async () => {
     const {handlers, copied} = setup(available);
     const status = {}, group = {querySelector: name => name === '[data-copy-status]' ? status : null,
@@ -40,6 +44,7 @@ for (const available of [true, false]) {
     }
   });
 }
+// Keep the current text selection stable as status information refreshes.
 test('status polling preserves selected values', () => {
   const {handlers, window} = setup();
   window.getSelection = () => ({isCollapsed: false, anchorNode: {}});

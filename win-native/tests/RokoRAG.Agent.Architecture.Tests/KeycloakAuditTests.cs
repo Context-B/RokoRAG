@@ -9,6 +9,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class KeycloakAuditTests
 {
+    // Source time identity and readable explanation survive recording.
     [Theory]
     [InlineData("LOGIN", "succeeded", "successful sign-in")]
     [InlineData("LOGIN_ERROR", "failed", "does not establish the identity")]
@@ -36,6 +37,7 @@ public sealed class KeycloakAuditTests
         Assert.Contains("controller-id", json);
     }
 
+    // Grpc acknowledges source only after recording and rejects invalid source.
     [Fact]
     public async Task GrpcAcknowledgesSourceOnlyAfterRecordingAndRejectsInvalidSource()
     {

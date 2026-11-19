@@ -44,6 +44,11 @@ class DeletionReconciliationAcceptanceTests(unittest.TestCase):
                 )
 
     def test_completed_full_scan_deletes_missing_document_and_cascades_chunks(self) -> None:
+        """
+        GIVEN the deletion reconciliation case configured with request and delete paths.
+        WHEN cursor.execute() runs.
+        THEN completed full scan deletes missing document and cascades chunks.
+        """
         request = Request(
             f"{self.api_url}/indexing/update-index",
             data=b"",

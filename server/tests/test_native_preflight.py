@@ -11,6 +11,11 @@ from shared.native_enrollment import EnrollmentError
 
 class NativePreflightTests(unittest.TestCase):
     def test_registry_gateway_pulls_missing_version_and_reuses_cached_version(self):
+        """
+        GIVEN the native preflight fixtures used by this case.
+        WHEN check_gateway() runs.
+        THEN pulls equals the expected value and any() is false.
+        """
         for cached in (False, True):
             with self.subTest(cached=cached), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
@@ -33,6 +38,11 @@ class NativePreflightTests(unittest.TestCase):
                 self.assertFalse(any(c.args[0] == 'image' for c in docker.run.call_args_list))
 
     def test_gateway_loads_missing_reference_without_requiring_build_image_id(self):
+        """
+        GIVEN the native preflight fixtures used by this case.
+        WHEN check_gateway() runs.
+        THEN gateway loads missing reference without requiring build image ID.
+        """
         for loaded_id in ('different-store-id', None):
             with self.subTest(loaded_id=loaded_id), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
@@ -63,6 +73,11 @@ class NativePreflightTests(unittest.TestCase):
                     self.assertEqual(docker.run.call_count, 1)
 
     def test_partial_bundle_pulls_unbundled_gateway_without_bootstrap_archive(self):
+        """
+        GIVEN the native preflight fixtures used by this case.
+        WHEN check_gateway() runs.
+        THEN docker.run receives the expected call and any() is false.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             template = path / 'deployment/swarm/stack.template.json'
@@ -83,6 +98,11 @@ class NativePreflightTests(unittest.TestCase):
             self.assertFalse(any(call.args[:2] == ('image', 'load') for call in docker.run.call_args_list))
 
     def test_gateway_startup_failure_is_not_reported_as_native_dns_failure(self):
+        """
+        GIVEN the native preflight fixtures used by this case.
+        WHEN check_gateway() runs.
+        THEN gateway startup failure is not reported as native dns failure.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             for name in ('client.pem', 'key.pem'):
@@ -105,12 +125,22 @@ class NativePreflightTests(unittest.TestCase):
             self.assertEqual(docker.run.call_args_list[-1].args[:2], ('network', 'rm'))
 
     def test_probe_runs_before_images_and_deployment(self):
+        """
+        GIVEN the native preflight case configured with steps.
+        WHEN steps.index() runs.
+        THEN probe runs before images and deployment.
+        """
         steps = [step.key for step in DeploymentWorkflow(SimpleNamespace(), Mock()).steps()]
         self.assertLess(steps.index('Native enrollment'), steps.index('Native container connectivity'))
         for name in ('processing choices', 'images', 'resources', 'consumers'):
             self.assertLess(steps.index('Native container connectivity'), steps.index(name))
 
     def test_network_failure_stops_and_cleans_up_without_leaking_credentials(self):
+        """
+        GIVEN the native preflight fixtures used by this case.
+        WHEN str() runs.
+        THEN network failure stops and cleans up without leaking credentials.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / 'deployment/swarm/bin/linux-amd64/secret-entrypoint'

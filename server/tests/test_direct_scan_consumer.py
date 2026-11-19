@@ -51,6 +51,11 @@ def source_of(count):
 
 class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_retry_override_reaches_each_file_task(self):
+        """
+        GIVEN the direct scan consumer case configured with accepted.
+        WHEN request() runs.
+        THEN len() equals 3 and all() is true.
+        """
         accepted=[]
         async def submit(client,event): accepted.append(event)
         payload={**request(),'retry_incomplete':True}
@@ -59,6 +64,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(event['retry_incomplete'] and not event['force_reindex'] for event in accepted))
 
     async def test_submissions_do_not_wait_for_observation_writer_or_processing(self):
+        """
+        GIVEN the direct scan consumer case configured with store and accepted.
+        WHEN request() runs.
+        THEN store.saved['complete'] is false and store.saved['count'] equals 0.
+        """
         store = MemoryStore()
         store.writer_gate = asyncio.Event()
         accepted = []
@@ -79,6 +89,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def test_failed_checkpoint_replays_stable_message_ids(self):
+        """
+        GIVEN the direct scan consumer case configured with store and events.
+        WHEN request() runs.
+        THEN store.saved['complete'] is false and len() equals 150.
+        """
         store = MemoryStore()
         store.fail_checkpoint = True
         events = {}
@@ -97,6 +112,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(store.observed), 150)
 
     async def test_out_of_order_acceptances_never_skip_the_checkpoint_gap(self):
+        """
+        GIVEN the direct scan consumer case configured with store and first.
+        WHEN request() runs.
+        THEN store.saved['count'] equals 0 and store.saved['count'] equals 5.
+        """
         store = MemoryStore()
         first = asyncio.Event()
         later = asyncio.Event()
@@ -118,6 +138,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def test_backpressure_bounds_records_and_cancellation_does_not_complete(self):
+        """
+        GIVEN the direct scan consumer case configured with store and seen.
+        WHEN request() runs.
+        THEN backpressure bounds records and cancellation does not complete.
+        """
         store = MemoryStore()
         seen = []
         async def source(request, cursor):
@@ -136,6 +161,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(store.saved["complete"])
 
     async def test_abrupt_native_stream_does_not_mark_traversal_complete(self):
+        """
+        GIVEN the direct scan consumer case configured with store.
+        WHEN request() runs.
+        THEN abrupt native stream does not mark traversal complete.
+        """
         store = MemoryStore()
         async def broken(request, cursor):
             async for record in source_of(2)(request, cursor):
@@ -149,6 +179,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(store.saved["complete"])
 
     async def test_byte_budget_also_bounds_a_blocked_observation_writer(self):
+        """
+        GIVEN the direct scan consumer case configured with store and produced.
+        WHEN request() runs.
+        THEN produced is at most 5 and store.saved['complete'] is false.
+        """
         store = MemoryStore()
         store.writer_gate = asyncio.Event()
         produced = 0
@@ -170,6 +205,11 @@ class DirectConsumerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def test_recovery_after_acceptance_or_observation_response_is_lost(self):
+        """
+        GIVEN the direct scan consumer fixtures used by this case.
+        WHEN request() runs.
+        THEN recovery after acceptance or observation response is lost.
+        """
         for failure in ("acceptance", "observation"):
             with self.subTest(failure=failure):
                 payload, store, accepted = request(), MemoryStore(), set()

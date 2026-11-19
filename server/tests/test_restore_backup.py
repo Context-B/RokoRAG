@@ -20,6 +20,11 @@ def archive(path, extra=None):
 
 
 def test_physical_archive_compatibility_and_budget(tmp_path):
+    """
+    GIVEN the restore backup case configured with path.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     path = tmp_path / 'database.tar'; archive(path)
     validate_archive(path, '18', 1024)
     with pytest.raises(ValueError, match='version'):
@@ -31,6 +36,11 @@ def test_physical_archive_compatibility_and_budget(tmp_path):
 @pytest.mark.parametrize('name,kind', [('../outside', tarfile.REGTYPE),
     ('PG_VERSION', tarfile.REGTYPE), ('link', tarfile.SYMTYPE), ('device', tarfile.CHRTYPE)])
 def test_unsafe_database_archives_rejected(tmp_path, name, kind):
+    """
+    GIVEN restore backup with the supplied name, kind cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     path = tmp_path / 'database.tar'
     member = tarfile.TarInfo(name); member.type = kind; member.linkname = '/etc/passwd'
     archive(path, member)
@@ -39,12 +49,22 @@ def test_unsafe_database_archives_rejected(tmp_path, name, kind):
 
 
 def test_running_stack_blocks_recovery():
+    """
+    GIVEN the restore backup case configured with docker.
+    WHEN pytest.raises() runs.
+    THEN running stack blocks recovery.
+    """
     docker = Mock(); docker.run.return_value = 'service-id'
     with pytest.raises(ValueError, match='Stop/remove'):
         require_offline(docker, {'stack': 'fixture'})
 
 
 def test_replica_counts_preserved_and_global_services_rejected():
+    """
+    GIVEN the restore backup case configured with docker and services.
+    WHEN service_replicas() runs.
+    THEN replica counts preserved and global services rejected.
+    """
     import json
     from scripts.restore_backup import service_replicas, scale
     docker = Mock()
@@ -65,6 +85,11 @@ def test_replica_counts_preserved_and_global_services_rejected():
 
 
 def test_running_volume_consumer_prevents_replacement(monkeypatch):
+    """
+    GIVEN the restore backup case configured with docker.
+    WHEN pytest.raises() runs.
+    THEN running volume consumer prevents replacement.
+    """
     import scripts.restore_backup as recovery
     docker = Mock()
     docker.run.side_effect = lambda *args: 'container' if args[-1] == 'volume=database' else ''

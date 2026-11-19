@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Check privileged Linux setup orchestration with mocked engine and deployment
+# commands.
 # Root-only mocked Linux orchestration: no actual package/service/Docker changes.
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run this mocked test as root.' >&2; exit 1; }
@@ -69,11 +71,13 @@ grep -q 'scripts.deploy\|scripts/deploy.py install' "$SETUP_TEST_LOG"
 grep -q -- '--pairing-token /path with spaces/token' "$SETUP_TEST_LOG"
 [[ $(stat -c '%u:%g:%a' "$SETUP_TEST_STATE") == 0:0:700 ]]
 ! grep -q wrong "$SETUP_TEST_LOG"
+# Preserve deployment failure and suppress the setup completion message.
 export SETUP_TEST_DEPLOY_EXIT=7
 result=0
 ( setup_main debian -- --yes ) > "$fixture/output" 2>&1 || result=$?
 [[ $result == 7 ]]
 ! grep -q 'setup complete' "$fixture/output"
+# A successful deployment still requires successful Console verification.
 export SETUP_TEST_DEPLOY_EXIT=0 SETUP_TEST_VERIFY_EXIT=8
 result=0
 ( setup_main debian -- --yes ) > "$fixture/output" 2>&1 || result=$?

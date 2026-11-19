@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Check argument forwarding, exit status propagation, and prerequisite-only behavior
+# in Unix setup.
 # Mocked orchestration tests: no downloads, sudo, Docker, or package installs.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,9 +37,11 @@ export HOME="$fixture/home"
 mkdir -p "$HOME/.docker/cli-plugins"
 # Avoid writing links to a real Homebrew installation.
 touch "$HOME/.docker/cli-plugins/docker-compose"
+# Preserve the token path as one argument and use the two-machine topology.
 ( setup_main mac -- --pairing-token '/path with spaces/token' )
 grep -qx '/path with spaces/token' "$SETUP_TEST_LOG"
 grep -qx 'two-machine' "$SETUP_TEST_LOG"
+# Return the underlying deployment error to the macOS caller.
 export SETUP_TEST_EXIT=7
 set +e
 ( set -e; setup_main mac -- --yes )
@@ -45,6 +49,7 @@ code=$?
 set -e
 [[ $code == 7 ]] || { echo "Lost deployment exit status: $code"; exit 1; }
 rm "$SETUP_TEST_LOG"
+# Prerequisite-only mode must stop before deployment.
 ( setup_main mac --prerequisites-only )
 if grep -q scripts/deploy.py "$SETUP_TEST_LOG"; then echo 'Prerequisite-only invoked deployment'; exit 1; fi
 echo 'Mocked shell setup tests passed.'

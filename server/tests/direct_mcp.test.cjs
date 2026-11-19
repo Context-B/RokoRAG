@@ -31,6 +31,8 @@ function harness() {
     poll: () => timer(), fail: () => { fetchError = true; }, get clipboard() { return clipboard; }};
 }
 
+// Signal that a save is needed only while the current form differs from persisted
+// settings.
 test('Save becomes primary only while settings differ from the saved values', () => {
   const h = harness();
   assert.equal(h.save.disabled, true);
@@ -44,6 +46,8 @@ test('Save becomes primary only while settings differ from the saved values', ()
   assert.equal(h.classes.has('bg-blue-700'), false);
 });
 
+// Protect unsaved settings and approval input from polling, and stop trusting status
+// when it is unavailable.
 test('status polling preserves edits and approval code, and fails closed when unavailable', async () => {
   const h = harness();
   h.form.values.name = 'unsaved name';
@@ -70,6 +74,8 @@ test('status polling preserves edits and approval code, and fails closed when un
   assert.equal(h.approve.disabled, true);
 });
 
+// Copy the advertised endpoint without surrounding page text and tear down polling
+// when the page is left.
 test('copy uses only the endpoint text; polling stops after navigating away', async () => {
   const h = harness();
   await h.copy.listeners.click();

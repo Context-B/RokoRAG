@@ -8,11 +8,22 @@ from mcp_service.tunnel_diagnostics import MARKER, TunnelDiagnostics, redact
 
 
 def test_preserves_actionable_errors_and_long_identifiers():
+    """
+    GIVEN the tunnel diagnostics case configured with text.
+    WHEN redact() runs.
+    THEN preserves actionable errors and long identifiers.
+    """
     text = 'status=400 code=invalid_target request_id=' + 'a' * 64 + ' resource=https://example.test/mcp error_description="Resource not allowed"'
     assert redact(text, 'runtime-key') == text
 
 
 def test_masks_credentials_without_losing_error_fields():
+    """
+    GIVEN the tunnel diagnostics case configured with text.
+    WHEN redact() runs.
+    THEN the expected value is truthy and 'status=401 error=invalid_token' appears in
+      result.
+    """
     text = 'api_key="short" access_token=abc status=401 error=invalid_token key=runtime-key'
     result = redact(text, 'runtime-key')
     assert 'short' not in result and 'abc' not in result and 'runtime-key' not in result
@@ -24,6 +35,12 @@ def test_masks_credentials_without_losing_error_fields():
 
 
 def test_drains_output_bounds_history_and_discards_oversized_lines():
+    """
+    GIVEN the tunnel diagnostics case configured with reader.
+    WHEN reader.is_alive() runs.
+    THEN reader.is_alive() is false or empty and 'Oversized output line omitted' appears
+      in output.snapshot().
+    """
     output = TunnelDiagnostics()
     data = b'x' * 9000 + b'\n' + b'error=invalid_target\n'
     reader = output.capture(io.BytesIO(data), '')
@@ -38,6 +55,11 @@ def test_drains_output_bounds_history_and_discards_oversized_lines():
 
 
 def test_failure_output_survives_child_removal_and_is_html_escaped():
+    """
+    GIVEN the tunnel diagnostics case configured with store and manager.
+    WHEN render() runs.
+    THEN failure output survives child removal and is html escaped.
+    """
     store = Mock()
     manager = Manager(store, Mock())
     output = TunnelDiagnostics()
@@ -57,6 +79,11 @@ def test_failure_output_survives_child_removal_and_is_html_escaped():
 
 
 def test_controlplane_auth_failure_overrides_ready_and_successful_diagnostics():
+    """
+    GIVEN the tunnel diagnostics case configured with store and manager.
+    WHEN render() runs.
+    THEN args.args[1] equals 'failed' and 'Cloudflare rejected' appears in args.args[2].
+    """
     store = Mock()
     manager = Manager(store, Mock())
     output = TunnelDiagnostics()
@@ -83,6 +110,12 @@ def test_controlplane_auth_failure_overrides_ready_and_successful_diagnostics():
 
 
 def test_local_oauth_challenges_do_not_poison_cloudflare_status():
+    """
+    GIVEN the tunnel diagnostics fixtures used by this case.
+    WHEN output.cloudflare_authentication_failure() runs.
+    THEN output.cloudflare_authentication_failure() is false or empty and
+      output.cloudflare_authentication_failure() is truthy.
+    """
     output = TunnelDiagnostics()
     output.add('component=oauth status_code=401')
     assert not output.cloudflare_authentication_failure()

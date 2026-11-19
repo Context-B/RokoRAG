@@ -21,6 +21,11 @@ DEFAULTS = dict(mode='native_single_user', issuer='https://openai.example.test',
 
 class RuntimeTests(unittest.TestCase):
     def test_saved_row_is_authoritative_and_pending_deleted_disabled_are_closed(self):
+        """
+        GIVEN the Claude runtime case configured with connection.
+        WHEN resolve() runs.
+        THEN saved row is authoritative and pending deleted disabled are closed.
+        """
         connection = Mock()
         for row, enabled, expected in [(None, True, ''),
                 ((uuid4(), 1, True, ''), True, ''),
@@ -37,6 +42,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(DEFAULTS['claude']['issuer'], 'https://legacy.example.test')
 
     def test_missing_corrupt_expired_and_disabled_snapshots_fail_closed(self):
+        """
+        GIVEN the Claude runtime fixtures used by this case.
+        WHEN read_origin() runs.
+        THEN read_origin() equals '' and read_origin() equals ORIGIN.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'runtime.json'
             self.assertEqual(read_origin(path), '')
@@ -53,6 +63,11 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(read_origin(path), '')
 
     def test_ack_failure_retry_restart_and_configuration_race(self):
+        """
+        GIVEN the Claude runtime case configured with boot.
+        WHEN read_origin() runs.
+        THEN read_origin() equals '' and recovery.synchronize() is true.
+        """
         boot = uuid4()
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'runtime.json'
@@ -92,6 +107,11 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(read_origin(path), '')
 
     def test_supervisor_replaces_only_child_on_origin_change_and_stops_on_expiry(self):
+        """
+        GIVEN the Claude runtime case configured with process.
+        WHEN Supervisor() runs.
+        THEN supervisor replaces only child on origin change and stops on expiry.
+        """
         from mcp_service.claude_supervisor import Supervisor
         process = Mock()
         process.poll.return_value = None
@@ -113,6 +133,11 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(process.terminate.call_count, 2)
 
     def test_unacknowledged_backend_oauth_never_reaches_native(self):
+        """
+        GIVEN the Claude runtime case configured with app.
+        WHEN client.post() runs.
+        THEN status_code equals 503 and exchange receives no calls.
+        """
         from fastapi import FastAPI
         from starlette.testclient import TestClient
         from app.api.routes.chat_oauth import router

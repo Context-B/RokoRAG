@@ -12,6 +12,7 @@ function setup(nodes = {}) {
   return context;
 }
 
+// Verify boundary and display behavior for both known and unknown embedding limits.
 test('strict threshold, shorthand, unknown limits and hidden advisory', () => {
   const ui = setup(), warning = {};
   for (const [limit, target, visible] of [[479,400,true], [480,400,false], [508,400,false], [300,400,true], [8192,8000,true]]) {
@@ -26,6 +27,8 @@ test('strict threshold, shorthand, unknown limits and hidden advisory', () => {
   assert.equal(warning.hidden, true);
 });
 
+// Ignore local capacity data that arrives after the selection that requested it has
+// changed.
 test('local late response cannot overwrite a newly selected model', async () => {
   const first = {dataset: {}}, second = {dataset: {limitRequested: 'true', tokenLimit: '480'}};
   const model = {value: 'first', selectedOptions: [first]};
@@ -45,6 +48,7 @@ test('local late response cannot overwrite a newly selected model', async () => 
   assert.equal(first.dataset.tokenLimit, 100);
 });
 
+// Keep capacity diagnostics separate from applying an embedding model.
 test('local failure is advisory and has no Apply side effects', async () => {
   const model = {value:'model', selectedOptions:[{dataset:{}}]}, warning = {};
   const apply = {disabled:false};

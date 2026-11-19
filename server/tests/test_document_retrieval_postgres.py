@@ -22,6 +22,12 @@ from shared.document_retrieval import DocumentGetInput
 @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class RetrievalPostgresTests(unittest.TestCase):
     def test_migration_paging_and_invalidated_cursors(self):
+        """
+        GIVEN the document retrieval PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+        THEN conninfo_to_dict(url)['dbname'].startswith() is true and
+          result.ocr_requested is absent.
+        """
         url = os.environ['PIPELINE_TEST_DATABASE_URL']
         self.assertTrue(conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'))
         doc, folder, generation = uuid4(), uuid4(), uuid4()

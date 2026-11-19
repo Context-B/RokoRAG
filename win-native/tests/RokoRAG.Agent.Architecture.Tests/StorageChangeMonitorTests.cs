@@ -8,6 +8,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class StorageChangeMonitorTests
 {
+    // Streams lightweight file change with stable source identity.
     [Fact]
     public async Task Streams_lightweight_file_change_with_stable_source_identity()
     {
@@ -45,6 +46,7 @@ public sealed class StorageChangeMonitorTests
         finally { Directory.Delete(root, true); }
     }
 
+    // Inactive source cannot be watched.
     [Fact]
     public async Task Inactive_source_cannot_be_watched()
     {

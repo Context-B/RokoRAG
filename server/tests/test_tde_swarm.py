@@ -13,6 +13,11 @@ from scripts.deployment import docker_operations as ops, tde
 
 
 def test_binary_secret_is_stored_unchanged_and_reused():
+    """
+    GIVEN the tde swarm case configured with keyring and docker.
+    WHEN ops.provision_secrets() runs.
+    THEN binary secret is stored unchanged and reused.
+    """
     keyring = bytes(range(256))
     config = {'stack': 'fixture', 'secrets': {}}
     docker = Mock()
@@ -28,6 +33,11 @@ def test_binary_secret_is_stored_unchanged_and_reused():
 
 @pytest.mark.skipif(os.environ.get('RUN_TDE_BACKUP_TEST') != '1', reason='Opt-in isolated Swarm acceptance')
 def test_ram_key_swarm_start_migrate_and_restart():
+    """
+    GIVEN the tde swarm case configured with name and root.
+    WHEN subprocess.run() runs.
+    THEN sql() equals 'UTF8' and sql() equals '4'.
+    """
     name = 'tde-proof-' + uuid4().hex[:12]
     root = Path(__file__).resolve().parents[1]
     image = json.loads((root / 'deployment/swarm/stack.template.json').read_text())['services']['postgres']['image']

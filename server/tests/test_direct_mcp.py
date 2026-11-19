@@ -39,11 +39,21 @@ def approved(**kwargs):
     'https://example.com/callback#fragment', 'https://example.com:bad/callback',
     'https://example.com:65536/callback', 'https://example.com/white space'])
 def test_callback_rejects_unsafe_addresses(url):
+    """
+    GIVEN direct MCP with the supplied URL cases.
+    WHEN pytest.raises() runs.
+    THEN callback rejects unsafe addresses.
+    """
     with pytest.raises(ValueError):
         direct.callback(url)
 
 
 def test_loopback_port_exception_is_explicit_and_limited():
+    """
+    GIVEN the direct MCP case configured with original.
+    WHEN direct.callback_matches() runs.
+    THEN loopback port exception is explicit and limited.
+    """
     original = 'http://127.0.0.1:4000/callback'
     assert direct.callback_matches(original, original)
     assert not direct.callback_matches(original, 'http://127.0.0.1:5000/callback')
@@ -55,6 +65,11 @@ def test_loopback_port_exception_is_explicit_and_limited():
 
 
 def test_registration_store_rejects_ambiguous_callbacks_and_concurrent_edits():
+    """
+    GIVEN the direct MCP case configured with store and first.
+    WHEN pytest.raises() runs.
+    THEN registration store rejects ambiguous callbacks and concurrent edits.
+    """
     store = direct.DirectMcpStore('unused')
     store.query = Mock(return_value=[{'revision': 2}])
     first = approved()
@@ -70,6 +85,12 @@ def test_registration_store_rejects_ambiguous_callbacks_and_concurrent_edits():
 
 
 def test_lease_expiry_revision_and_disable_fail_closed(tmp_path, monkeypatch):
+    """
+    GIVEN the direct MCP case configured with path.
+    WHEN direct.read_lease() runs.
+    THEN direct.read_lease()['origin'] equals ORIGIN and direct.active_configuration()
+      equals state.
+    """
     monkeypatch.setenv('ROKORAG_DATABASE_URL', 'unused')
     path = tmp_path / 'direct.json'
     monkeypatch.setenv('ROKORAG_DIRECT_RUNTIME_FILE', str(path))
@@ -95,6 +116,11 @@ def test_lease_expiry_revision_and_disable_fail_closed(tmp_path, monkeypatch):
 @pytest.mark.parametrize('lease,backend,status', [({}, None, 503), ({'origin': ''}, None, 404),
     ({'origin': ORIGIN}, 404, 404), ({'origin': ORIGIN}, 503, 503), ({'origin': ORIGIN}, 200, 204)])
 def test_every_direct_route_requires_live_acknowledgement(lease, backend, status):
+    """
+    GIVEN direct MCP with the supplied lease, backend, status cases.
+    WHEN client.get() runs.
+    THEN every direct route requires live acknowledgement.
+    """
     settings = SimpleNamespace(issuer=ORIGIN, backend_url='http://backend')
     async def inner(scope, receive, send):
         if scope['type'] == 'lifespan':
@@ -116,6 +142,11 @@ def test_every_direct_route_requires_live_acknowledgement(lease, backend, status
 
 
 def test_authorization_response_only_returns_to_approved_callback():
+    """
+    GIVEN the direct MCP case configured with item.
+    WHEN authorization_response() runs.
+    THEN authorization response only returns to approved callback.
+    """
     item = approved()
     response = dict(status=302, text='', contentType='text/plain', location=item['redirectUris'][0] + '?code=test&state=test')
     assert authorization_response(response, ORIGIN, direct.approved_callbacks([item])).status_code == 302
@@ -130,6 +161,11 @@ def test_authorization_response_only_returns_to_approved_callback():
 
 
 def test_render_uses_only_existing_https_gateway_and_separate_provider(tmp_path):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN render() runs.
+    THEN render uses only existing HTTPS gateway and separate provider.
+    """
     config = configuration()
     config.update(native_agent=True, ingress=profile())
     config['settings'].update(MCP_ENABLED='true', ROKORAG_CHAT_LOCAL_PORT='7447', ROKORAG_CLAUDE_LOCAL_PORT='7448')
@@ -152,6 +188,12 @@ def test_render_uses_only_existing_https_gateway_and_separate_provider(tmp_path)
 
 
 def test_direct_citations_use_own_origin_and_require_active_endpoint(monkeypatch):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN citation_origin() runs.
+    THEN citation_origin() equals ORIGIN and citation_origin() equals
+      'https://tunnel.example.com'.
+    """
     from app.services.source_document_service import citation_origin
     monkeypatch.setenv('ROKORAG_DIRECT_ORIGIN', ORIGIN)
     with patch('app.services.source_document_service.SourceDocumentSettings') as settings, \
@@ -165,6 +207,11 @@ def test_direct_citations_use_own_origin_and_require_active_endpoint(monkeypatch
 
 
 def test_console_saves_explicit_callback_policy(monkeypatch):
+    """
+    GIVEN the direct MCP case configured with app and administrator.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN console saves explicit callback policy.
+    """
     from console.direct_mcp import router
     monkeypatch.setenv('ROKORAG_DIRECT_ORIGIN', ORIGIN)
     app = FastAPI()
@@ -214,6 +261,12 @@ def direct_console(monkeypatch):
 
 
 def test_authenticated_administrator_can_view_and_save(direct_console):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN the client sends GET /admin/chat-clients/direct.
+    THEN client.get('/admin/chat-clients/direct').status_code equals 200 and 'Saved.'
+      appears in response.text.
+    """
     client, store, _, auth = direct_console
     assert client.get('/admin/chat-clients/direct').status_code == 200
     response = client.post('/admin/chat-clients/direct', data={'action': 'toggle', 'enabled': 'on', 'revision': '1'})
@@ -223,6 +276,11 @@ def test_authenticated_administrator_can_view_and_save(direct_console):
 
 
 def test_authenticated_console_preserves_login_role_and_csrf_rules(direct_console):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN authenticated console preserves login role and CSRF rules.
+    """
     client, store, state, auth = direct_console
     state.identity_mode = 'local'
     auth.authenticate.return_value = None
@@ -250,6 +308,12 @@ def test_authenticated_console_preserves_login_role_and_csrf_rules(direct_consol
 
 
 def test_direct_save_errors_preserve_safe_entries(direct_console):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN 'Settings could not be saved' appears in response.text and 'My desktop' appears
+      in response.text.
+    """
     from shared.model_sources import ModelSourceError
     client, store, _, _ = direct_console
     store.save.side_effect = ModelSourceError('private database exception')
@@ -266,6 +330,12 @@ def test_direct_save_errors_preserve_safe_entries(direct_console):
 
 
 def test_direct_load_and_approval_errors_offer_recovery(direct_console):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN the client sends GET /admin/chat-clients/direct.
+    THEN 'Unable to load direct-access settings' appears in response.text and 'Reload
+      direct-access settings' appears in response.text.
+    """
     from shared.model_sources import ModelSourceError
     client, store, _, _ = direct_console
     store.get.side_effect = ModelSourceError('database down')
@@ -277,6 +347,12 @@ def test_direct_load_and_approval_errors_offer_recovery(direct_console):
 
 
 def test_direct_page_separates_sso_from_owner_approval(direct_console, monkeypatch):
+    """
+    GIVEN the direct MCP case configured with page.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN 'No approval code is needed' appears in page and 'name="code"' is absent from
+      page.
+    """
     client, _, _, _ = direct_console
     page = client.get('/admin/chat-clients/direct').text
     assert 'No approval code is needed' in page
@@ -297,6 +373,12 @@ def test_direct_page_separates_sso_from_owner_approval(direct_console, monkeypat
 
 
 def test_direct_connection_management_and_migration_notice(direct_console):
+    """
+    GIVEN the direct MCP case configured with identifier and listing.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN 'My laptop' appears in response.text and 'Revoke access' appears in
+      response.text.
+    """
     client, _, _, _ = direct_console
     identifier = uuid4().hex
     listing = dict(connections=[dict(id=identifier, name='My laptop', authorizedAt='2026-10-27T12:00:00Z')], legacyApproval=True)
@@ -321,6 +403,12 @@ def test_direct_connection_management_and_migration_notice(direct_console):
 
 
 def test_direct_status_distinguishes_pending_failure_and_stale_heartbeat(direct_console):
+    """
+    GIVEN the direct MCP case configured with state.
+    WHEN the client sends GET /admin/chat-clients/direct/status.
+    THEN the expected value equals 'Enabled' and the expected value equals 'Applying
+      changes'.
+    """
     from datetime import datetime, timezone, timedelta
     client, store, _, _ = direct_console
     state = store.get.return_value
@@ -338,6 +426,11 @@ def test_direct_status_distinguishes_pending_failure_and_stale_heartbeat(direct_
 
 
 def test_connection_api_requires_console_authorization_and_filters_native_response(request):
+    """
+    GIVEN the direct MCP case configured with app.
+    WHEN the client sends POST /api/v1/chat/direct/connections.
+    THEN connection API requires console authorization and filters native response.
+    """
     request.addfinalizer(patch.stopall)
     from app.api.routes.chat_oauth import router, require_chat_administrator
     app = FastAPI()
@@ -369,6 +462,12 @@ def test_connection_api_requires_console_authorization_and_filters_native_respon
 
 
 def test_direct_mcp_exposes_same_tools_and_challenges_with_own_url():
+    """
+    GIVEN direct MCP with own URL.
+    WHEN asyncio.run() runs.
+    THEN {t.name for t in asyncio.run(server.list_tools())} equals the expected value
+      and response.status_code equals 401.
+    """
     settings = Settings(backend_url='http://backend', issuer=ORIGIN, resource=ORIGIN + '/mcp', provider='direct')
     server = create_server(settings)
     assert {t.name for t in asyncio.run(server.list_tools())} == {'search', 'list_documents', 'get_document', 'get_source_document', 'list_collections'}
@@ -384,6 +483,11 @@ def test_direct_mcp_exposes_same_tools_and_challenges_with_own_url():
 
 
 def test_recovery_applies_changes_and_contains_direct_failure(tmp_path):
+    """
+    GIVEN the direct MCP case configured with defaults and base.
+    WHEN recovery.synchronize() runs.
+    THEN recovery applies changes and contains direct failure.
+    """
     from app.services.native_recovery import NativeRecovery
     defaults = dict(mode='disabled', issuer=ORIGIN, port=7449, identityMode='native_single_user', approvedClients='[]')
     base = dict(mode='disabled', claude=dict(mode='disabled'), direct=defaults)
@@ -412,6 +516,11 @@ def test_recovery_applies_changes_and_contains_direct_failure(tmp_path):
 
 
 def test_browser_begin_uses_direct_origin(monkeypatch):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN source_browser.start() runs.
+    THEN browser begin uses direct origin.
+    """
     from app.api.routes import source_browser
     monkeypatch.setenv('ROKORAG_DIRECT_ORIGIN', ORIGIN)
     with patch('shared.direct_mcp.active_configuration'), \
@@ -426,6 +535,12 @@ def test_browser_begin_uses_direct_origin(monkeypatch):
 @pytest.mark.postgres
 @pytest.mark.skipif(not os.environ.get('DIRECT_MCP_TEST_DATABASE_URL'), reason='isolated PostgreSQL required')
 def test_postgres_migration_and_worker_lifecycle(tmp_path, monkeypatch):
+    """
+    GIVEN the direct MCP case configured with URL.
+    WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+    THEN conninfo_to_dict(url)['dbname'].startswith() is truthy and
+      store.get()['enabled'] is false or empty.
+    """
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
     from app.services.native_recovery import NativeRecovery
@@ -475,6 +590,11 @@ def test_postgres_migration_and_worker_lifecycle(tmp_path, monkeypatch):
 
 
 def test_retired_approval_submission_cannot_approve_or_save(direct_console):
+    """
+    GIVEN the direct MCP fixtures used by this case.
+    WHEN the client sends POST /admin/chat-clients/direct.
+    THEN retired approval submission cannot approve or save.
+    """
     client, store, _, _ = direct_console
     with patch('console.chat_clients._post_chat', return_value=(200, {'connections': []})) as native:
         response = client.post('/admin/chat-clients/direct', data={'action': 'approve', 'code': 'A' * 32, 'confirm': 'on'})

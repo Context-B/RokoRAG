@@ -11,6 +11,11 @@ from console.services.embedding_profile_service import CloudEmbeddingSelection, 
 
 class EmbeddingDefaultsTests(unittest.TestCase):
     def test_profile_defaults_and_explicit_overrides(self):
+        """
+        GIVEN the embedding defaults fixtures used by this case.
+        WHEN the test evaluates the prepared state.
+        THEN profile defaults and explicit overrides.
+        """
         for route, expected in [('local_fastembed', 8), ('cloud_litellm', 64)]:
             with self.subTest(route=route):
                 self.assertEqual(EmbeddingProfile(None, 'test', route, 384).embedding_batch_size, expected)
@@ -19,6 +24,11 @@ class EmbeddingDefaultsTests(unittest.TestCase):
         self.assertEqual(CloudEmbeddingSelection('id', 'cloud', 384).embedding_batch_size, 64)
 
     def test_display_uses_selected_routes_saved_value_or_default(self):
+        """
+        GIVEN the embedding defaults fixtures used by this case.
+        WHEN embedding_config_response() runs.
+        THEN display uses selected routes saved value or default.
+        """
         for route, expected_default in [('local_fastembed', 8), ('cloud_litellm', 64)]:
             for custom in [None, 32]:
                 with self.subTest(route=route, custom=custom):

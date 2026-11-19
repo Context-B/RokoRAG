@@ -6,6 +6,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class ChatApprovalPageTests
 {
+    // Stable page has correct destination and nonce protected copy.
     [Theory]
     [InlineData("direct", "Direct HTTPS access")]
     [InlineData("claude", "Claude connection")]

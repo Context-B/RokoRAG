@@ -11,6 +11,11 @@ from scripts.deployment import ingress_service
 
 @pytest.mark.parametrize('saved_failure', [False, True])
 def test_background_failure_logs_exception_and_preserves_saved_status(monkeypatch, caplog, saved_failure):
+    """
+    GIVEN ingress background errors with the supplied saved failure cases.
+    WHEN handler.do_POST() runs.
+    THEN background failure logs exception and preserves saved status.
+    """
     failure = RuntimeError('Unexpected deployment failure')
     job = {'state': 'running'}
 

@@ -81,6 +81,12 @@ class FakeGitHub:
 
 class ReleaseManagementTests(unittest.TestCase):
     def test_default_release_notes_explain_downloads_and_private_testing(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.release_notes() runs.
+        THEN 'Private testing draft' appears in notes and
+          'rokorag-native-v0.1.0-win-x64.zip' appears in notes.
+        """
         args = self.tagged_args('.')
         args.private = True
         notes = m.release_notes(args)
@@ -93,6 +99,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertNotIn('Private testing draft', m.release_notes(args))
 
     def test_custom_release_notes_are_preserved(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.release_notes() runs.
+        THEN custom release notes are preserved.
+        """
         with tempfile.TemporaryDirectory() as temp:
             args = self.tagged_args(temp)
             args.notes = Path(temp) / 'notes.txt'
@@ -100,6 +111,11 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertEqual(m.release_notes(args), 'Custom instructions\n')
 
     def test_cleanup_removes_readonly_git_pack_files(self):
+        """
+        GIVEN the release management case configured with workspace and packed.
+        WHEN m.cleanup_workspace() runs.
+        THEN cleanup removes readonly git pack files.
+        """
         workspace = Path(tempfile.mkdtemp(prefix='rokorag-tagged-release-')).resolve()
         packed = workspace / 'application/.git/objects/pack/test.idx'
         packed.parent.mkdir(parents=True)
@@ -115,6 +131,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.shutil.rmtree(workspace)
 
     def test_cleanup_failure_is_warning_not_publication_failure(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.cleanup_workspace() runs.
+        THEN cleanup failure is warning not publication failure.
+        """
         with tempfile.TemporaryDirectory(prefix='rokorag-tagged-release-') as temp:
             with patch.object(m.shutil, 'rmtree', side_effect=PermissionError('file in use')), \
                  patch('sys.stderr', new_callable=io.StringIO) as output:
@@ -122,18 +143,33 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertIn('No rebuild or upload retry is needed', output.getvalue())
 
     def test_cleanup_refuses_paths_outside_release_temp_directory(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.cleanup_workspace() runs.
+        THEN remove receives no calls.
+        """
         with patch.object(m.shutil, 'rmtree') as remove:
             with self.assertRaisesRegex(ValueError, 'unexpected temporary workspace'):
                 m.cleanup_workspace(Path.cwd())
             remove.assert_not_called()
 
     def test_bifrost_package_uses_implementation_name_not_compatibility_alias(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.managed_package() runs.
+        THEN bifrost package uses implementation name not compatibility alias.
+        """
         self.assertEqual(m.managed_package('litellm', {'build': {'dockerfile': 'deployment/Dockerfile.bifrost'}}),
                          'rokorag-bifrost')
         self.assertEqual(m.managed_package('litellm', {'build': None}), 'rokorag-litellm')
         self.assertEqual(m.managed_package('console', {'build': True}), 'rokorag-console')
 
     def test_bifrost_promotion_retains_service_alias_and_publishes_bifrost_package(self):
+        """
+        GIVEN the release management case configured with recipe and doc.
+        WHEN m.promote() runs.
+        THEN bifrost promotion retains service alias and publishes bifrost package.
+        """
         recipe = {'build': {'dockerfile': 'deployment/Dockerfile.bifrost'}, 'secretAdapter': True}
         doc = {'images': {'litellm': {'default': {'reference': 'local/bifrost:test', 'imageId': DIGEST,
                                                 'recipeHash': m.fingerprint(recipe)}}}}
@@ -155,6 +191,11 @@ class ReleaseManagementTests(unittest.TestCase):
                              'vnd.docker.reference.digest': 'sha256:' + 'a' * 64}}]}
 
     def test_attested_single_platform_index_matches_tested_containerd_identity(self):
+        """
+        GIVEN the release management case configured with raw and digest.
+        WHEN m.uploaded_digest() runs.
+        THEN attested single platform index matches tested containerd identity.
+        """
         raw = json.dumps(self.attested_index()).encode()
         digest = 'sha256:' + m.hashlib.sha256(raw).hexdigest()
         info = {'Id': digest, 'Descriptor': {'digest': digest, 'mediaType': 'application/vnd.oci.image.index.v1+json'}}
@@ -164,6 +205,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.uploaded_digest('ghcr.io/test/image:tag', {**info, 'Id': DIGEST}, [])
 
     def test_index_rejects_additional_platforms_or_unrelated_attestations(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN self.attested_index() runs.
+        THEN index rejects additional platforms or unrelated attestations.
+        """
         for kind in ('second-platform', 'wrong-subject', 'empty'):
             index = self.attested_index()
             if kind == 'second-platform':
@@ -176,17 +222,32 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.single_platform_index(index)
 
     def test_containerd_single_manifest_identity_is_not_compared_to_config_digest(self):
+        """
+        GIVEN the release management case configured with info and details.
+        WHEN m.uploaded_digest() runs.
+        THEN containerd single manifest identity is not compared to config digest.
+        """
         info = {'Id': DIGEST, 'Descriptor': {'digest': DIGEST}}
         details = {'Descriptor': {'digest': DIGEST}, 'OCIManifest': {'config': {'digest': 'sha256:' + 'b' * 64}}}
         self.assertEqual(m.uploaded_digest('image', info, details), DIGEST)
 
     def test_removal_accepts_recorded_single_platform_index_with_attestations(self):
+        """
+        GIVEN release management with attestations.
+        WHEN any() runs.
+        THEN removal accepts recorded single platform index with attestations.
+        """
         with patch.object(m, 'run', return_value=json.dumps(self.attested_index())):
             github = FakeGitHub([manifest()])
             m.remove(self.args(), github)
             self.assertTrue(any('/versions/42' in endpoint and method == 'DELETE' for endpoint, method in github.calls))
 
     def test_push_retries_timeout_then_succeeds(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.push_image() runs.
+        THEN push retries timeout then succeeds.
+        """
         with patch.object(m, 'run', side_effect=[RuntimeError('timeout awaiting response headers'), '']) as run, \
              patch.object(m.time, 'sleep') as sleep:
             m.push_image('ghcr.io/context-b/rokorag-test:content-abc')
@@ -194,6 +255,11 @@ class ReleaseManagementTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
     def test_push_retry_is_bounded_and_does_not_retry_denials(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.push_image() runs.
+        THEN push retry is bounded and does not retry denials.
+        """
         for message, attempts in [('connection reset', 4), ('denied', 1), ('unknown failure', 1),
                                   ('unauthorized: authentication required', 1), ('forbidden', 1),
                                   ('docker failed: error from registry: denied\ndenied', 2)]:
@@ -204,6 +270,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 self.assertEqual(run.call_count, attempts)
 
     def test_bare_registry_denial_retries_once_and_recovers(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.push_image() runs.
+        THEN bare registry denial retries once and recovers.
+        """
         with patch.object(m, 'run', side_effect=[RuntimeError('docker failed: error from registry: denied\ndenied'), '']) as run, \
              patch.object(m.time, 'sleep') as sleep:
             m.push_image('ghcr.io/context-b/rokorag-test:content-abc')
@@ -211,6 +282,11 @@ class ReleaseManagementTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
     def test_resume_uses_journal_workspace_without_building(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.publish() runs.
+        THEN resume uses journal workspace without building.
+        """
         with tempfile.TemporaryDirectory(prefix='rokorag-tagged-release-') as temp:
             workspace = Path(temp).resolve()
             (workspace / 'application/server/build/dist').mkdir(parents=True)
@@ -231,6 +307,11 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertEqual(github.journal[args.tag]['preparedChecksums'], {'native': 'a', 'docker': 'b'})
 
     def test_resume_rejects_missing_unrecorded_or_wrong_workspace(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.resume_workspace() runs.
+        THEN resume rejects missing unrecorded or wrong workspace.
+        """
         args = self.tagged_args('.')
         args.remote_tags, args.sources = {}, {}
         for previous in [None, {}, {'operation': 'publish', 'remoteTags': {}, 'sources': {},
@@ -239,6 +320,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.resume_workspace(previous, args)
 
     def test_resume_rejects_changed_archive_checksums_before_promotion(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN self.tagged_args() runs.
+        THEN resume rejects changed archive checksums before promotion.
+        """
         args = self.tagged_args('.')
         args.resume = True
         args.directory = Path('.')
@@ -253,6 +339,11 @@ class ReleaseManagementTests(unittest.TestCase):
             promote.assert_not_called()
 
     def test_missing_tools_are_reported_with_installation_help(self):
+        """
+        GIVEN release management with installation help.
+        WHEN str() runs.
+        THEN missing tools are reported with installation help.
+        """
         with patch.object(m.shutil, 'which', side_effect=lambda tool: None if tool in {'gh', 'docker'} else tool):
             with self.assertRaises(RuntimeError) as error:
                 m.check_prerequisites('publish')
@@ -262,12 +353,22 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertIn("'docker'", str(error.exception))
 
     def test_preview_and_audit_do_not_require_build_tools(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.check_prerequisites() runs.
+        THEN the assertions verify preview and audit do not require build tools.
+        """
         with patch.object(m.shutil, 'which', side_effect=lambda tool: tool if tool == 'gh' else None):
             m.check_prerequisites('publish', True)
             m.check_prerequisites('remove', True)
             m.check_prerequisites('audit')
 
     def test_launch_failure_names_executable_without_exposing_arguments(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.run() runs.
+        THEN RuntimeError is raised and "'gh'" appears in str().
+        """
         with patch.object(m.subprocess, 'run', side_effect=FileNotFoundError(2, 'not found')):
             with self.assertRaises(RuntimeError) as error:
                 m.run('gh', 'sensitive-argument')
@@ -275,11 +376,21 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertNotIn('sensitive-argument', str(error.exception))
 
     def test_missing_working_directory_is_not_reported_as_missing_tool(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.run() runs.
+        THEN missing working directory is not reported as missing tool.
+        """
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(RuntimeError, 'working directory does not exist'):
                 m.run('git', cwd=Path(temp) / 'missing')
 
     def test_other_launch_error_identifies_executable(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.launch() runs.
+        THEN the assertions verify other launch error identifies executable.
+        """
         with patch.object(m.subprocess, 'run', side_effect=PermissionError('access denied')):
             with self.assertRaisesRegex(RuntimeError, "Could not launch executable 'uv'"):
                 m.launch(['uv', 'run'])
@@ -288,15 +399,30 @@ class ReleaseManagementTests(unittest.TestCase):
         return SimpleNamespace(tag='v0.1.0', repository=REPO, preview=preview)
 
     def test_shared_digest_is_retained(self):
+        """
+        GIVEN the release management case configured with target and other.
+        WHEN m.exclusive_images() runs.
+        THEN shared digest is retained.
+        """
         target = manifest()
         other = manifest('v0.2.0')
         self.assertEqual(m.exclusive_images(target, [other]), {})
 
     def test_upstream_is_never_deleted(self):
+        """
+        GIVEN the release management case configured with image.
+        WHEN m.exclusive_images() runs.
+        THEN upstream is never deleted.
+        """
         image = {**IMAGE, 'repository': 'docker.io/library/postgres', 'managed': False}
         self.assertEqual(m.exclusive_images(manifest(images=[image]), []), {})
 
     def test_manifest_rejects_unowned_registry_and_wrong_release(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN manifest() runs.
+        THEN manifest rejects unowned registry and wrong release.
+        """
         for value in [manifest(images=[{**IMAGE, 'repository': 'ghcr.io/elsewhere/rokorag-console'}]),
                       manifest('different'), manifest(images=[{**IMAGE, 'digest': 'latest'}])]:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -304,6 +430,11 @@ class ReleaseManagementTests(unittest.TestCase):
 
     @patch.object(m, 'run', return_value='{"schemaVersion": 2}')
     def test_remove_retires_release_then_exclusive_version(self, _):
+        """
+        GIVEN the release management case configured with github.
+        WHEN self.args() runs.
+        THEN '/releases/' appears in deletes[0] and '/versions/' appears in deletes[1].
+        """
         github = FakeGitHub([manifest()])
         m.remove(self.args(), github)
         deletes = [p for p, method in github.calls if method == 'DELETE']
@@ -313,17 +444,32 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertFalse(github.locked)
 
     def test_remove_preserves_shared_and_upstream_images(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN any() runs.
+        THEN remove preserves shared and upstream images.
+        """
         github = FakeGitHub([manifest(), manifest('v0.2.0')])
         m.remove(self.args(), github)
         self.assertFalse(any('/versions/' in p for p, method in github.calls if method == 'DELETE'))
 
     def test_preview_does_not_mutate(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN self.args() runs.
+        THEN preview does not mutate.
+        """
         github = FakeGitHub([manifest()])
         m.remove(self.args(True), github)
         self.assertEqual(github.calls, [])
         self.assertEqual(github.journal, {})
 
     def test_bad_retained_manifest_blocks_release_deletion(self):
+        """
+        GIVEN the release management case configured with invalid.
+        WHEN manifest() runs.
+        THEN bad retained manifest blocks release deletion.
+        """
         invalid = manifest('v0.2.0')
         invalid['schemaVersion'] = 99
         github = FakeGitHub([manifest(), invalid])
@@ -332,6 +478,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertEqual(github.calls, [])
 
     def test_pending_publish_blocks_removal(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN manifest() runs.
+        THEN pending publish blocks removal.
+        """
         github = FakeGitHub([manifest()])
         github.journal['other'] = {'tag': 'other', 'operation': 'publish', 'status': 'pending'}
         with self.assertRaises(ValueError):
@@ -340,6 +491,11 @@ class ReleaseManagementTests(unittest.TestCase):
 
     @patch.object(m, 'run', return_value='{"schemaVersion": 2}')
     def test_failed_cleanup_resumes_from_journal_after_release_gone(self, _):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN manifest() runs.
+        THEN RuntimeError is raised and github.documents is false.
+        """
         github = FakeGitHub([manifest()])
         github.failure = True
         with self.assertRaises(RuntimeError):
@@ -351,6 +507,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertEqual(github.journal['v0.1.0']['status'], 'complete')
 
     def test_extra_tags_preserve_version(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN any() runs.
+        THEN any() is false.
+        """
         github = FakeGitHub([manifest()])
         github.tags.append('another-consumer')
         m.remove(self.args(), github)
@@ -358,17 +519,32 @@ class ReleaseManagementTests(unittest.TestCase):
 
     @patch.object(m, 'run', return_value='{"manifests": []}')
     def test_unexpected_index_blocks_package_deletion(self, _):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN manifest() runs.
+        THEN unexpected index blocks package deletion.
+        """
         github = FakeGitHub([manifest()])
         with self.assertRaises(ValueError):
             m.remove(self.args(), github)
         self.assertEqual(github.journal['v0.1.0']['status'], 'pending')
 
     def test_paginated_api_is_flattened(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.GitHub(REPO).pages() runs.
+        THEN paginated API is flattened.
+        """
         with patch.object(m, 'run', return_value='[[{"id":1}],[{"id":2}]]') as run:
             self.assertEqual(m.GitHub(REPO).pages('endpoint'), [{'id': 1}, {'id': 2}])
             self.assertIn('--paginate', run.call_args.args)
 
     def test_archive_traversal_and_links_rejected(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN tar.addfile() runs.
+        THEN ValueError is raised.
+        """
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for name, link in [('../outside', False), ('link', True)]:
@@ -383,6 +559,11 @@ class ReleaseManagementTests(unittest.TestCase):
                     m.extract(archive, root / 'payload')
 
     def test_prepared_pair_checks_sources_and_archive_checksums(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.prepared() runs.
+        THEN pair['docker'][1]['sources'] equals {'application': 'abc'}.
+        """
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             output = root / 'dist'
@@ -404,11 +585,21 @@ class ReleaseManagementTests(unittest.TestCase):
 
     @patch.object(m, 'catalog')
     def test_missing_variant_is_rejected_before_pushing(self, catalog):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.promote() runs.
+        THEN missing variant is rejected before pushing.
+        """
         catalog.return_value = {'console': {'default': {}}}
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             m.promote(Path('.'), {'images': {}}, 'context-b')
 
     def test_lock_ref_is_atomic_and_released_on_error(self):
+        """
+        GIVEN the release management case configured with github and responses.
+        WHEN github.lock() runs.
+        THEN lock ref is atomic and released on error.
+        """
         github = m.GitHub(REPO)
         responses = [{'default_branch': 'main'}, {'object': {'sha': 'head'}}, {'tree': {'sha': 'tree'}},
                      {'sha': 'lock'}, {}, {'object': {'sha': 'lock'}}, None]
@@ -419,6 +610,12 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertEqual(api.call_args.args[1], 'DELETE')
 
     def test_publication_upload_failure_leaves_draft_and_retry_publishes(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN kwargs.get() runs.
+        THEN github.release['draft'] is true and github.journal[args.tag]['status']
+          equals 'pending'.
+        """
         class Publisher(FakeGitHub):
             def __init__(self):
                 super().__init__([])
@@ -494,6 +691,11 @@ class ReleaseManagementTests(unittest.TestCase):
                     m.publish_built(args, github)
 
     def test_promotion_keeps_image_identity_and_checks_anonymous_access(self):
+        """
+        GIVEN the release management case configured with recipe and doc.
+        WHEN m.promote() runs.
+        THEN promotion keeps image identity and checks anonymous access.
+        """
         recipe = {'build': {'dockerfile': 'example'}, 'secretAdapter': False}
         doc = {'images': {'console': {'default': {'reference': 'local/image:test', 'imageId': DIGEST,
                                                   'recipeHash': m.fingerprint(recipe)}}}}
@@ -508,6 +710,11 @@ class ReleaseManagementTests(unittest.TestCase):
         public.assert_called_once_with(doc['images']['console']['default']['reference'])
 
     def test_wrong_local_image_is_rejected_before_push(self):
+        """
+        GIVEN the release management case configured with recipe and doc.
+        WHEN m.fingerprint() runs.
+        THEN wrong local image is rejected before push.
+        """
         recipe = {'build': {}, 'secretAdapter': True}
         doc = {'images': {'console': {'default': {'reference': 'local/image:test', 'imageId': 'sha256:' + 'f' * 64,
                                                   'recipeHash': m.fingerprint(recipe)}}}}
@@ -518,6 +725,12 @@ class ReleaseManagementTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_private_promotion_verifies_uploaded_image_without_anonymous_check(self):
+        """
+        GIVEN the release management case configured with recipe and doc.
+        WHEN m.promote() runs.
+        THEN result[0]['digest'] equals descriptor['Descriptor']['digest'] and
+          run.call_args.args[:5] equals the expected value.
+        """
         recipe = {'build': True, 'secretAdapter': False}
         doc = {'images': {'console': {'default': {'reference': 'local/image:test', 'imageId': DIGEST,
                                                   'recipeHash': m.fingerprint(recipe)}}}}
@@ -538,6 +751,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.promote(Path('.'), doc, 'context-b', private=True)
 
     def test_existing_tag_must_point_to_prepared_source(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.GitHub() runs.
+        THEN existing tag must point to prepared source.
+        """
         github = m.GitHub(REPO)
         refs = [{'ref': 'refs/tags/v0.1.0', 'object': {'type': 'tag', 'sha': 'annotated'}}]
         with patch.object(github, 'api', side_effect=[refs, {'object': {'type': 'commit', 'sha': 'other'}}]):
@@ -545,6 +763,12 @@ class ReleaseManagementTests(unittest.TestCase):
                 github.check_tag('v0.1.0', 'tested')
 
     def test_abandon_incomplete_managed_draft(self):
+        """
+        GIVEN the release management case configured with github and original.
+        WHEN self.args() runs.
+        THEN github.documents is false and github.journal['v0.1.0']['status'] equals
+          'complete'.
+        """
         github = FakeGitHub([manifest()])
         github.journal['v0.1.0'] = {'tag': 'v0.1.0', 'operation': 'publish', 'status': 'pending',
                                   'preparedChecksums': {}, 'images': []}
@@ -555,6 +779,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertEqual(github.journal['v0.1.0']['status'], 'complete')
 
     def test_journal_listing_truncation_blocks_cleanup(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.GitHub() runs.
+        THEN journal listing truncation blocks cleanup.
+        """
         github = m.GitHub(REPO)
         with patch.object(github, 'api', side_effect=[
                 [{'ref': 'refs/heads/' + m.STATE}], {'truncated': True, 'tree': []}]):
@@ -562,12 +791,22 @@ class ReleaseManagementTests(unittest.TestCase):
                 github.state()
 
     def test_empty_management_branch_has_no_operations(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN github.state() runs.
+        THEN empty management branch has no operations.
+        """
         github = m.GitHub(REPO)
         with patch.object(github, 'api', side_effect=[
                 [{'ref': 'refs/heads/' + m.STATE}], {'tree': [{'path': 'README.md', 'type': 'blob'}]}]):
             self.assertEqual(github.state(), {})
 
     def test_remote_lock_conflict_does_not_delete_other_lock(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN github.lock() runs.
+        THEN remote lock conflict does not delete other lock.
+        """
         github = m.GitHub(REPO)
         with patch.object(github, 'api', side_effect=[{'default_branch': 'main'}, {'object': {'sha': 'head'}},
                 {'tree': {'sha': 'tree'}}, {'sha': 'new-lock'}, RuntimeError('422 already exists')]) as api:
@@ -584,6 +823,12 @@ class ReleaseManagementTests(unittest.TestCase):
         return {'repository': repository, 'object': 'a' * 40, 'commit': 'b' * 40}
 
     def test_preview_resolves_monorepo_tag_once_without_build_or_lock(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN m.publish() runs.
+        THEN resolve receives the expected call and args.remote_tags['application']
+          equals args.remote_tags['native'].
+        """
         github = FakeGitHub([])
         with patch.object(m, 'resolve_tag', side_effect=self.remote) as resolve, \
              patch.object(m, 'build_tagged') as build, patch.object(github, 'lock') as lock:
@@ -595,6 +840,11 @@ class ReleaseManagementTests(unittest.TestCase):
         lock.assert_not_called()
 
     def test_missing_remote_tag_fails_before_workspace_creation(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.publish() runs.
+        THEN missing remote tag fails before workspace creation.
+        """
         with patch.object(m, 'resolve_tag', side_effect=RuntimeError('404 tag missing')), \
              patch.object(m.tempfile, 'mkdtemp') as temporary:
             with self.assertRaisesRegex(RuntimeError, 'tag missing'):
@@ -602,6 +852,12 @@ class ReleaseManagementTests(unittest.TestCase):
             temporary.assert_not_called()
 
     def test_explicit_external_native_repository_resolves_separate_tag(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.publish() runs.
+        THEN resolve.call_count equals 2 and args.remote_tags['native']['repository']
+          equals 'example/native'.
+        """
         with tempfile.TemporaryDirectory() as temp:
             args = self.tagged_args(temp, True)
             args.config = Path(temp) / 'config.json'
@@ -612,6 +868,11 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertEqual(args.remote_tags['native']['repository'], 'example/native')
 
     def test_monorepo_tag_without_native_directory_stops_before_build(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.build_tagged() runs.
+        THEN monorepo tag without native directory stops before build.
+        """
         with tempfile.TemporaryDirectory() as temp:
             args = self.tagged_args(temp)
             args.remote_tags = {name: self.remote(REPO, args.tag) for name in ('application', 'native')}
@@ -621,6 +882,11 @@ class ReleaseManagementTests(unittest.TestCase):
             launch.assert_not_called()
 
     def test_tag_resolution_peels_annotated_tags(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.resolve_tag() runs.
+        THEN m.resolve_tag() equals the expected value.
+        """
         with patch.object(m.GitHub, 'api', side_effect=[
                 {'object': {'type': 'tag', 'sha': 'tag-object'}},
                 {'object': {'type': 'commit', 'sha': 'source-commit'}}]):
@@ -628,6 +894,12 @@ class ReleaseManagementTests(unittest.TestCase):
                              {'repository': REPO, 'object': 'tag-object', 'commit': 'source-commit'})
 
     def test_api_failure_identifies_request_without_body(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN str() runs.
+        THEN RuntimeError is raised and 'POST repos/' + REPO + '/git/refs' appears in
+          str().
+        """
         with patch.object(m, 'run', side_effect=RuntimeError('gh: Not Found (HTTP 404)')):
             with self.assertRaises(RuntimeError) as error:
                 m.GitHub(REPO).api('repos/' + REPO + '/git/refs', 'POST', {'secret': 'private-body'})
@@ -635,6 +907,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertNotIn('private-body', str(error.exception))
 
     def test_missing_tag_reports_repository_and_push_instruction(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN str() runs.
+        THEN missing tag reports repository and push instruction.
+        """
         with patch.object(m.GitHub, 'api', side_effect=[RuntimeError('gh: Not Found (HTTP 404)'), {}]):
             with self.assertRaises(RuntimeError) as error:
                 m.resolve_tag(REPO, 'v0.1.0')
@@ -642,17 +919,32 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertIn('git push origin refs/tags/v0.1.0', str(error.exception))
 
     def test_inaccessible_repository_is_not_reported_as_missing_tag(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.resolve_tag() runs.
+        THEN inaccessible repository is not reported as missing tag.
+        """
         with patch.object(m.GitHub, 'api', side_effect=RuntimeError('gh: Not Found (HTTP 404)')):
             with self.assertRaisesRegex(RuntimeError, 'Cannot access repository ' + REPO):
                 m.resolve_tag(REPO, 'v0.1.0')
 
     def test_non_404_tag_failure_is_preserved(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.resolve_tag() runs.
+        THEN non 404 tag failure is preserved.
+        """
         with patch.object(m.GitHub, 'api', side_effect=RuntimeError('HTTP 503')) as api:
             with self.assertRaisesRegex(RuntimeError, 'HTTP 503'):
                 m.resolve_tag(REPO, 'v0.1.0')
         api.assert_called_once()
 
     def test_fetch_checks_tag_identity_and_uses_only_new_checkout(self):
+        """
+        GIVEN the release management case configured with remote.
+        WHEN m.fetch_checkout() runs.
+        THEN fetch checks tag identity and uses only new checkout.
+        """
         remote = self.remote(REPO, 'v0.1.0')
         with patch.object(m, 'run', side_effect=['', '', '', remote['object'], remote['commit'], '']) as run:
             m.fetch_checkout(remote, 'v0.1.0', Path('temporary-checkout'))
@@ -664,6 +956,12 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.fetch_checkout(remote, 'v0.1.0', Path('temporary-checkout'))
 
     def test_tagged_builder_forces_committed_local_image_mode(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.build_tagged() runs.
+        THEN '--prepare-release' appears in invocation and '--working-tree' is absent
+          from invocation.
+        """
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             args = self.tagged_args(root)
@@ -690,6 +988,11 @@ class ReleaseManagementTests(unittest.TestCase):
             fetch.assert_called_once_with(args.remote_tags['application'], args.tag, root / 'application')
 
     def test_failed_tagged_build_is_retained_and_never_published(self):
+        """
+        GIVEN the release management case configured with github and workspaces.
+        WHEN self.tagged_args() runs.
+        THEN failed tagged build is retained and never published.
+        """
         github = FakeGitHub([])
         workspaces = []
         def fail(workspace, args, config):
@@ -710,6 +1013,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.shutil.rmtree(workspace)
 
     def test_successful_tagged_build_removes_temporary_checkouts(self):
+        """
+        GIVEN the release management case configured with workspaces.
+        WHEN self.tagged_args() runs.
+        THEN successful tagged build removes temporary checkouts.
+        """
         workspaces = []
         def build(workspace, args, config):
             workspaces.append(workspace)
@@ -722,6 +1030,11 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertFalse(workspaces[0].exists())
 
     def test_moved_remote_tag_stops_publication_after_build(self):
+        """
+        GIVEN the release management case configured with github and workspaces.
+        WHEN self.remote() runs.
+        THEN moved remote tag stops publication after build.
+        """
         github = FakeGitHub([])
         workspaces = []
         def build(workspace, args, config):
@@ -747,6 +1060,11 @@ class ReleaseManagementTests(unittest.TestCase):
                 m.shutil.rmtree(workspace)
 
     def test_real_git_fetch_excludes_dirty_files_and_preserves_original_checkout(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.run() runs.
+        THEN real git fetch excludes dirty files and preserves original checkout.
+        """
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source, destination = root / 'source', root / 'isolated'
@@ -773,6 +1091,11 @@ class ReleaseManagementTests(unittest.TestCase):
             self.assertEqual(m.run('git', 'status', '--porcelain', cwd=source), before)
 
     def test_matching_published_tags_skip_build(self):
+        """
+        GIVEN the release management case configured with github and tags.
+        WHEN m.publish() runs.
+        THEN build receives no calls.
+        """
         github = FakeGitHub([manifest()])
         tags = {'application': self.remote(REPO, 'v0.1.0'),
                 'native': self.remote(REPO, 'v0.1.0')}
@@ -783,6 +1106,11 @@ class ReleaseManagementTests(unittest.TestCase):
             build.assert_not_called()
 
     def test_preflight_failure_stops_before_lock_workspace_or_build(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN m.publish() runs.
+        THEN preflight failure stops before lock workspace or build.
+        """
         github = FakeGitHub([])
         with patch.object(m, 'resolve_tag', side_effect=self.remote), \
              patch.object(m, 'preflight', side_effect=RuntimeError('private package')), \
@@ -795,6 +1123,11 @@ class ReleaseManagementTests(unittest.TestCase):
             build.assert_not_called()
 
     def test_preflight_action_never_builds_or_locks(self):
+        """
+        GIVEN the release management case configured with github.
+        WHEN m.publish() runs.
+        THEN check receives the expected call and lock receives no calls.
+        """
         github = FakeGitHub([])
         args = self.tagged_args('.')
         args.action = 'preflight'
@@ -806,6 +1139,11 @@ class ReleaseManagementTests(unittest.TestCase):
             build.assert_not_called()
 
     def test_private_package_fails_before_docker_credentials_or_upload(self):
+        """
+        GIVEN the release management case configured with github and recipe.
+        WHEN m.base64.b64encode() runs.
+        THEN private package fails before docker credentials or upload.
+        """
         github = m.GitHub(REPO)
         recipe = {'keycloak': {'default': {'build': True, 'secretAdapter': False}}}
         repo = {'permissions': {'push': True}, 'owner': {'type': 'Organization'}}
@@ -821,6 +1159,11 @@ class ReleaseManagementTests(unittest.TestCase):
             push.assert_not_called()
 
     def test_private_preflight_allows_private_packages_and_requests_interactive_login(self):
+        """
+        GIVEN the release management case configured with github and repo.
+        WHEN m.preflight() runs.
+        THEN private preflight allows private packages and requests interactive login.
+        """
         github = m.GitHub(REPO)
         repo = {'permissions': {'push': True}, 'owner': {'type': 'Organization'}}
         content = {'content': m.base64.b64encode(b'{}').decode()}
@@ -833,11 +1176,22 @@ class ReleaseManagementTests(unittest.TestCase):
             push.assert_called_once_with('context-b/rokorag-keycloak', 'auth')
 
     def test_anonymous_failure_names_image_and_visibility(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.public_manifest() runs.
+        THEN the assertions verify anonymous failure names image and visibility.
+        """
         with patch.object(m, 'launch', side_effect=RuntimeError('denied')):
             with self.assertRaisesRegex(RuntimeError, 'Anonymous image access failed for ghcr.io/test/image'):
                 m.public_manifest('ghcr.io/test/image')
 
     def test_anonymous_inspection_verifies_exact_oci_bytes_with_empty_credentials(self):
+        """
+        GIVEN release management with empty credentials.
+        WHEN m.hashlib.sha256(raw).hexdigest() runs.
+        THEN command[3:7] equals ['buildx', 'imagetools', 'inspect', '--raw'] and list()
+          equals [].
+        """
         raw = b'{\n  "schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": []\n}\n'
         digest = 'sha256:' + m.hashlib.sha256(raw).hexdigest()
         seen = []
@@ -855,11 +1209,22 @@ class ReleaseManagementTests(unittest.TestCase):
         self.assertTrue(all(not path.exists() for path in seen))
 
     def test_anonymous_inspection_timeout_identifies_image(self):
+        """
+        GIVEN the release management fixtures used by this case.
+        WHEN m.subprocess.TimeoutExpired() runs.
+        THEN the assertions verify anonymous inspection timeout identifies image.
+        """
         with patch.object(m, 'launch', side_effect=m.subprocess.TimeoutExpired('docker', 90)):
             with self.assertRaisesRegex(RuntimeError, 'timed out after 90 seconds for rabbitmq'):
                 m.public_manifest('rabbitmq')
 
     def test_preflight_checks_each_managed_repository_and_upstream(self):
+        """
+        GIVEN the release management case configured with github and recipe.
+        WHEN m.preflight() runs.
+        THEN [call.args for call in push.call_args_list] equals the expected value and
+          public receives the expected call.
+        """
         github = m.GitHub(REPO)
         recipe = {'keycloak': {'default': {'build': True, 'secretAdapter': False}},
                   'search': {v: {'build': True, 'secretAdapter': False} for v in ('cpu', 'gpu')},

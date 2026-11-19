@@ -17,6 +17,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// Reject a resource URL that cannot safely identify the protected MCP endpoint.
 func TestRejectsUnsafeResource(t *testing.T) {
 	for _, value := range []string{"http://server/mcp", "https://user:pass@server/mcp", "https://server/mcp?token=secret", "https://server/other"} {
 		if _, err := New(value, "claude"); err == nil {
@@ -24,6 +25,8 @@ func TestRejectsUnsafeResource(t *testing.T) {
 		}
 	}
 }
+// Verify that a restarted client can restore and refresh its stored credentials
+// without reopening the browser.
 func TestCredentialsSurviveRestartAndRefreshWithoutBrowser(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows DPAPI")

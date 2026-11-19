@@ -43,6 +43,12 @@ class ModelCacheTests(unittest.TestCase):
         return response
 
     def test_verified_publication_reuses_cache_and_survives_revision_change(self):
+        """
+        GIVEN the Docling resources case configured with fetch.
+        WHEN models.prepare() runs.
+        THEN fetch.call_count equals 1 and models.status('code-formula',
+          self.root)['state'] equals 'ready'.
+        """
         fetch = Mock(side_effect=lambda *a, **k: self.response(self.content))
         models.prepare('code-formula', self.root, opener=fetch)
         models.prepare('code-formula', self.root, opener=fetch)
@@ -55,6 +61,11 @@ class ModelCacheTests(unittest.TestCase):
         self.assertTrue(original.is_dir())
 
     def test_cached_revision_repairs_reader_permissions_without_download(self):
+        """
+        GIVEN the Docling resources case configured with destination and fetch.
+        WHEN models.prepare() runs.
+        THEN fetch receives no calls and modes[path] equals 493.
+        """
         models.prepare('code-formula', self.root, opener=lambda *a, **k: self.response(self.content))
         destination = models.location('code-formula', self.root)
         fetch = Mock(side_effect=AssertionError('must reuse downloaded model'))
@@ -69,6 +80,11 @@ class ModelCacheTests(unittest.TestCase):
             self.assertEqual(modes[destination / name], 0o644)
 
     def test_bad_checksum_is_not_published_and_can_retry(self):
+        """
+        GIVEN the Docling resources fixtures used by this case.
+        WHEN models.status() runs.
+        THEN bad checksum is not published and can retry.
+        """
         with self.assertRaisesRegex(ValueError, 'checksum'):
             models.prepare('code-formula', self.root, opener=lambda *a, **k: self.response(b'x' * len(self.content)))
         self.assertFalse(models.location('code-formula', self.root).exists())
@@ -77,6 +93,11 @@ class ModelCacheTests(unittest.TestCase):
         self.assertEqual(models.status('code-formula', self.root)['state'], 'ready')
 
     def test_stale_ready_record_cannot_hide_a_missing_file(self):
+        """
+        GIVEN the Docling resources case configured with fetch.
+        WHEN models.status() runs.
+        THEN stale ready record cannot hide a missing file.
+        """
         fetch = lambda *a, **k: self.response(self.content)
         models.prepare('code-formula', self.root, opener=fetch)
         (models.location('code-formula', self.root) / 'model.bin').unlink()
@@ -85,6 +106,12 @@ class ModelCacheTests(unittest.TestCase):
         self.assertEqual(models.status('code-formula', self.root)['state'], 'ready')
 
     def test_partial_range_and_server_ignoring_range(self):
+        """
+        GIVEN the Docling resources fixtures used by this case.
+        WHEN models.location('code-formula', root).with_name() runs.
+        THEN request.headers['Range'] equals 'bytes=5-' and read_bytes() equals
+          self.content.
+        """
         for resumed in (True, False):
             with self.subTest(resumed=resumed), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -100,6 +127,11 @@ class ModelCacheTests(unittest.TestCase):
                 self.assertEqual((models.location('code-formula', root) / 'model.bin').read_bytes(), self.content)
 
     def test_disk_full_and_unknown_model(self):
+        """
+        GIVEN the Docling resources fixtures used by this case.
+        WHEN models.specification() runs.
+        THEN fetch receives no calls and KeyError is raised.
+        """
         with patch.object(models.shutil, 'disk_usage', return_value=Mock(free=0)):
             fetch = Mock()
             with self.assertRaisesRegex(OSError, 'Insufficient'):
@@ -112,6 +144,11 @@ class ModelCacheTests(unittest.TestCase):
 
 class ResourceSelectionTests(unittest.TestCase):
     def test_audio_disabled_is_explicit_and_enabled_uses_separate_service(self):
+        """
+        GIVEN the Docling resources fixtures used by this case.
+        WHEN DoclingApiClient._service_url() runs.
+        THEN audio disabled is explicit and enabled uses separate service.
+        """
         from app.dataservices.docling_api_client import DoclingApiClient, ParserBusy
         with patch.dict('os.environ', {'ROKORAG_AUDIO_ENABLED': 'false'}):
             with self.assertRaisesRegex(ValueError, 'Audio transcription is disabled'):
@@ -124,6 +161,12 @@ class ResourceSelectionTests(unittest.TestCase):
             DoclingApiClient._require_models({'code': False, 'formula': False})
 
     def test_cpu_gpu_audio_and_independent_embedding_matrix(self):
+        """
+        GIVEN the Docling resources case configured with recipes.
+        WHEN ops.render() runs.
+        THEN stack['services']['docling']['image'] equals GPU if gpu else CPU and
+          'docling' is absent from builds.
+        """
         recipes = catalog(ops.ROOT)
         for gpu in (False, True):
             for audio in (False, True):
@@ -149,6 +192,12 @@ class ResourceSelectionTests(unittest.TestCase):
         self.assertIsNone(recipes['docling']['cpu']['build'])
 
     def test_plan_deduplicates_replicas_and_filters_disabled_services(self):
+        """
+        GIVEN the Docling resources fixtures used by this case.
+        WHEN ops.render() runs.
+        THEN [m['id'] for m in plan['models']] equals ['rapidocr-latin'] and
+          'docling-audio' is absent from names.
+        """
         config = configuration()
         config['settings']['DOCLING_AUDIO_ENABLED'] = 'false'
         stack, _, _ = ops.render(config)

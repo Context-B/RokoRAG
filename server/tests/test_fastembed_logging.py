@@ -12,6 +12,11 @@ from fastembed_service.observability import log_embedding
 
 class FastEmbedLoggingTests(unittest.TestCase):
     def test_completion_log_is_correlated_without_text_or_vectors(self) -> None:
+        """
+        GIVEN the FastEmbed logging case configured with context.
+        WHEN log_embedding() runs.
+        THEN completion log is correlated without text or vectors.
+        """
         context = {
             "embedding_request_id": "generation-1:4",
             "generation_id": "generation-1",

@@ -22,6 +22,12 @@ def profile(host='server.example.com', **extra):
     ('2001:db8::5','https://[2001:db8::5]'),
 ])
 def test_managed_addresses(host, origin):
+    """
+    GIVEN public service URLs with the supplied host, origin cases.
+    WHEN URL_PATHS.items() runs.
+    THEN urls equals {key: origin + path for key, path in URL_PATHS.items()} and
+      child_url() equals origin + '/identity/realms/rokorag'.
+    """
     urls=public_urls(profile(host))
     assert urls=={key:origin+path for key,path in URL_PATHS.items()}
     assert child_url(urls['KEYCLOAK_PUBLIC_URL'],'realms/rokorag')==origin+'/identity/realms/rokorag'
@@ -29,6 +35,12 @@ def test_managed_addresses(host, origin):
 
 
 def test_identity_and_tunnel_origins_remain_separate():
+    """
+    GIVEN the public service URLs case configured with before.
+    WHEN settings_for() runs.
+    THEN result['KEYCLOAK_PUBLIC_URL'] equals 'https://server.example.com/identity' and
+      result['CONSOLE_PUBLIC_URL'] equals 'https://server.example.com'.
+    """
     config={'ingress':profile(identity_origin='https://login.example.net'),
             'settings':{'CONSOLE_PUBLIC_URL':'https://stale.invalid','ROKORAG_CLAUDE_ORIGIN':'https://claude.example.net'}}
     before=deepcopy(config)
@@ -41,6 +53,13 @@ def test_identity_and_tunnel_origins_remain_separate():
 
 
 def test_save_load_change_and_restore_without_duplicate_settings(tmp_path):
+    """
+    GIVEN the public service URLs case configured with path.
+    WHEN ops.read_settings() runs.
+    THEN loaded['settings']['SIGNOZ_PUBLIC_URL'] equals
+      'https://server.example.com/logs/' and URL_PATHS.keys() &
+      stored['settings'].keys() is false or empty.
+    """
     config={key:value for key,value in configuration().items() if key in ops.EDITABLE_FIELDS}
     config['ingress']=profile()
     config['settings'].update({key:'https://stale.invalid' for key in URL_PATHS})
@@ -62,6 +81,12 @@ def test_save_load_change_and_restore_without_duplicate_settings(tmp_path):
 
 
 def test_development_explicit_urls_keep_their_origins_and_ports():
+    """
+    GIVEN the public service URLs fixtures used by this case.
+    WHEN settings_for() runs.
+    THEN result['SIGNOZ_PUBLIC_URL'] equals 'http://monitor.example.com:18040/custom/'
+      and result['KEYCLOAK_PUBLIC_URL'] equals 'https://identity.example.com/custom'.
+    """
     config={'settings':{'SIGNOZ_PUBLIC_URL':'http://monitor.example.com:18040/custom',
                         'KEYCLOAK_PUBLIC_URL':'https://identity.example.com/custom/'}}
     result=settings_for(config)
@@ -73,17 +98,33 @@ def test_development_explicit_urls_keep_their_origins_and_ports():
 @pytest.mark.parametrize('value', ['https://user:password@example.com', 'https://host/path?x=1',
                                   'https://host/#fragment', 'https://host:invalid', '//host', 'https://host\\other'])
 def test_invalid_public_base_urls_fail(value):
+    """
+    GIVEN public service URLs with the supplied value cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     with pytest.raises(ValueError):
         from_environment('CONSOLE_PUBLIC_URL',{'CONSOLE_PUBLIC_URL':value})
 
 
 @pytest.mark.parametrize('path',['/api','../api','https://other/api','//other/api'])
 def test_child_endpoints_cannot_replace_the_service_base(path):
+    """
+    GIVEN public service URLs with the supplied path cases.
+    WHEN pytest.raises() runs.
+    THEN child endpoints cannot replace the service base.
+    """
     with pytest.raises(ValueError):
         child_url('https://server.example.com/logs/',path)
 
 
 def test_rendered_consumers_use_one_address_map(tmp_path):
+    """
+    GIVEN the public service URLs fixtures used by this case.
+    WHEN ops.render() runs.
+    THEN stack['services']['console']['environment'][key] equals value and
+      stack['services']['traefik']['environment'][key] equals expected[key].
+    """
     config=configuration()
     config['ingress']=profile()
     config['observability']=True
@@ -102,6 +143,11 @@ def test_rendered_consumers_use_one_address_map(tmp_path):
 
 
 def test_upgrade_refreshes_generated_routes_without_reissuing_certificates(tmp_path):
+    """
+    GIVEN the public service URLs case configured with manager.
+    WHEN ingress_service.install() runs.
+    THEN upgrade refreshes generated routes without reissuing certificates.
+    """
     from scripts.deployment import ingress_service
     manager=SimpleNamespace(root=tmp_path,config={'ingress':profile(),'stack':'rokorag'},settings=tmp_path/'settings.json')
     with patch.object(ingress_service,'Manager',return_value=manager), \

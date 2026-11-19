@@ -19,6 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_signoz_release_uses_pinned_community_image():
+    """
+    GIVEN the release bundle fixtures used by this case.
+    WHEN artifacts.catalog() runs.
+    THEN signoz release uses pinned community image.
+    """
     import yaml
     recipe = artifacts.catalog(ROOT)['signoz']['default']
     assert recipe['build'] is None
@@ -35,6 +40,11 @@ spec.loader.exec_module(builder)
 
 
 def test_missing_build_command_reports_executable_and_working_directory():
+    """
+    GIVEN the release bundle fixtures used by this case.
+    WHEN unittest.TestCase() runs.
+    THEN missing build command reports executable and working directory.
+    """
     with patch.object(builder.subprocess, 'run', side_effect=FileNotFoundError(2, 'not found')):
         with unittest.TestCase().assertRaisesRegex(ValueError, r'Could not start missing-tool.*build-directory'):
             builder.run(['missing-tool', '--version'], cwd='build-directory')
@@ -42,9 +52,20 @@ def test_missing_build_command_reports_executable_and_working_directory():
 
 class MigrationFormatTests(unittest.TestCase):
     def test_all_release_migrations_have_ordered_dbmate_sections(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.validate_migration_markers() runs.
+        THEN the assertions verify all release migrations have ordered dbmate sections.
+        """
         builder.validate_migration_markers(ROOT)
 
     def test_rejects_missing_duplicate_or_reversed_markers_with_filename(self):
+        """
+        GIVEN release bundle with filename.
+        WHEN builder.validate_migration_markers() runs.
+        THEN the assertions verify rejects missing duplicate or reversed markers with
+          filename.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             migration = root / 'deployment/sql/migrations/admin/007_example.sql'
@@ -57,6 +78,11 @@ class MigrationFormatTests(unittest.TestCase):
                         builder.validate_migration_markers(root)
 
     def test_accepts_forward_only_migration(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.validate_migration_markers() runs.
+        THEN the assertions verify accepts forward only migration.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             migration = root / 'deployment/sql/migrations/admin/001_example.sql'
@@ -67,6 +93,11 @@ class MigrationFormatTests(unittest.TestCase):
 
 class RepackagingTests(unittest.TestCase):
     def test_repackaging_excludes_only_the_root_manifest(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN bundle.extractall() runs.
+        THEN set() equals {'test.txt', 'nested/release-manifest.json'}.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             payload = root / 'payload'
@@ -85,6 +116,11 @@ class RepackagingTests(unittest.TestCase):
 
 class SourceCheckoutTests(unittest.TestCase):
     def test_checkout_exports_committed_subdirectories_and_repository_root(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.run() runs.
+        THEN actual equals expected.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
@@ -155,6 +191,11 @@ class FakeDocker:
 
 class ReleaseBundleTests(unittest.TestCase):
     def test_script_services_remain_upstream_in_every_distribution_mode(self):
+        """
+        GIVEN the release bundle case configured with recipes.
+        WHEN any() runs.
+        THEN any() is false and item['reference'] equals the expected value.
+        """
         recipes = {name: self.catalog[name] for name in ('rabbitmq', 'signoz')}
         with tempfile.TemporaryDirectory() as directory:
             for options in ({}, {'bundle_images': True}, {'bundle_own_images': True}):
@@ -170,6 +211,11 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertEqual('imageId' in item, bool(options.get('bundle_images')))
 
     def test_inspect_platform_detects_and_caches_client_flag_support(self):
+        """
+        GIVEN the release bundle case configured with good.
+        WHEN builder.verify_image() runs.
+        THEN inspect platform detects and caches client flag support.
+        """
         good = FakeDocker().inspect('source')
         for supported in (False, True):
             with self.subTest(supported=supported):
@@ -185,6 +231,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertEqual(commands[1:], [docker.command + ['image', 'inspect'] + flags + ['source']] * 2)
 
     def test_legacy_inspect_rejects_wrong_platform_and_incomplete_images(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN FakeDocker().inspect() runs.
+        THEN legacy inspect rejects wrong platform and incomplete images.
+        """
         good = FakeDocker().inspect('source')
         for bad in ({**good, 'Architecture': 'arm64'}, {**good, 'Os': 'windows'},
                     {**good, 'Config': None}, {**good, 'RootFS': {}}):
@@ -195,6 +246,11 @@ class ReleaseBundleTests(unittest.TestCase):
                         builder.verify_image(docker, 'source')
 
     def test_docker_client_paths_preserve_native_contexts(self):
+        """
+        GIVEN the release bundle case configured with source.
+        WHEN builder.Docker() runs.
+        THEN run receives no calls and path equals str().
+        """
         source = ROOT / 'build' / 'test files' / 'launcher.test'
         for command in (['docker'], ['docker.exe'],
                         ['docker', '--context', 'another-engine'],
@@ -209,6 +265,12 @@ class ReleaseBundleTests(unittest.TestCase):
                                  command + ['cp', path, 'container:/tmp/launcher.test'])
 
     def test_wsl_client_paths_use_the_configured_distribution(self):
+        """
+        GIVEN the release bundle case configured with source.
+        WHEN docker.path() runs.
+        THEN path equals translated and run.call_args.args[0] equals command[:-1] +
+          ['wslpath', '-a', str(source.resolve())].
+        """
         source = ROOT / 'build' / 'test files' / 'launcher.test'
         for executable in ('wsl', 'wsl.exe'):
             command = [executable, '--distribution', 'Other-Distro', '--exec', 'docker']
@@ -225,6 +287,11 @@ class ReleaseBundleTests(unittest.TestCase):
                                  command + ['cp', translated, 'container:/tmp/launcher.test'])
 
     def test_launcher_copies_binary_and_propagates_container_failure(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.test_launcher() runs.
+        THEN launcher copies binary and propagates container failure.
+        """
         for exit_code in (0, 1):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
                 docker = Mock(side_effect=['test-container', None, None, str(exit_code), None])
@@ -245,6 +312,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertEqual(calls[-1].args, ('rm', '--force', 'test-container'))
 
     def test_launcher_removes_container_when_copy_fails(self):
+        """
+        GIVEN the release bundle scenario where copy fails.
+        WHEN builder.test_launcher() runs.
+        THEN launcher removes container when copy fails.
+        """
         with tempfile.TemporaryDirectory() as directory:
             failure = subprocess.CalledProcessError(1, ['docker', 'cp'])
             docker = Mock(side_effect=['test-container', failure, None])
@@ -255,6 +327,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(docker.call_args.args, ('rm', '--force', 'test-container'))
 
     def test_incomplete_local_image_is_pulled_once_and_rechecked(self):
+        """
+        GIVEN the release bundle case configured with docker and good.
+        WHEN builder.verify_image() runs.
+        THEN incomplete local image is pulled once and rechecked.
+        """
         docker = FakeDocker()
         good = docker.inspect('source')
         with patch.object(docker, 'inspect_platform', side_effect=[{'Config': {}}, good]):
@@ -265,6 +342,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 builder.verify_image(docker, 'source', pull=True)
 
     def test_bundle_records_platform_identity_instead_of_index(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.build_images() runs.
+        THEN bundle records platform identity instead of index.
+        """
         with tempfile.TemporaryDirectory() as directory:
             docker = FakeDocker()
             original = docker.inspect_platform
@@ -279,6 +361,12 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(item['reference'], 'example/image:v1')
 
     def test_docker_tar_checksum_payload_and_executable_setup(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.file_checksum() runs.
+        THEN bundle.suffix equals '.tar' and the expected value equals
+          artifacts.file_checksum().
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             payload = root / 'payload'
@@ -306,6 +394,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(bundle.with_suffix('.tar.partial').exists())
 
     def test_bundled_build_exports_all_runtime_images_without_push(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN any() runs.
+        THEN any() is false and 'imageId' appears in item.
+        """
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
@@ -344,6 +437,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(metadata['sha256'], hashlib.sha256(b'archive').hexdigest())
 
     def test_own_image_bundle_excludes_unmodified_upstream_images(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN any() runs.
+        THEN any() is false and 'imageId' in item equals own.
+        """
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
@@ -376,6 +474,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(len(exports), 1)
 
     def test_partial_bundle_loads_own_images_and_pulls_only_missing_upstream(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.pull_images() runs.
+        THEN partial bundle loads own images and pulls only missing upstream.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -417,12 +520,22 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(any(cmd[0] in {'pull', 'image'} for cmd in docker.commands))
 
     def test_own_bundle_rejects_conflicting_options_before_building(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.build_release() runs.
+        THEN own bundle rejects conflicting options before building.
+        """
         for option in ('bundle_images', 'native_only', 'registry_only'):
             with self.subTest(option=option), self.assertRaisesRegex(ValueError, 'cannot be combined'):
                 builder.build_release(SimpleNamespace(publish=True, plan=False, bundle_own_images=True,
                                                      **{option: True}))
 
     def test_bundle_rejects_two_different_images_under_one_version_tag(self):
+        """
+        GIVEN the release bundle case configured with recipes.
+        WHEN builder.build_images() runs.
+        THEN bundle rejects two different images under one version tag.
+        """
         recipes = {name: {'default': {'build': None, 'secretAdapter': False,
                                       'upstream': 'example/image:v1@sha256:' + digest * 64}}
                    for name, digest in [('first', 'a'), ('second', 'b')]}
@@ -432,6 +545,11 @@ class ReleaseBundleTests(unittest.TestCase):
                                      'v1', Path(directory) / 'launcher', bundle_images=True)
 
     def test_bundled_install_loads_verifies_and_never_pulls_local_images(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.pull_images() runs.
+        THEN bundled install loads verifies and never pulls local images.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -484,6 +602,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 artifacts.pull_images(root, docker, self.config, stack)
 
     def test_complete_bundle_installs_and_retries_without_registry_access(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN self.fail() runs.
+        THEN complete bundle installs and retries without registry access.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -548,6 +671,12 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(any(cmd[:2] == ('image', 'load') for cmd in docker.commands))
 
     def test_registry_tags_install_without_archive_or_image_id_matching(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN loaded.get() runs.
+        THEN args equals ('pull', '--platform', 'linux/amd64', reference) and
+          stack['services']['console']['image'] equals reference.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -570,6 +699,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(docker.commands, [])
 
     def test_selection_rejects_invalid_references_but_ignores_build_image_ids(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN invalid['images']['traefik']['default'].update() runs.
+        THEN selection rejects invalid references but ignores build image IDs.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -594,6 +728,11 @@ class ReleaseBundleTests(unittest.TestCase):
                              {'traefik': 'traefik:v3.7.11'})
 
     def test_failed_build_removes_previous_archives_before_configuration(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.build_release() runs.
+        THEN failed build removes previous archives before configuration.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / 'build/dist'
@@ -608,6 +747,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual({p.name for p in output.iterdir()}, {'notes.txt', 'extracted'})
 
     def test_plan_does_not_clear_archives(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.build_release() runs.
+        THEN plan does not clear archives.
+        """
         args = SimpleNamespace(publish=False, plan=True, config=None)
         with patch.object(builder, 'clear_release_archives') as clear, patch.object(builder, 'configuration', side_effect=ValueError('bad config')):
             with self.assertRaises(ValueError):
@@ -615,6 +759,11 @@ class ReleaseBundleTests(unittest.TestCase):
             clear.assert_not_called()
 
     def test_working_tree_snapshot_includes_edits_and_excludes_ignored_outputs(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN subprocess.run() runs.
+        THEN working tree snapshot includes edits and excludes ignored outputs.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source, target = root / 'source', root / 'snapshot'
@@ -659,6 +808,11 @@ class ReleaseBundleTests(unittest.TestCase):
         (root / '.release-bundle').write_text('1')
 
     def test_all_services_and_variants_including_optional_services(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN build.get() runs.
+        THEN set() equals set() and set() equals {'cpu', 'gpu'}.
+        """
         self.assertEqual(set(self.catalog), set(self.template['services']))
         self.assertEqual(set(self.catalog['fastembed']), {'cpu', 'gpu'})
         for name in ('console', 'rokorag'):
@@ -668,6 +822,11 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertEqual(self.catalog['indexing-worker'], self.catalog['scan-worker'])
 
     def test_repository_override_preserves_digests_and_upstream_for_all_variants(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN operations.read_settings() runs.
+        THEN repository override preserves digests and upstream for all variants.
+        """
         from scripts.setup.image_repository import configure
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -691,12 +850,22 @@ class ReleaseBundleTests(unittest.TestCase):
                     self.assertEqual(reference.split('@')[1], original.split('@')[1])
 
     def test_repository_override_rejects_invalid_prefixes(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.validate_repository_prefix() runs.
+        THEN repository override rejects invalid prefixes.
+        """
         for prefix in ('https://host/team', 'user:password@host/team', 'host/team:latest',
                        'host/team@sha256:abc', 'host/team/', 'host:99999/team', '', '../team'):
             with self.subTest(prefix=prefix), self.assertRaises(ValueError):
                 artifacts.validate_repository_prefix(prefix)
 
     def test_repository_override_does_not_install_old_registry_certificate(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.pull_images() runs.
+        THEN repository override does not install old registry certificate.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -709,6 +878,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 trust.assert_not_called()
 
     def test_selection_across_feature_and_gpu_combinations(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.select_images() runs.
+        THEN set() equals set() and selected['fastembed'] equals expected.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -726,6 +900,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertEqual(selected['fastembed'], expected)
 
     def test_release_commands_do_not_depend_on_ide_launcher(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN artifacts.select_images() runs.
+        THEN service['command'] equals the expected value and any() is false.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -740,6 +919,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(stack['services']['console']['command'][1:3], ['-m', 'uvicorn'])
 
     def test_incomplete_release_never_falls_back_to_build(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN operations.build_images() runs.
+        THEN operations.DeploymentError is raised and docker.commands equals [].
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -755,6 +939,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 artifacts.read_manifest(root)
 
     def test_custom_base_and_rebuild_rejected(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN self.fixture() runs.
+        THEN the assertions verify custom base and rebuild rejected.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -765,6 +954,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 artifacts.pull_images(root, FakeDocker(), self.config, {'services': {}}, rebuild=True)
 
     def test_release_branch_only_pulls_and_health_wrapper_is_idempotent(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN operations.build_images() runs.
+        THEN release branch only pulls and health wrapper is idempotent.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root)
@@ -779,6 +973,12 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual([command[0] for command in docker.commands], ['pull'])
 
     def test_builder_deduplicates_and_publishes_adapters(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.build_images() runs.
+        THEN result['indexing-worker'] equals result['scan-worker'] and
+          result['fastembed']['cpu'] differs from result['fastembed']['gpu'].
+        """
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
@@ -796,6 +996,12 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertIn('"serve"', wrapper)
 
     def test_zip_checksums_native_and_corruption(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN archive.getinfo() runs.
+        THEN compress_type equals zipfile.ZIP_STORED and compress_type equals
+          zipfile.ZIP_DEFLATED.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             payload = root / 'payload'
@@ -823,10 +1029,20 @@ class ReleaseBundleTests(unittest.TestCase):
                 artifacts.verify_files(payload)
 
     def test_config_path_is_relative_to_config_file(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN (ROOT.parent / 'win-native').resolve() runs.
+        THEN config path is relative to config file.
+        """
         config = builder.configuration(ROOT / 'build/build.json')
         self.assertEqual(config['nativeRepository'], (ROOT.parent / 'win-native').resolve())
 
     def test_registry_prefix_validation(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.image_repository_prefix() runs.
+        THEN builder.image_repository_prefix() equals prefix and ValueError is raised.
+        """
         for prefix in ('docker.io/my-org', 'registry.rokorag.test:5000/rokorag-dev',
                        'registry.example.com/team/modified_build', 'localhost:5000/dev',
                        '192.168.1.20:5000/team', 'examplehost:5000/dev'):
@@ -843,6 +1059,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 builder.image_repository_prefix(prefix)
 
     def test_registry_destinations_preserved_through_publish_and_deploy(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN selected['fastembed'].startswith() runs.
+        THEN selected['fastembed'].startswith() is true and len() equals 2.
+        """
         for prefix in ('docker.io/my-org', 'registry.test:5000/dev', 'registry.example.com/team/product'):
             with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
                 tree = Path(directory)
@@ -865,6 +1086,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertTrue(all(tag.startswith(prefix + '/') for tag in pushes))
 
     def test_legacy_registry_config_has_migration_message(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN builder.configuration() runs.
+        THEN legacy registry config has migration message.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'build.json'
             path.write_text(json.dumps({'nativeRepository': '../native', 'dockerHubNamespace': 'example'}))
@@ -872,6 +1098,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 builder.configuration(path)
 
     def test_payload_has_native_and_setup_without_compiler_sources(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN is_file() runs.
+        THEN payload has native and setup without compiler sources.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source, native, payload = root / 'source', root / 'native', root / 'payload'
@@ -901,6 +1132,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse((payload / 'deployment/launcher.go').exists())
 
     def test_split_keeps_image_archive_and_linux_runtime_out_of_native(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN (native / 'native/win-x64/agent.exe').exists() runs.
+        THEN split keeps image archive and Linux runtime out of native.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             payload, native = root / 'docker', root / 'native'
@@ -922,6 +1158,11 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertTrue((payload / 'scripts/setup/debian.sh').exists())
 
     def test_push_failure_does_not_produce_image_catalog(self):
+        """
+        GIVEN the release bundle case configured with docker.
+        WHEN builder.published_digest() runs.
+        THEN push failure does not produce image catalog.
+        """
         docker = FakeDocker()
         def fail(*args, **kwargs):
             raise RuntimeError('push failed')
@@ -929,6 +1170,11 @@ class ReleaseBundleTests(unittest.TestCase):
             builder.published_digest(docker, 'example/image:v1')
 
     def test_coordinator_builds_both_projects_and_packages_complete_catalog(self):
+        """
+        GIVEN the release bundle fixtures used by this case.
+        WHEN bundle.read() runs.
+        THEN commit equals 'a' * 40 and bundle.read('setup.sh').startswith() is true.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'build').mkdir()

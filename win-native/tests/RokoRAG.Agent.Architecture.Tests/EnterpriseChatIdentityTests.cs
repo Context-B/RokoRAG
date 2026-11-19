@@ -101,6 +101,7 @@ public sealed class EnterpriseChatIdentityTests
     }
 
 
+    // Entra exchanges and caches SID but validates each request.
     [Fact]
     public async Task Entra_exchanges_and_caches_sid_but_validates_each_request()
     {
@@ -129,6 +130,7 @@ public sealed class EnterpriseChatIdentityTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => identity.Resolve(token, default));
     }
 
+    // Invalid directory identity is not cached.
     [Theory]
     [InlineData(null, User)]
     [InlineData("session-id", User)]
@@ -145,6 +147,7 @@ public sealed class EnterpriseChatIdentityTests
         Assert.Equal(2, provider.Lookups);
     }
 
+    // Okta exchanges grant rejects replay and keeps SID out of token.
     [Fact]
     public async Task Okta_exchanges_grant_rejects_replay_and_keeps_sid_out_of_token()
     {
@@ -167,6 +170,7 @@ public sealed class EnterpriseChatIdentityTests
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => identity.Resolve(token, default));
     }
 
+    // Fresh credentials renew access and expired SID cache without restart.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -199,6 +203,7 @@ public sealed class EnterpriseChatIdentityTests
         Assert.Equal(2, provider.Lookups); // 31 minutes: resolve and cache the SID again.
     }
 
+    // Cache coalesces concurrent misses and isolates identities.
     [Fact]
     public async Task Cache_coalesces_concurrent_misses_and_isolates_identities()
     {
@@ -211,6 +216,7 @@ public sealed class EnterpriseChatIdentityTests
         await cache.Resolve("issuer|bob", Lookup, default); Assert.Equal(3, calls);
     }
 
+    // Okta replay survives restart and configuration generation revokes tokens.
     [Fact]
     public async Task Okta_replay_survives_restart_and_configuration_generation_revokes_tokens()
     {
@@ -243,6 +249,7 @@ public sealed class EnterpriseChatIdentityTests
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); File.Delete(database); }
     }
 
+    // Untrusted signing key is rejected.
     [Fact]
     public async Task Untrusted_signing_key_is_rejected()
     {

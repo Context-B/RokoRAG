@@ -13,6 +13,7 @@ public sealed class StorageSourceTests : IDisposable
         "rokorag-win-agent-tests",
         Guid.NewGuid().ToString("N"));
 
+    // Repository applies versioned controller snapshot without writing state.
     [Fact]
     public async Task RepositoryAppliesVersionedControllerSnapshotWithoutWritingState()
     {
@@ -30,6 +31,7 @@ public sealed class StorageSourceTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_directory, "agent-state.json")));
     }
 
+    // Repository rejects stale configuration revision.
     [Fact]
     public async Task RepositoryRejectsStaleConfigurationRevision()
     {
@@ -43,6 +45,7 @@ public sealed class StorageSourceTests : IDisposable
                 CancellationToken.None).AsTask());
     }
 
+    // Legacy JSON is available for one import and removed only after hydration.
     [Fact]
     public async Task LegacyJsonIsAvailableForOneImportAndRemovedOnlyAfterHydration()
     {
@@ -79,6 +82,7 @@ public sealed class StorageSourceTests : IDisposable
         Assert.False(File.Exists(statePath));
     }
 
+    // Manager runs lifecycle through binding boundary.
     [Fact]
     public async Task ManagerRunsLifecycleThroughBindingBoundary()
     {
@@ -125,6 +129,7 @@ public sealed class StorageSourceTests : IDisposable
             CancellationToken.None));
     }
 
+    // Validation allows mapped drive for smb.
     [Fact]
     public void ValidationAllowsMappedDriveForSmb()
     {

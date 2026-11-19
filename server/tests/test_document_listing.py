@@ -40,6 +40,12 @@ class ListingTests(unittest.TestCase):
         self.service = DocumentListingService(self.repo)
 
     def test_mixed_permissions_only_emit_allowed_metadata(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.service.list_authorized() runs.
+        THEN [r.document_id for r in result.results] equals [UUID(int=2)] and set()
+          equals the expected value.
+        """
         self.repo.candidates.return_value = rows(3)
         self.auth.authorize.return_value = [False, True, False]
         result = self.service.list_authorized(DocumentListInput(), 'token', self.auth)
@@ -50,6 +56,12 @@ class ListingTests(unittest.TestCase):
         self.auth.validate.assert_called_once_with('token')
 
     def test_page_limit_resumes_after_last_returned_document_without_skipping(self):
+        """
+        GIVEN the document listing case configured with request.
+        WHEN self.service.list_authorized() runs.
+        THEN self.repo.continuation receives the expected call and [r.document_id for r
+          in first.results + second.results] equals [UUID(int=2), UUID(int=3)].
+        """
         self.repo.candidates.return_value = rows(3)
         self.auth.authorize.return_value = [False, True, True]
         request = DocumentListInput(limit=1)
@@ -62,6 +74,11 @@ class ListingTests(unittest.TestCase):
         self.assertIsNone(second.next_cursor)
 
     def test_denied_only_page_can_continue_and_scan_is_bounded(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.service.list_authorized() runs.
+        THEN denied only page can continue and scan is bounded.
+        """
         self.repo.candidates.return_value = rows(1001)
         self.auth.authorize.return_value = [False] * 1000
         result = self.service.list_authorized(DocumentListInput(), 'token', self.auth)
@@ -71,6 +88,11 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(self.repo.continuation.call_args.args[0], UUID(int=1000))
 
     def test_empty_corpus_and_unsupported_paths(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.service.list_authorized() runs.
+        THEN result.results equals [] and result.next_cursor is absent.
+        """
         for candidates in [[], [(uuid4(), 'hidden.txt', '/unregistered/hidden.txt', None)]]:
             self.repo.candidates.return_value = candidates
             result = self.service.list_authorized(DocumentListInput(), 'token', self.auth)
@@ -79,6 +101,11 @@ class ListingTests(unittest.TestCase):
         self.auth.authorize.assert_not_called()
 
     def test_invalid_decisions_and_final_revocation_fail_closed(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN rows() runs.
+        THEN RuntimeError is raised and ChatAuthenticationError is raised.
+        """
         self.repo.candidates.return_value = rows(2)
         for decisions in [[], [True], [1, True]]:
             self.auth.authorize.return_value = decisions
@@ -91,6 +118,11 @@ class ListingTests(unittest.TestCase):
         self.repo.continuation.assert_not_called()
 
     def test_explicit_development_bypass_still_revalidates(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.service.list_authorized() runs.
+        THEN len() equals 1 and self.auth.validate receives the expected call.
+        """
         self.repo.candidates.return_value = [(uuid4(), 'file.txt', '/non-native/file.txt', None)]
         self.auth.allow_all_documents = True
         self.auth.authorize.return_value = [True]
@@ -98,6 +130,12 @@ class ListingTests(unittest.TestCase):
         self.auth.validate.assert_called_once()
 
     def test_input_validation_and_normalization(self):
+        """
+        GIVEN the document listing case configured with request.
+        WHEN literal_like() runs.
+        THEN request.name_contains equals 'report%_!' and request.path_prefix equals
+          ROOT.lower() + '/folder'.
+        """
         request = DocumentListInput(name_contains=' REPORT%_! ', path_prefix=ROOT + '/Folder/')
         self.assertEqual(request.name_contains, 'report%_!')
         self.assertEqual(request.path_prefix, ROOT.lower() + '/folder')
@@ -116,6 +154,12 @@ class RepositoryTests(unittest.TestCase):
         self.repo._connect = MagicMock(return_value=self.connection)
 
     def test_query_filters_completed_active_documents_without_embeddings(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.repo.candidates() runs.
+        THEN "v.role='active'" appears in sql and 'indexing.index_documents' appears in
+          sql.
+        """
         self.connection.execute.return_value.fetchall.return_value = []
         self.repo.candidates(DocumentListInput(name_contains='a%_!', path_prefix='/folder'))
         sql, params = self.connection.execute.call_args.args
@@ -127,6 +171,12 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn('ORDER BY d.id', sql)
 
     def test_expired_missing_and_filter_mismatched_cursors(self):
+        """
+        GIVEN the document listing case configured with request.
+        WHEN self.repo.candidates() runs.
+        THEN InvalidListingCursor is raised and
+          self.connection.execute.call_args.args[1][0] equals UUID().
+        """
         request = DocumentListInput(cursor='x' * 43)
         for row in [None, (uuid4(), 'different', '')]:
             self.connection.execute.return_value.fetchone.return_value = row
@@ -138,6 +188,11 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn('expires_at > now()', self.connection.execute.call_args_list[-2].args[0])
 
     def test_continuation_stores_only_hash_and_cleans_expired_rows(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN self.repo.continuation() runs.
+        THEN len() equals 43 and params equals the expected value.
+        """
         token = self.repo.continuation(UUID(int=4), DocumentListInput())
         self.assertEqual(len(token), 43)
         sql, params = self.connection.execute.call_args.args
@@ -156,6 +211,11 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
 
     def test_authentication_errors_and_dependency_outages(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN the client sends POST /api/v1/documents/list.
+        THEN status_code equals 401 and response.status_code equals status.
+        """
         self.assertEqual(self.client.post('/api/v1/documents/list', json={}).status_code, 401)
         for error, status in [(ChatAuthenticationError(), 401), (NativeStorageError('private', 503), 503)]:
             with patch.object(ChatAuthorization, 'validate', side_effect=error):
@@ -164,6 +224,11 @@ class ApiTests(unittest.TestCase):
                 self.assertNotIn('private', response.text)
 
     def test_both_providers_and_safe_error_handling(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN the client sends POST /api/v1/documents/list.
+        THEN response.status_code equals 200 and auth.provider equals provider.
+        """
         for provider in ['openai', 'claude']:
             with patch.object(ChatAuthorization, 'validate'), \
                     patch('app.api.routes.documents.DocumentListingService') as service:
@@ -188,6 +253,11 @@ class ApiTests(unittest.TestCase):
                 self.assertNotIn('private path', response.text + str(logs.output))
 
     def test_listing_authorization_trace_does_not_include_candidate_paths(self):
+        """
+        GIVEN the document listing case configured with stub.
+        WHEN pb.AuthorizationDecision() runs.
+        THEN listing authorization trace does not include candidate paths.
+        """
         from rokorag.native.v1 import file_authorization_pb2 as pb
         stub = MagicMock()
         stub.AuthorizeChatBatch.return_value = pb.AuthorizeBatchResponse(decisions=[
@@ -203,6 +273,12 @@ class ApiTests(unittest.TestCase):
 
 class McpTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_and_invocation_for_both_providers(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN backend.list_documents() runs.
+        THEN request.url.path equals '/api/v1/documents/list' and
+          request.headers['Authorization'] equals 'Bearer token'.
+        """
         for provider in ['openai', 'claude']:
             def handler(request):
                 self.assertEqual(request.url.path, '/api/v1/documents/list')
@@ -226,6 +302,11 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 await backend.list_documents()
 
     async def test_listing_response_limits_and_errors(self):
+        """
+        GIVEN the document listing fixtures used by this case.
+        WHEN httpx.Response() runs.
+        THEN listing response limits and errors.
+        """
         for outcome in [httpx.Response(503, text='private'), httpx.Response(200, content=b'x' * 512001),
                         httpx.Response(200, text='private'), httpx.ReadTimeout('private')]:
             def handler(request):

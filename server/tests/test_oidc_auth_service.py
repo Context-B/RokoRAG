@@ -133,6 +133,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         )
 
     def test_login_uses_authorization_code_pkce_state_and_nonce(self) -> None:
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN login uses authorization code pkce state and nonce.
+        """
         start = self.service.begin_login("//attacker.example")
 
         self.assertIsNotNone(self.repository.login)
@@ -146,6 +151,12 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertNotEqual(query["code_challenge"][0], self.repository.login[3])
 
     def test_verified_administrator_creates_opaque_console_session(self) -> None:
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN self.repository.login is not None and
+          result.principal.is_pipeline_administrator is true.
+        """
         start = self.service.begin_login("/admin/ai")
         assert self.repository.login is not None
         self.id_token = self.signed_token(self.repository.login[2])
@@ -160,6 +171,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertEqual(result.return_to, "/admin/ai")
 
     def test_verified_identity_does_not_create_a_console_session(self):
+        """
+        GIVEN the OIDC auth service case configured with start.
+        WHEN self.service.verify_login() runs.
+        THEN verified identity does not create a console session.
+        """
         start = self.service.begin_login('/d/document', required_role='rokorag-pipeline-admin')
         self.id_token = self.signed_token(self.repository.login[2])
         verified = self.service.verify_login(start.transaction_token, self.repository.login[1], 'code')
@@ -168,6 +184,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.session_principal)
 
     def test_personal_client_uses_its_own_callback_and_rejects_console_audience(self):
+        """
+        GIVEN the OIDC auth service case configured with start.
+        WHEN parse_qs() runs.
+        THEN personal client uses its own callback and rejects console audience.
+        """
         service = OidcAuthService(self.repository,
             keycloak_internal_url='http://keycloak:8080',
             keycloak_public_url='http://localhost:18050',
@@ -183,6 +204,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.session_principal)
 
     def test_callback_path_cannot_change_origin_or_include_parameters(self):
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN the test evaluates the prepared state.
+        THEN callback path cannot change origin or include parameters.
+        """
         for path in ('//evil.test/callback', '/\\evil.test', '/callback?next=x', '/callback#fragment'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 OidcAuthService(self.repository, keycloak_internal_url='http://keycloak:8080',
@@ -190,6 +216,11 @@ class OidcAuthServiceTests(unittest.TestCase):
                     client_secret='secret', callback_path=path)
 
     def test_id_token_nonce_must_match_the_browser_login(self) -> None:
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN ID token nonce must match the browser login.
+        """
         start = self.service.begin_login()
         assert self.repository.login is not None
         self.id_token = self.signed_token("different-nonce")
@@ -200,6 +231,11 @@ class OidcAuthServiceTests(unittest.TestCase):
             )
 
     def test_valid_signature_from_another_connection_issuer_is_rejected(self):
+        """
+        GIVEN the OIDC auth service case configured with start and nonce.
+        WHEN jwt.encode() runs.
+        THEN valid signature from another connection issuer is rejected.
+        """
         start = self.service.begin_login()
         nonce = self.repository.login[2]
         claims = jwt.decode(self.signed_token(nonce), options={'verify_signature': False})
@@ -210,6 +246,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.session_principal)
 
     def test_fresh_login_requests_reauthentication_and_rejects_old_or_missing_auth_time(self):
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN fresh login requests reauthentication and rejects old or missing auth time.
+        """
         for auth_time in (None, int(time.time()) - 300, int(time.time()) + 300, 'today', True):
             with self.subTest(auth_time=auth_time):
                 start = self.service.begin_login(require_fresh=True)
@@ -222,6 +263,11 @@ class OidcAuthServiceTests(unittest.TestCase):
                 self.assertIsNone(self.repository.session_principal)
 
     def test_fresh_login_checks_role_before_creating_session(self):
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN self.repository.session_principal is absent.
+        """
         start = self.service.begin_login(require_fresh=True, required_role='rokorag-owner')
         self.id_token = self.signed_token(self.repository.login[2], auth_time=int(time.time()))
         with self.assertRaisesRegex(OidcAuthError, 'not authorized'):
@@ -229,6 +275,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.session_principal)
 
     def test_fresh_login_accepts_recent_authentication(self):
+        """
+        GIVEN the OIDC auth service case configured with start.
+        WHEN self.service.complete_login() runs.
+        THEN fresh login accepts recent authentication.
+        """
         start = self.service.begin_login(require_fresh=True, required_role='rokorag-pipeline-admin')
         self.id_token = self.signed_token(self.repository.login[2], auth_time=int(time.time()))
         result = self.service.complete_login(start.transaction_token, self.repository.login[1], 'code')
@@ -236,6 +287,11 @@ class OidcAuthServiceTests(unittest.TestCase):
         self.assertIsNone(self.repository.login)
 
     def test_redirects_cannot_escape_to_another_host(self):
+        """
+        GIVEN the OIDC auth service fixtures used by this case.
+        WHEN self.service.begin_login() runs.
+        THEN redirects cannot escape to another host.
+        """
         for value in ('//evil.test', '/\\evil.test', '/\nevil.test'):
             self.service.begin_login(value)
             self.assertEqual(self.repository.login[4], '/')

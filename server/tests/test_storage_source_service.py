@@ -21,6 +21,11 @@ from app.dataservices.storage_source_service import (
 
 class StorageSourceValidationTests(unittest.TestCase):
     def test_cifs_root_is_normalized_without_accepting_credentials(self) -> None:
+        """
+        GIVEN the storage source service fixtures used by this case.
+        WHEN StorageSourceService._validate() runs.
+        THEN cifs root is normalized without accepting credentials.
+        """
         normalized = StorageSourceService._validate(
             StorageSourceInput(
                 display_name=" Finance share ",
@@ -46,6 +51,11 @@ class StorageSourceValidationTests(unittest.TestCase):
             )
 
     def test_nfs_root_requires_export_and_compatible_authentication(self) -> None:
+        """
+        GIVEN the storage source service fixtures used by this case.
+        WHEN StorageSourceService._validate() runs.
+        THEN nfs root requires export and compatible authentication.
+        """
         valid = StorageSourceService._validate(
             StorageSourceInput(
                 display_name="Research",
@@ -69,6 +79,12 @@ class StorageSourceValidationTests(unittest.TestCase):
         self.assertIn("auth_mode", raised.exception.errors)
 
     def test_password_and_kerberos_modes_require_a_secret_reference(self) -> None:
+        """
+        GIVEN the storage source service fixtures used by this case.
+        WHEN StorageSourceService._validate() runs.
+        THEN StorageSourceValidationError is raised and 'secret_reference' appears in
+          raised.exception.errors.
+        """
         with self.assertRaises(StorageSourceValidationError) as raised:
             StorageSourceService._validate(
                 StorageSourceInput(
@@ -97,6 +113,12 @@ class StorageSourcePersistenceTests(unittest.TestCase):
         )
 
     def test_create_persists_non_secret_configuration_at_stable_runtime_path(self) -> None:
+        """
+        GIVEN the storage source service case configured with source ID and cursor.
+        WHEN create_source() runs.
+        THEN parameters[0] equals source_id and parameters[3] equals
+          f'/data/rokorag/sources/{source_id}'.
+        """
         source_id = UUID("11111111-1111-1111-1111-111111111111")
         cursor = MagicMock()
         cursor.fetchone.return_value = (
@@ -141,6 +163,11 @@ class StorageSourcePersistenceTests(unittest.TestCase):
         self.assertEqual(result.source_id, source_id)
 
     def test_duplicate_source_has_actionable_conflict(self) -> None:
+        """
+        GIVEN the storage source service case configured with connection and cursor.
+        WHEN create_source() runs.
+        THEN duplicate source has actionable conflict.
+        """
         connection = MagicMock()
         cursor = MagicMock()
         cursor.execute.side_effect = psycopg.errors.UniqueViolation()
@@ -162,6 +189,11 @@ class StorageSourcePersistenceTests(unittest.TestCase):
                 )
 
     def test_database_failure_recommends_pending_migrations(self) -> None:
+        """
+        GIVEN the storage source service case configured with connection and cursor.
+        WHEN psycopg.errors.NotNullViolation() runs.
+        THEN the assertions verify database failure recommends pending migrations.
+        """
         connection = MagicMock()
         cursor = MagicMock()
         cursor.execute.side_effect = psycopg.errors.NotNullViolation()
@@ -185,6 +217,11 @@ class StorageSourcePersistenceTests(unittest.TestCase):
                 )
 
     def test_remove_deletes_a_source_without_watched_folders(self) -> None:
+        """
+        GIVEN the storage source service case configured with source ID and cursor.
+        WHEN remove_source() runs.
+        THEN remove deletes a source without watched folders.
+        """
         source_id = UUID("11111111-1111-1111-1111-111111111111")
         cursor = MagicMock()
         cursor.fetchone.side_effect = [self.source_row(source_id), (0,)]
@@ -204,6 +241,11 @@ class StorageSourcePersistenceTests(unittest.TestCase):
         self.assertIn("DELETE FROM crawl.storage_sources", cursor.execute.call_args.args[0])
 
     def test_remove_preserves_a_source_with_watched_folders(self) -> None:
+        """
+        GIVEN storage source service with watched folders.
+        WHEN self.source_row() runs.
+        THEN remove preserves a source with watched folders.
+        """
         source_id = UUID("11111111-1111-1111-1111-111111111111")
         cursor = MagicMock()
         cursor.fetchone.side_effect = [self.source_row(source_id), (2,)]

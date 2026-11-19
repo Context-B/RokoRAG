@@ -15,6 +15,12 @@ from console import local_claude
 
 
 def test_bundle_contains_only_configured_binary_and_manifest(tmp_path):
+    """
+    GIVEN the local Claude case configured with identifier.
+    WHEN bundle() runs.
+    THEN bundle() is truthy and set() equals {'manifest.json',
+      'server/rokorag-proxy.exe'}.
+    """
     (tmp_path / 'version.txt').write_text('0.5.0')
     for arch in ('amd64', 'arm64'):
         (tmp_path / arch).mkdir()
@@ -36,6 +42,11 @@ def test_bundle_contains_only_configured_binary_and_manifest(tmp_path):
 
 
 def test_extension_assets_require_version_and_both_windows_binaries(tmp_path):
+    """
+    GIVEN the local Claude fixtures used by this case.
+    WHEN validate_assets() runs.
+    THEN validate_assets() equals '0.5.0' and ExtensionAssetsError is raised.
+    """
     (tmp_path / 'version.txt').write_text('0.5.0')
     for arch in ('amd64', 'arm64'):
         (tmp_path / arch).mkdir()
@@ -54,6 +65,11 @@ def test_extension_assets_require_version_and_both_windows_binaries(tmp_path):
 
 
 def test_chatgpt_plugin_contains_installer_manifest_and_desktop_bridge(tmp_path):
+    """
+    GIVEN the local Claude case configured with identifier.
+    WHEN chatgpt_archive_folder() runs.
+    THEN chatgpt_archive_folder() equals folder and set() equals the expected value.
+    """
     (tmp_path / 'version.txt').write_text('0.5.0')
     for arch in ('amd64', 'arm64'):
         (tmp_path / arch).mkdir()
@@ -80,6 +96,11 @@ def test_chatgpt_plugin_contains_installer_manifest_and_desktop_bridge(tmp_path)
 
 @pytest.mark.parametrize('host', ['127.0.0.1', 'localhost', '127.9.8.7', '[::1]', '0.0.0.0', '[::]'])
 def test_local_packages_reject_workstation_only_addresses(tmp_path, host):
+    """
+    GIVEN local Claude with the supplied host cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     for builder in (bundle, chatgpt_bundle):
         with pytest.raises(ValueError, match='server HTTPS address points to this computer'):
             builder(uuid4(), f'https://{host}/mcp', 'amd64', tmp_path)
@@ -92,6 +113,11 @@ def row():
 
 
 def test_evidence_requires_verified_windows_identity_and_current_attempt(row):
+    """
+    GIVEN the local Claude case configured with store.
+    WHEN store.record() runs.
+    THEN evidence requires verified Windows identity and current attempt.
+    """
     store = LocalClaudeStore.__new__(LocalClaudeStore)
     store.active = Mock(return_value=[row])
     store.query = Mock()
@@ -111,6 +137,12 @@ def test_evidence_requires_verified_windows_identity_and_current_attempt(row):
 
 
 def test_renewed_tokens_keep_evidence_but_other_users_do_not(row):
+    """
+    GIVEN the local Claude case configured with store and events.
+    WHEN fingerprint() runs.
+    THEN events['documents'] equals [fingerprint('document')] and store.query receives
+      no calls.
+    """
     row['subject'] = 'S-1-5-21-1'
     store = LocalClaudeStore.__new__(LocalClaudeStore)
     store.active = Mock(return_value=[row]); store.query = Mock()
@@ -125,6 +157,11 @@ def test_renewed_tokens_keep_evidence_but_other_users_do_not(row):
 
 
 def test_only_documents_from_confirmed_search_count(row):
+    """
+    GIVEN the local Claude case configured with store.
+    WHEN store.record() runs.
+    THEN store.query receives no calls and store.query receives the expected call.
+    """
     row['subject'] = 'S-1-5-21-1'
     row['events'] = {'documents': [fingerprint('known')]}
     store = LocalClaudeStore.__new__(LocalClaudeStore)
@@ -136,6 +173,11 @@ def test_only_documents_from_confirmed_search_count(row):
 
 
 def test_chatgpt_evidence_uses_separate_table(row):
+    """
+    GIVEN the local Claude case configured with store.
+    WHEN store.record() runs.
+    THEN ChatGPT evidence uses separate table.
+    """
     store = LocalChatgptStore.__new__(LocalChatgptStore)
     store.active = Mock(return_value=[row]); store.query = Mock()
     with patch('shared.local_claude.windows_subject', return_value='S-1-5-21-1'):
@@ -144,6 +186,11 @@ def test_chatgpt_evidence_uses_separate_table(row):
 
 
 def test_direct_activity_selects_desktop_setup_by_client_label():
+    """
+    GIVEN the local Claude case configured with app.
+    WHEN the client sends POST /api/v1/chat/direct/setup-activity.
+    THEN direct activity selects desktop setup by client label.
+    """
     from app.api.routes.chat_oauth import router
     app = FastAPI(); app.include_router(router)
     with patch('app.api.routes.search.native_identity', return_value=(Mock(), 'rrw1_token')), \
@@ -160,6 +207,11 @@ def test_direct_activity_selects_desktop_setup_by_client_label():
 
 
 def test_direct_mcp_app_installs_label_middleware_on_served_app():
+    """
+    GIVEN the local Claude fixtures used by this case.
+    WHEN any() runs.
+    THEN any() is truthy.
+    """
     from mcp_service.config import Settings
     from mcp_service.server import create_server
     from mcp_service.local_client import ClientLabelMiddleware
@@ -186,6 +238,11 @@ def client(monkeypatch):
 
 @pytest.mark.parametrize('phase', [1,2,3,4])
 def test_wizard_renders_steps(client, row, phase):
+    """
+    GIVEN a Claude Desktop setup at one of the supported phases.
+    WHEN the administrator opens the local connection wizard.
+    THEN the phase renders successfully within the Claude Desktop flow.
+    """
     row['phase'] = phase
     with patch.object(local_claude, 'snapshot', return_value=state(row)):
         result = client.get('/admin/chat-clients/local')
@@ -194,6 +251,12 @@ def test_wizard_renders_steps(client, row, phase):
 
 
 def test_chatgpt_wizard_guides_local_plugin_install(client, row):
+    """
+    GIVEN a local ChatGPT connection ready for installation.
+    WHEN the administrator opens its wizard.
+    THEN the page provides the Windows plugin download, installation, local Work thread,
+      and server trust instructions.
+    """
     row['phase'] = 1
     with patch.object(local_claude, 'snapshot', return_value=state(row)):
         result = client.get('/admin/chat-clients/local-chatgpt')
@@ -212,6 +275,13 @@ def test_chatgpt_wizard_guides_local_plugin_install(client, row):
     ('/admin/chat-clients/local-chatgpt', 'ChatGPT'),
 ])
 def test_local_pages_read_https_status_through_real_client(client, monkeypatch, path, title):
+    """
+    GIVEN native ingress reporting an active HTTPS address.
+    WHEN the administrator opens either local desktop wizard through its real ingress
+      client.
+    THEN the page shows the provider and public MCP endpoint and closes the ingress
+      connection.
+    """
     from tests.test_ingress_client import response_socket
     profile = {'active': {'version': 1, 'hostname': 'rag.example.com', 'mode': 'generated'}}
     sock = response_socket(body=json.dumps(profile).encode())
@@ -233,6 +303,11 @@ def test_local_pages_read_https_status_through_real_client(client, monkeypatch, 
 
 
 def test_snapshot_uses_active_https_address_and_detects_stale_direct_settings(row):
+    """
+    GIVEN the local Claude case configured with direct.
+    WHEN local_claude.snapshot() runs.
+    THEN snapshot uses active HTTPS address and detects stale direct settings.
+    """
     from datetime import datetime, timezone
     direct = {'revision': 2, 'enabled': True, 'runtime_revision': 2,
               'runtime_heartbeat': datetime.now(timezone.utc)}
@@ -255,6 +330,12 @@ def test_snapshot_uses_active_https_address_and_detects_stale_direct_settings(ro
 
 
 def test_local_download_is_blocked_when_server_address_is_stale(client, row):
+    """
+    GIVEN a local extension setup with a stale server address.
+    WHEN the administrator requests its download.
+    THEN the route returns a conflict with repair guidance before packaging the
+      extension.
+    """
     current = state(row)
     current.update(address_ready=False, address_issue='The server address needs repair.', valid=False)
     with patch.object(local_claude, 'snapshot', return_value=current), \
@@ -266,6 +347,11 @@ def test_local_download_is_blocked_when_server_address_is_stale(client, row):
 
 
 def test_chatgpt_download_uses_versioned_filename(client, row):
+    """
+    GIVEN a ready ChatGPT Desktop installation with a versioned plugin bundle.
+    WHEN the administrator downloads the Windows x64 archive.
+    THEN the download uses the version and architecture in its filename.
+    """
     with patch.object(local_claude, 'snapshot', return_value=state(row)), \
          patch('shared.desktop_bundle.chatgpt_bundle', return_value=b'zip'), \
          patch('shared.desktop_bundle.validate_assets', return_value='0.5.0'):
@@ -277,6 +363,12 @@ def test_chatgpt_download_uses_versioned_filename(client, row):
 @pytest.mark.parametrize('ready', [False, True])
 @pytest.mark.parametrize('phase', [1, 2])
 def test_download_visible_after_access_enabled_without_second_name_field(client, row, phase, ready):
+    """
+    GIVEN a named Claude Desktop connection with direct access enabled.
+    WHEN the administrator opens the extension step across the supplied phases.
+    THEN the page keeps the current name and exposes both Windows downloads without a
+      duplicate name input.
+    """
     row['phase'] = phase
     current = state(row); current['ready'] = ready
     with patch.object(local_claude, 'snapshot', return_value=current):
@@ -291,6 +383,11 @@ def test_download_visible_after_access_enabled_without_second_name_field(client,
 
 
 def test_download_allowed_while_native_is_applying(client, row):
+    """
+    GIVEN enabled direct access with native configuration still applying.
+    WHEN the administrator downloads the Claude Desktop extension.
+    THEN the route serves the bundle while native preparation continues.
+    """
     row['phase'] = 1
     current = state(row); current['ready'] = False
     with patch.object(local_claude, 'snapshot', return_value=current), patch('shared.desktop_bundle.bundle', return_value=b'bundle'):
@@ -300,6 +397,12 @@ def test_download_allowed_while_native_is_applying(client, row):
 
 
 def test_disabled_https_shows_enable_action_without_downloads(client, row):
+    """
+    GIVEN a local connection whose direct HTTPS access is disabled.
+    WHEN the administrator opens the wizard and requests a download directly.
+    THEN the wizard offers the enable action and the download route responds with a
+      conflict.
+    """
     current = state(row)
     current['valid'] = False
     current['phase'] = 1
@@ -314,6 +417,11 @@ def test_disabled_https_shows_enable_action_without_downloads(client, row):
 
 
 def test_changed_setup_and_missing_assets_have_distinct_download_errors(client, row):
+    """
+    GIVEN a stale setup and, separately, a ready setup with missing Windows assets.
+    WHEN the administrator requests each extension download.
+    THEN the route distinguishes a setup conflict from missing server assets.
+    """
     current = state(row)
     current['valid'] = False
     with patch.object(local_claude, 'snapshot', return_value=current):
@@ -331,6 +439,11 @@ def test_changed_setup_and_missing_assets_have_distinct_download_errors(client, 
 
 @pytest.mark.parametrize('arch', ['amd64', 'arm64'])
 def test_download_packages_both_architectures(client, row, arch, tmp_path):
+    """
+    GIVEN separate Windows proxy binaries for x64 and ARM64.
+    WHEN the administrator downloads the extension for each architecture.
+    THEN each archive contains the binary that matches the requested architecture.
+    """
     (tmp_path / 'version.txt').write_text('0.5.0')
     for name in ('amd64', 'arm64'):
         (tmp_path / name).mkdir()
@@ -348,6 +461,11 @@ def test_download_packages_both_architectures(client, row, arch, tmp_path):
 
 @pytest.mark.parametrize('phase', [3, 4])
 def test_extension_download_stays_visible_during_later_steps(client, row, phase):
+    """
+    GIVEN a local setup that has moved beyond the install step.
+    WHEN the administrator reopens its wizard.
+    THEN the extension remains available to install or update.
+    """
     row['phase'] = phase
     with patch.object(local_claude, 'snapshot', return_value=state(row)):
         result = client.get('/admin/chat-clients/local')
@@ -356,6 +474,12 @@ def test_extension_download_stays_visible_during_later_steps(client, row, phase)
 
 
 def test_cannot_confirm_stale_or_unobserved_request(client, row):
+    """
+    GIVEN a request that the active setup has not observed.
+    WHEN the administrator attempts to confirm it.
+    THEN the setup stays at the current step and the response asks for successful
+      activity.
+    """
     with patch.object(local_claude, 'snapshot', return_value=state(row)), patch.object(local_claude, 'LocalClaudeStore') as store:
         result = client.post('/admin/chat-clients/local', data={'action':'confirm','attempt':row['attempt'], 'confirm':'on'})
     assert 'Wait for a successful' in result.text
@@ -363,6 +487,11 @@ def test_cannot_confirm_stale_or_unobserved_request(client, row):
 
 
 def test_confirm_binds_native_subject(client, row):
+    """
+    GIVEN a successful native sign-in for the current setup attempt.
+    WHEN the administrator confirms the observed request.
+    THEN the wizard advances with the Windows subject from the native event.
+    """
     row['events'] = {'activity': {'id':'event','subject':'S-1-5-21-1'}}
     with patch.object(local_claude, 'snapshot', return_value=state(row)), patch.object(local_claude, 'LocalClaudeStore') as store:
         result = client.post('/admin/chat-clients/local', data={'action':'confirm','attempt':row['attempt'], 'activity':'event','confirm':'on'}, follow_redirects=False)
@@ -371,6 +500,12 @@ def test_confirm_binds_native_subject(client, row):
 
 
 def test_connection_test_checks_personal_login_configuration(client, row):
+    """
+    GIVEN a local installation ready to test and personal sign-in initially unavailable.
+    WHEN the administrator starts a test before and after sign-in is configured.
+    THEN the wizard initially explains the issue and keeps the download available, then
+      advances once sign-in is ready.
+    """
     row['phase'] = 1
     current = state(row)
     current['server_address'] = 'https://rag.example.com'
@@ -388,6 +523,13 @@ def test_connection_test_checks_personal_login_configuration(client, row):
 
 
 def test_finish_requires_search_and_optional_document(client, row):
+    """
+    GIVEN a local setup awaiting evidence from its activity test.
+    WHEN the administrator attempts to finish before and after the required events
+      arrive.
+    THEN completion requires a search and, if citations are enabled, confirmed document
+      delivery.
+    """
     row['phase'] = 4
     current = state(row)
     with patch.object(local_claude, 'snapshot', return_value=current), patch.object(local_claude, 'LocalClaudeStore') as store:

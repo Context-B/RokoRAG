@@ -9,6 +9,11 @@ from scripts.setup.lifecycle_launchers import write_launchers
 
 
 def test_key_file_comments_and_paste(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with path.
+    WHEN inputs.read_identity() runs.
+    THEN inputs.read_identity() equals key.
+    """
     _, key = backup_package.generate_key()
     path = tmp_path / 'key with spaces.txt'
     path.write_text('# created for backups\n# public key: age1example\n' + key + '\n')
@@ -23,6 +28,11 @@ def test_key_file_comments_and_paste(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('content', ['', 'age1public', 'bad-private-secret', '# comment\n', 'one\ntwo'])
 def test_invalid_key_never_echoed(tmp_path, content):
+    """
+    GIVEN restore inputs with the supplied content cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and 'bad-private-secret' is absent from str().
+    """
     path = tmp_path / 'key'; path.write_text(content)
     with pytest.raises(ValueError) as error:
         inputs.read_identity(path)
@@ -30,6 +40,11 @@ def test_invalid_key_never_echoed(tmp_path, content):
 
 
 def test_multiple_valid_keys_rejected(tmp_path):
+    """
+    GIVEN the restore inputs case configured with key and path.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     key = backup_package.generate_key()[1]
     path = tmp_path / 'key'; path.write_text(key + '\n' + key)
     with pytest.raises(ValueError, match='exactly one'):
@@ -37,6 +52,11 @@ def test_multiple_valid_keys_rejected(tmp_path):
 
 
 def test_missing_backup_rejected_before_config_or_secret(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with secret.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and secret receives no calls.
+    """
     secret = Mock(); monkeypatch.setattr(inputs, 'read_identity', secret)
     config = Mock(); monkeypatch.setattr(restore_backup.ops, 'load_configuration', config)
     with pytest.raises(ValueError, match='Backup file'):
@@ -45,6 +65,11 @@ def test_missing_backup_rejected_before_config_or_secret(tmp_path, monkeypatch):
 
 
 def test_choose_backup_and_cancel(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with path and answers.
+    WHEN inputs.choose_backup() runs.
+    THEN inputs.choose_backup() equals path and inputs.Cancelled is raised.
+    """
     path = tmp_path / 'backup-fixture.tar.age'; path.write_bytes(b'backup')
     answers = iter(['', '99', '1'])
     monkeypatch.setattr('builtins.input', lambda message: next(answers))
@@ -55,6 +80,11 @@ def test_choose_backup_and_cancel(tmp_path, monkeypatch):
 
 
 def test_empty_list_custom_path(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with path and answers.
+    WHEN inputs.choose_backup() runs.
+    THEN inputs.choose_backup() equals path.
+    """
     path = tmp_path / 'custom name.age'; path.write_bytes(b'backup')
     answers = iter(['p', str(path)])
     monkeypatch.setattr('builtins.input', lambda message: next(answers))
@@ -62,6 +92,11 @@ def test_empty_list_custom_path(tmp_path, monkeypatch):
 
 
 def test_help_without_configuration_or_root(monkeypatch, capsys):
+    """
+    GIVEN the restore inputs fixtures used by this case.
+    WHEN restore_backup.main() runs.
+    THEN restore_backup.main() equals 0 and flag appears in text.
+    """
     config = Mock(side_effect=AssertionError('must not load configuration'))
     monkeypatch.setattr(restore_backup.ops, 'load_configuration', config)
     assert restore_backup.main(['--help']) == 0
@@ -71,6 +106,11 @@ def test_help_without_configuration_or_root(monkeypatch, capsys):
 
 
 def test_noninteractive_missing_flags_never_prompts(monkeypatch):
+    """
+    GIVEN the restore inputs fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN noninteractive missing flags never prompts.
+    """
     monkeypatch.setattr(restore_backup.sys.stdin, 'isatty', lambda: False)
     monkeypatch.setattr('builtins.input', Mock(side_effect=AssertionError('must not prompt')))
     with pytest.raises(SystemExit) as error:
@@ -79,6 +119,12 @@ def test_noninteractive_missing_flags_never_prompts(monkeypatch):
 
 
 def test_restore_launcher_bundle_and_runtime(tmp_path):
+    """
+    GIVEN the restore inputs fixtures used by this case.
+    WHEN write_launchers() runs.
+    THEN 'scripts/restore.sh' appears in text and (tmp_path / 'restore.ps1').exists() is
+      false or empty.
+    """
     write_launchers(tmp_path)
     text = (tmp_path / 'restore.sh').read_text()
     assert 'scripts/restore.sh' in text
@@ -88,6 +134,12 @@ def test_restore_launcher_bundle_and_runtime(tmp_path):
 
 
 def test_unattended_flags_reach_engine_without_prompting(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with package and key.
+    WHEN restore_backup.main() runs.
+    THEN restore_backup.main() equals 0 and engine.call_args.kwargs equals
+      {'identity_file': key, 'yes': True}.
+    """
     from contextlib import nullcontext
     import shared.native_enrollment
     from types import SimpleNamespace
@@ -106,6 +158,11 @@ def test_unattended_flags_reach_engine_without_prompting(tmp_path, monkeypatch):
 
 
 def test_filename_and_key_file_retries(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with package and answers.
+    WHEN inputs.backup_path() runs.
+    THEN filename and key file retries.
+    """
     package = tmp_path / 'backup.age'; package.write_bytes(b'fixture')
     answers = iter(['missing-again', str(package)])
     monkeypatch.setattr('builtins.input', lambda message: next(answers))
@@ -118,6 +175,11 @@ def test_filename_and_key_file_retries(tmp_path, monkeypatch):
 
 
 def test_paste_retries_and_hidden_cancel(monkeypatch):
+    """
+    GIVEN the restore inputs case configured with key and secrets.
+    WHEN inputs.retry_identity() runs.
+    THEN paste retries and hidden cancel.
+    """
     key = backup_package.generate_key()[1]
     secrets = iter(['bad', key])
     monkeypatch.setattr('builtins.input', lambda message: '2')
@@ -129,6 +191,12 @@ def test_paste_retries_and_hidden_cancel(monkeypatch):
 
 
 def test_wrong_key_retry_cleans_temporary_files(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with source and package.
+    WHEN tmp_path.glob() runs.
+    THEN list() is false or empty and (files / 'database.tar').read_bytes() equals
+      b'database'.
+    """
     public, key = backup_package.generate_key()
     source = tmp_path / 'source'; source.write_bytes(b'database')
     package = tmp_path / 'backup.age'
@@ -145,6 +213,11 @@ def test_wrong_key_retry_cleans_temporary_files(tmp_path, monkeypatch):
 
 
 def test_capacity_failure_does_not_retry_key(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with source and package.
+    WHEN pytest.raises() runs.
+    THEN capacity failure does not retry key.
+    """
     public, key = backup_package.generate_key()
     source = tmp_path / 'source'; source.write_bytes(b'database')
     package = tmp_path / 'backup.age'
@@ -158,6 +231,11 @@ def test_capacity_failure_does_not_retry_key(tmp_path, monkeypatch):
 
 
 def test_unattended_wrong_key_fails_once(tmp_path, monkeypatch):
+    """
+    GIVEN the restore inputs case configured with source and package.
+    WHEN pytest.raises() runs.
+    THEN unattended wrong key fails once.
+    """
     public, _ = backup_package.generate_key()
     source = tmp_path / 'source'; source.write_bytes(b'data')
     package = tmp_path / 'backup.age'

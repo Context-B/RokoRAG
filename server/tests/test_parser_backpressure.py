@@ -20,6 +20,11 @@ from app.dataservices import docling_api_client
 
 class AdmissionTests(unittest.IsolatedAsyncioTestCase):
     async def test_excess_conversion_is_rejected_before_reading_upload(self):
+        """
+        GIVEN the parser backpressure case configured with app and scope.
+        WHEN send() runs.
+        THEN excess conversion is rejected before reading upload.
+        """
         with patch.dict(sys.modules, {'docling_serve.app': SimpleNamespace(create_app=lambda: None)}):
             Admission = runpy.run_path('deployment/docling/bounded_app.py')['Admission']
         entered, release = asyncio.Event(), asyncio.Event()
@@ -62,6 +67,11 @@ class ParserSettingsTestCase(unittest.TestCase):
 
 class BusyParserTests(ParserSettingsTestCase):
     def test_busy_wait_retains_input_and_response_artifact_without_logging(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN artifact.write() runs.
+        THEN busy wait retains input and response artifact without logging.
+        """
         artifacts, stages = [], []
         def post(url, path, fields, artifact):
             artifacts.append(artifact)
@@ -81,6 +91,11 @@ class BusyParserTests(ParserSettingsTestCase):
         self.assertIn({'stage': 'Waiting for parser'}, stages)
 
     def test_cancellation_interrupts_capacity_wait(self):
+        """
+        GIVEN the parser backpressure case configured with stop.
+        WHEN DoclingApiClient().iter_chunks() runs.
+        THEN InterruptedError is raised and request.call_count equals 1.
+        """
         stop = Mock()
         stop.is_set.return_value = True
         with patch.object(DoclingApiClient, '_post_multipart', side_effect=ParserBusy()) as request:
@@ -89,6 +104,11 @@ class BusyParserTests(ParserSettingsTestCase):
         self.assertEqual(request.call_count, 1)
 
     def test_unmarked_service_failure_is_not_treated_as_capacity(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN DoclingApiClient().iter_chunks() runs.
+        THEN unmarked service failure is not treated as capacity.
+        """
         from urllib.error import HTTPError
         with patch.object(DoclingApiClient, '_post_multipart', return_value=(503, '')):
             with self.assertRaises(HTTPError):
@@ -97,6 +117,11 @@ class BusyParserTests(ParserSettingsTestCase):
 
 class OcrFallbackTests(ParserSettingsTestCase):
     def test_empty_pdf_retries_full_page_ocr_with_same_artifact(self):
+        """
+        GIVEN parser backpressure with same artifact.
+        WHEN DoclingApiClient().iter_chunks() runs.
+        THEN empty PDF retries full page OCR with same artifact.
+        """
         attempts, artifacts = [], []
         def post(url, path, fields, artifact):
             attempts.append(dict(fields))
@@ -110,6 +135,11 @@ class OcrFallbackTests(ParserSettingsTestCase):
         self.assertIs(artifacts[0], artifacts[1])
 
     def test_fallback_is_bounded_and_respects_ocr_configuration(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN artifact.write() runs.
+        THEN fallback is bounded and respects OCR configuration.
+        """
         for path, enabled, forced, expected in [('scan.pdf', True, False, 2), ('scan.pdf', False, False, 1), ('scan.pdf', True, True, 1), ('file.docx', True, False, 1)]:
             with self.subTest(path=path, enabled=enabled, forced=forced):
                 def post(url, path, fields, artifact):
@@ -121,6 +151,11 @@ class OcrFallbackTests(ParserSettingsTestCase):
                 self.assertEqual(request.call_count, expected)
 
     def test_ocr_choice_is_snapshotted_for_request_metadata(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN DoclingApiClient().iter_chunks() runs.
+        THEN OCR choice is snapshotted for request metadata.
+        """
         context, attempts = {}, []
         def post(url, path, fields, artifact):
             attempts.append(dict(fields))
@@ -133,6 +168,11 @@ class OcrFallbackTests(ParserSettingsTestCase):
         self.assertIs(attempts[0]['convert_do_ocr'], False)
 
     def test_cancellation_prevents_fallback_submission(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN artifact.write() runs.
+        THEN cancellation prevents fallback submission.
+        """
         def post(url, path, fields, artifact):
             artifact.write(b'{"chunks":[]}')
             return 200, ''
@@ -144,6 +184,11 @@ class OcrFallbackTests(ParserSettingsTestCase):
 
 class ArtifactTests(ParserSettingsTestCase):
     def test_partial_conversion_yields_text_before_reporting_incomplete(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN next() runs.
+        THEN next() equals expected and request.call_count equals 1.
+        """
         for texts in (['first', 'second'], []):
             with self.subTest(texts=texts):
                 def post(url, path, fields, artifact):
@@ -160,6 +205,11 @@ class ArtifactTests(ParserSettingsTestCase):
                     self.assertEqual(request.call_count, 1)
 
     def test_conversion_failure_is_not_a_no_text_outcome(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN artifact.write() runs.
+        THEN conversion failure is not a no text outcome.
+        """
         def post(url, path, fields, artifact):
             artifact.write(b'{"documents":[{"status":"failure"}],"chunks":[]}')
             return 200, ''
@@ -185,12 +235,27 @@ class ArtifactTests(ParserSettingsTestCase):
                     connection.close.assert_called_once()
 
     def test_disk_cap_stops_large_response(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN self.spool() runs.
+        THEN disk cap stops large response.
+        """
         with self.assertRaisesRegex(ValueError, 'DOCLING_ARTIFACT_BYTES'):
             self.spool(b' ' * 100000, 1000)
 
     def test_scalar_cap_prevents_large_string_allocation(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN self.spool() runs.
+        THEN scalar cap prevents large string allocation.
+        """
         with self.assertRaisesRegex(ValueError, 'oversized JSON string'):
             self.spool(b'{"text":"' + b'x' * 300000 + b'"}', 1000000)
 
     def test_valid_response_is_spooled(self):
+        """
+        GIVEN the parser backpressure fixtures used by this case.
+        WHEN self.spool() runs.
+        THEN valid response is spooled.
+        """
         self.assertEqual(self.spool(b'{"chunks":[{"text":"hello"}]}', 1000), (200, ''))

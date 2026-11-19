@@ -15,6 +15,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class ClaudeChatTests
 {
+    // Claude callbacks are exact.
     [Theory]
     [InlineData("https://claude.ai/api/mcp/auth_callback", true)]
     [InlineData("https://claude.ai/api/mcp/auth_callback?evil=1", false)]
@@ -23,6 +24,7 @@ public class ClaudeChatTests
     public void ClaudeCallbacksAreExact(string uri, bool accepted) =>
         Assert.Equal(accepted, new ChatAuthenticationOptions { Provider = "claude" }.AcceptsRedirect(uri));
 
+    // Providers have independent approval tokens refresh and revocation.
     [Theory]
     [InlineData("claude")]
     [InlineData("direct")]
@@ -158,6 +160,7 @@ public class ClaudeChatTests
         }
     }
 
+    // Shared entra settings reach both providers without linking their runtimes.
     [Fact]
     public async Task SharedEntraSettingsReachBothProvidersWithoutLinkingTheirRuntimes()
     {

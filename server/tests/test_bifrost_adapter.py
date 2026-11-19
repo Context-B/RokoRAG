@@ -42,6 +42,12 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         await self.upstream.aclose()
 
     async def test_registered_model_routes_with_native_key_only_on_inference(self):
+        """
+        GIVEN bifrost adapter with native key only on inference.
+        WHEN the client sends POST /embeddings.
+        THEN response.status_code equals 200 and self.credentials.resolve.return_value
+          is absent from self.requests[0].content.decode().
+        """
         response = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello']})
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(self.credentials.resolve.return_value, self.requests[0].content.decode())
@@ -52,6 +58,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('master', str(forwarded.headers))
 
     async def test_authentication_and_overrides_fail_before_credentials(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN response.status_code equals 401 and response.status_code equals 400.
+        """
         response = await self.client.post('/embeddings', json={}, headers={'Authorization': 'Bearer wrong'})
         self.assertEqual(response.status_code, 401)
         for field in ('api_key', 'base_url', 'extra_headers', 'provider', 'extra_fields', 'fallbacks'):
@@ -61,6 +72,12 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.requests)
 
     async def test_disabled_and_unapplied_models_fail_closed(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN response.status_code equals 409 and self.credentials.resolve receives no
+          calls.
+        """
         for change in ({'is_active': False}, {'is_active': True, 'sync_state': 'failed'}):
             self.row.update(change)
             response = await self.client.post('/embeddings', json={'model': self.row['id']})
@@ -68,6 +85,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.credentials.resolve.assert_not_called()
 
     async def test_native_failure_has_pause_header(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN native failure has pause header.
+        """
         self.credentials.resolve.side_effect = ProviderCredentialError('Credential is unavailable.')
         response = await self.client.post('/embeddings', json={'model': self.row['id']})
         self.assertEqual(response.status_code, 503)
@@ -76,6 +98,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.requests)
 
     async def test_provider_error_redacts_json_escaped_key_and_preserves_retry(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN provider error redacts JSON escaped key and preserves retry.
+        """
         self.status = 429
         self.body = {'error': {'message': 'Rejected secret-"-key'}}
         response = await self.client.post('/embeddings', json={'model': self.row['id']})
@@ -84,6 +111,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()['error']['message'], 'Rejected [redacted]')
 
     async def test_stream_redacts_key_and_preserves_tool_deltas(self):
+        """
+        GIVEN the bifrost adapter case configured with event.
+        WHEN the client sends POST /chat/completions.
+        THEN stream redacts key and preserves tool deltas.
+        """
         event = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'function': {'arguments': '{'}}]}}], 'error': 'secret-"-key'}
         self.stream = ('data: ' + json.dumps(event) + '\n\ndata: [DONE]\n\n').encode()
         response = await self.client.post('/chat/completions', json={'model': self.row['id'], 'stream': True})
@@ -92,6 +124,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret-', response.text)
 
     async def test_endpoint_change_has_no_stale_destination(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN self.gateway.ensure_provider() runs.
+        THEN endpoint change has no stale destination.
+        """
         await self.gateway.ensure_provider(self.source)
         self.source.endpoint = 'https://new.test/prefix/v1'
         await self.gateway.ensure_provider(self.source)
@@ -101,6 +138,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('keys', configs[1])
 
     async def test_inventory_preserves_ids_and_embedding_dimensions(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends GET /v2/model/info.
+        THEN inventory preserves IDs and embedding dimensions.
+        """
         self.gateway.catalog = {'text-embedding-3-small': {'mode': 'embedding', 'output_vector_size': 1536}}
         response = await self.client.get('/v2/model/info')
         info = response.json()['data'][0]['model_info']
@@ -108,6 +150,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info['output_vector_size'], 1536)
 
     async def test_cohere_uses_native_adapter_and_query_purpose(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN cohere uses native adapter and query purpose.
+        """
         self.source.provider = 'cohere'
         self.source.endpoint = 'https://api.cohere.ai'
         result = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello'],
@@ -120,6 +167,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('metadata', payload)
 
     async def test_standard_provider_rejects_conflicting_endpoint(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN self.gateway.ensure_provider() runs.
+        THEN standard provider rejects conflicting endpoint.
+        """
         self.source.provider = 'groq'
         await self.gateway.ensure_provider(self.source)
         self.assertEqual(json.loads(self.requests[0].content)['provider'], 'groq')
@@ -130,6 +182,13 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 409)
 
     async def test_bedrock_routes_region_with_native_key_and_no_persisted_secret(self):
+        """
+        GIVEN bifrost adapter with native key and no persisted secret.
+        WHEN the client sends POST /embeddings.
+        THEN result.status_code equals 200 and
+          json.loads(config.content)['custom_provider_config'] equals
+          {'base_provider_type': 'bedrock'}.
+        """
         self.source.provider = 'bedrock'
         self.source.endpoint = 'https://bedrock-runtime.eu-west-1.amazonaws.com'
         self.row['provider_model_name'] = 'cohere.embed-v4:0'
@@ -147,6 +206,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.headers['authorization'], 'Bearer secret-"-key')
 
     async def test_bedrock_rejects_region_override_before_key_lookup(self):
+        """
+        GIVEN the bifrost adapter fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN bedrock rejects region override before key lookup.
+        """
         self.source.provider = 'bedrock'
         self.source.endpoint = 'https://bedrock-runtime.eu-west-1.amazonaws.com'
         self.row['provider_model_name'] = 'us-east-1/cohere.embed-v4:0'

@@ -29,6 +29,12 @@ class SearchPostgresTests(unittest.TestCase):
         self.addCleanup(resolver.stop)
 
     def test_real_mcp_http_search_and_permission_filtering(self):
+        """
+        GIVEN the search PostgreSQL fixtures used by this case.
+        WHEN http.post() runs.
+        THEN conninfo_to_dict(url)['dbname'].startswith() is truthy and [t.name for t in
+          listing.tools] equals the expected value.
+        """
         from app.main import app
         import app.services.search_service as service
         from app.services.persistence_service import PersistenceService

@@ -19,6 +19,11 @@ from shared.model_sources import ModelSourceError
 @unittest.skipUnless(os.environ.get('PIPELINE_TEST_DATABASE_URL'), 'isolated PostgreSQL required')
 class ChatClientPostgresTests(unittest.TestCase):
     def test_cloudflare_migration_removes_only_legacy_chatgpt_and_setup(self):
+        """
+        GIVEN the chat clients PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+        THEN cloudflare migration removes only legacy ChatGPT and setup.
+        """
         url = os.environ['PIPELINE_TEST_DATABASE_URL']
         self.assertTrue(conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'))
         migrations = Path('deployment/sql/migrations/ai')
@@ -58,6 +63,11 @@ class ChatClientPostgresTests(unittest.TestCase):
                                (uuid4(), 'ChatGPT Cloudflare', str(uuid4()), uuid4(), 'https://api.cloudflare.com'))
 
     def test_pending_migration_preserves_finalized_origins_and_refuses_unsafe_rollback(self):
+        """
+        GIVEN the chat clients PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+        THEN pending migration preserves finalized origins and refuses unsafe rollback.
+        """
         url = os.environ['PIPELINE_TEST_DATABASE_URL']
         self.assertTrue(conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'))
         migrations = Path('deployment/sql/migrations/ai')
@@ -90,6 +100,12 @@ class ChatClientPostgresTests(unittest.TestCase):
         self.assertEqual(store.get(row['id'])['public_origin'], row['public_origin'])
 
     def test_configuration_and_runtime_state(self):
+        """
+        GIVEN the chat clients PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+        THEN conninfo_to_dict(url)['dbname'].startswith() is true and
+          store.clients()[0]['manager_current'] is true.
+        """
         url=os.environ['PIPELINE_TEST_DATABASE_URL']
         self.assertTrue(conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'))
         with psycopg.connect(url) as connection:
@@ -167,6 +183,12 @@ class ChatClientPostgresTests(unittest.TestCase):
         self.assertEqual(len(store.clients()), 1)
 
     def test_migration_refuses_duplicates_without_deleting_them(self):
+        """
+        GIVEN the chat clients PostgreSQL case configured with URL.
+        WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+        THEN conninfo_to_dict(url)['dbname'].startswith() is true and the expected value
+          equals 2.
+        """
         url = os.environ['PIPELINE_TEST_DATABASE_URL']
         self.assertTrue(conninfo_to_dict(url)['dbname'].startswith('rokorag_pipeline_test_'))
         migrations = Path('deployment/sql/migrations/ai')

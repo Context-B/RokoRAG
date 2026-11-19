@@ -14,6 +14,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class DirectChatTests
 {
+    // Connections require independent consent and revoke across restart.
     [Fact]
     public async Task ConnectionsRequireIndependentConsentAndRevokeAcrossRestart()
     {
@@ -137,6 +138,7 @@ public class DirectChatTests
         finally { await runtime.StopAsync(default); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(directory, true); }
     }
 
+    // Existing direct and tunnel grants require approval for new connections.
     [Fact]
     public async Task ExistingDirectAndTunnelGrantsRequireApprovalForNewConnections()
     {
@@ -173,6 +175,7 @@ public class DirectChatTests
         finally { await direct.StopAsync(default); await tunnel.StopAsync(default); Directory.Delete(directory, true); }
     }
 
+    // Callback boundaries.
     [Theory]
     [InlineData("https://client.example/callback", true)]
     [InlineData("http://client.example/callback", false)]
@@ -184,6 +187,8 @@ public class DirectChatTests
     [InlineData("https://client.example/callback?query=1", false)]
     public void CallbackBoundaries(string value, bool expected) => Assert.Equal(expected, DirectChatClients.ValidRedirect(value));
 
+    // Changing loopback port requires explicit approval and does not change other
+    // components.
     [Fact]
     public void ChangingLoopbackPortRequiresExplicitApprovalAndDoesNotChangeOtherComponents()
     {

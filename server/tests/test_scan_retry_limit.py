@@ -14,6 +14,11 @@ from shared.indexing_config import validate_scan_settings
 
 class ScanRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_exhausted_scan_is_failed_and_acked_before_next_request(self):
+        """
+        GIVEN the scan retry limit case configured with shutdown and IDs.
+        WHEN asyncio.wait_for() runs.
+        THEN exhausted scan is failed and acked before next request.
+        """
         shutdown = asyncio.Event()
         ids = [str(uuid4()), str(uuid4())]
         messages=[]
@@ -50,6 +55,11 @@ class ScanRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any('retry limit exceeded' in c.args[0] for c in log.call_args_list))
 
     async def test_failed_discovery_never_reconciles_deletions(self):
+        """
+        GIVEN the scan retry limit case configured with jobs.
+        WHEN worker.run_scan() runs.
+        THEN TimeoutError is raised and jobs.check_scan_deletes receives no calls.
+        """
         jobs=Mock()
         jobs.get.return_value=Mock(run_number=1,status='queued')
         with patch.object(worker,'BulkIndexJobService',return_value=jobs), \
@@ -60,6 +70,11 @@ class ScanRetryTests(unittest.IsolatedAsyncioTestCase):
         jobs.check_scan_deletes.assert_not_called()
 
     def test_scan_configuration_rejects_unbounded_or_invalid_limits(self):
+        """
+        GIVEN the scan retry limit fixtures used by this case.
+        WHEN validate_scan_settings() runs.
+        THEN scan configuration rejects unbounded or invalid limits.
+        """
         self.assertEqual(validate_scan_settings({})['scan_max_attempts'],3)
         for key in ('scan_max_attempts','scan_response_timeout_seconds'):
             for value in (0,-1,True,'3',1.5):

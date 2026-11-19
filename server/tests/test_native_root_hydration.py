@@ -18,6 +18,11 @@ class NativeRootHydrationTests(unittest.TestCase):
         self.accepted = {'configurationRevision': 7, 'sources': []}
 
     def test_pushes_snapshot_and_returns_acknowledgement(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN hydrate_native_roots() runs.
+        THEN pushes snapshot and returns acknowledgement.
+        """
         for sources in ([], [{'sourceId': 'root', 'revision': 3, 'desiredActive': False}]):
             with self.subTest(sources=sources):
                 desired = {**self.desired, 'sources': sources}
@@ -28,12 +33,22 @@ class NativeRootHydrationTests(unittest.TestCase):
                 exchange.assert_called_once_with('PUT', '/configuration', desired, limit=1024 * 1024)
 
     def test_rejects_invalid_acknowledgements(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN hydrate_native_roots() runs.
+        THEN NativeRootHydrationError is raised.
+        """
         for response in (None, [], {}, {'configurationRevision': 6, 'sources': []},
                          {'configurationRevision': 7}, {'configurationRevision': 7, 'sources': {}}):
             with self.subTest(response=response), self.assertRaises(NativeRootHydrationError):
                 hydrate_native_roots(lambda: self.desired, Mock(return_value=response))
 
     def test_snapshot_and_transport_failures_propagate_without_retry(self):
+        """
+        GIVEN the native root hydration case configured with error and exchange.
+        WHEN hydrate_native_roots() runs.
+        THEN ConnectionError is raised and result.exception is error.
+        """
         error = ConnectionError('unavailable')
         exchange = Mock()
         with self.assertRaises(ConnectionError) as result:
@@ -47,6 +62,12 @@ class NativeRootHydrationTests(unittest.TestCase):
         exchange.assert_called_once()
 
     def test_pairing_reads_the_supplied_connection(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN hydrate_roots() runs.
+        THEN hydrate_roots() equals self.accepted and snapshot receives the expected
+          call.
+        """
         connection, client = Mock(), Mock()
         client.exchange.return_value = (200, json.dumps(self.accepted).encode())
         with patch('app.services.native_configuration.NativeRootConfigurationService.snapshot',
@@ -57,6 +78,11 @@ class NativeRootHydrationTests(unittest.TestCase):
             'PUT', '/controller/v1/storage-sources/configuration', self.desired, limit=1024 * 1024)
 
     def test_pairing_preserves_status_and_response_errors(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN hydrate_roots() runs.
+        THEN pairing preserves status and response errors.
+        """
         for status, raw, message in (
             (201, b'{}', 'ROOT_CONFIGURATION_HTTP_201'),
             (503, b'private error', 'ROOT_CONFIGURATION_HTTP_503'),
@@ -72,6 +98,12 @@ class NativeRootHydrationTests(unittest.TestCase):
                     hydrate_roots(Mock(), client)
 
     def test_runtime_hydrates_before_storage_operation(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN service.request() runs.
+        THEN service.request() equals {'file': 'result'} and exchange.call_args_list
+          equals the expected value.
+        """
         service = NativeStorageService()
         with patch('app.dataservices.native_root_configuration_service.NativeRootConfigurationService.get_snapshot',
                    return_value=self.desired), patch.object(service, '_exchange',
@@ -83,6 +115,11 @@ class NativeRootHydrationTests(unittest.TestCase):
         ])
 
     def test_failed_hydration_blocks_download_and_maps_runtime_error(self):
+        """
+        GIVEN the native root hydration fixtures used by this case.
+        WHEN service.download_content() runs.
+        THEN failed hydration blocks download and maps runtime error.
+        """
         service = NativeStorageService()
         with patch('app.dataservices.native_root_configuration_service.NativeRootConfigurationService.get_snapshot',
                    return_value=self.desired), patch.object(service, '_exchange', return_value={}), \
@@ -93,6 +130,11 @@ class NativeRootHydrationTests(unittest.TestCase):
         transport.assert_not_called()
 
     def test_runtime_preserves_transport_exception(self):
+        """
+        GIVEN the native root hydration case configured with error.
+        WHEN service.ensure_hydrated() runs.
+        THEN runtime preserves transport exception.
+        """
         service = NativeStorageService()
         error = NativeStorageError('conflict', 409)
         with patch('app.dataservices.native_root_configuration_service.NativeRootConfigurationService.get_snapshot',

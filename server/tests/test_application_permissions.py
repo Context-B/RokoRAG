@@ -12,6 +12,12 @@ from shared.tool_permissions import request_path, signoz_read_allowed, signoz_wr
 
 
 def test_every_role_combination():
+    """
+    GIVEN the application permissions fixtures used by this case.
+    WHEN console_access_allowed() runs.
+    THEN console_access_allowed() is truthy and console_access_allowed() equals
+      PIPELINE_ADMIN_ROLE in roles.
+    """
     for count in range(4):
         for roles in combinations(APPLICATION_ROLES, count):
             user = Principal('user', 'user', None, frozenset(roles))
@@ -28,6 +34,11 @@ def test_every_role_combination():
 
 
 def test_audit_context_is_not_authorization():
+    """
+    GIVEN the application permissions case configured with request.
+    WHEN pytest.raises() runs.
+    THEN audit context is not authorization.
+    """
     from app.services.console_storage_authorization import require_storage_administrator
     request = Request({'type': 'http', 'method': 'POST', 'headers': []})
     request.state.audit_context = Mock()
@@ -40,10 +51,20 @@ def test_audit_context_is_not_authorization():
 @pytest.mark.parametrize('path', ['/api/v2/users', '/api/v2/users/x/reset_password_tokens',
                                  '/api/v1/settings/ttl', '/api/v1/unclassified'])
 def test_tools_do_not_grant_unlisted_get_requests(path):
+    """
+    GIVEN application permissions with the supplied path cases.
+    WHEN signoz_read_allowed() runs.
+    THEN signoz_read_allowed() is false or empty.
+    """
     assert not signoz_read_allowed('GET', path)
 
 
 def test_log_queries_are_reads_but_configuration_is_not():
+    """
+    GIVEN the application permissions fixtures used by this case.
+    WHEN signoz_read_allowed() runs.
+    THEN log queries are reads but configuration is not.
+    """
     assert signoz_read_allowed('POST', '/api/v5/query_range')
     assert not signoz_read_allowed('POST', '/api/v1/dashboards')
     assert signoz_write_allowed('POST', '/api/v1/dashboards')
@@ -52,10 +73,20 @@ def test_log_queries_are_reads_but_configuration_is_not():
 
 @pytest.mark.parametrize('uri', ['/logs/%2e%2e/api', '/logs/../api', '//api', '/logs\\api', 'https://evil.test/logs'])
 def test_ambiguous_forwarded_paths_are_denied(uri):
+    """
+    GIVEN application permissions with the supplied uri cases.
+    WHEN request_path() runs.
+    THEN ambiguous forwarded paths are denied.
+    """
     assert request_path(uri) is None
 
 
 def test_tool_authorization_checks_session_role_method_and_origin(monkeypatch):
+    """
+    GIVEN the application permissions case configured with auth.
+    WHEN check() runs.
+    THEN check() equals 200 and check() equals 403.
+    """
     from console.main import authorize_tool
     from console.services.oidc_auth_service import OidcUnavailableError
     monkeypatch.setenv('SIGNOZ_PUBLIC_URL', 'https://example.test/logs/')

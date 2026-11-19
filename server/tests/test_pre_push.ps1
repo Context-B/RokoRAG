@@ -1,3 +1,5 @@
+# Simulate Git, prompts, and suite reports to verify the pre-push review and test
+# gating workflow.
 # Run with Windows PowerShell 5.1 or PowerShell 7; no external suites required.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../scripts/pre-push.ps1')

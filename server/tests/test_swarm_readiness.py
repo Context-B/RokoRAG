@@ -17,6 +17,11 @@ def info(state='active', manager=True, platform='linux'):
 
 class SwarmReadinessTests(unittest.TestCase):
     def test_ready_manager_needs_no_prompt_or_mutation(self):
+        """
+        GIVEN the swarm readiness case configured with docker.
+        WHEN ensure_swarm() runs.
+        THEN prompt receives no calls and docker.run receives the expected call.
+        """
         docker = Mock()
         docker.run.return_value = info()
         with patch('builtins.input') as prompt:
@@ -25,6 +30,11 @@ class SwarmReadinessTests(unittest.TestCase):
         docker.run.assert_called_once_with('info', '--format', '{{json .}}')
 
     def test_confirmed_creation_rechecks_and_does_not_print_join_token(self):
+        """
+        GIVEN the swarm readiness fixtures used by this case.
+        WHEN ensure_swarm() runs.
+        THEN confirmed creation rechecks and does not print join token.
+        """
         for unattended in (False, True):
             docker = Mock()
             docker.run.side_effect = [info('inactive', False), 'secret join token', info()]
@@ -37,6 +47,11 @@ class SwarmReadinessTests(unittest.TestCase):
             self.assertEqual(prompt.call_count, 0 if unattended else 1)
 
     def test_decline_or_missing_input_never_initializes(self):
+        """
+        GIVEN the swarm readiness fixtures used by this case.
+        WHEN info() runs.
+        THEN DeploymentError is raised and docker.run.call_count equals 1.
+        """
         for answer in ('', 'no', EOFError()):
             docker = Mock()
             docker.run.return_value = info('inactive', False)
@@ -45,6 +60,11 @@ class SwarmReadinessTests(unittest.TestCase):
             self.assertEqual(docker.run.call_count, 1)
 
     def test_other_states_and_windows_never_offer_creation(self):
+        """
+        GIVEN the swarm readiness fixtures used by this case.
+        WHEN info() runs.
+        THEN prompt receives no calls and docker.run.call_count equals 1.
+        """
         for payload, message in ((info('locked', False), 'locked'), (info('active', False), 'worker'),
                                  (info('pending', False), 'not ready'), (info(platform='windows'), 'Linux'),
                                  (json.dumps({'ServerErrors': ['unavailable']}), 'server information')):
@@ -56,6 +76,11 @@ class SwarmReadinessTests(unittest.TestCase):
             self.assertEqual(docker.run.call_count, 1)
 
     def test_unreachable_engine_does_not_initialize(self):
+        """
+        GIVEN the swarm readiness case configured with docker.
+        WHEN ensure_swarm() runs.
+        THEN unreachable engine does not initialize.
+        """
         docker = Mock()
         docker.run.side_effect = DeploymentError('connection failed')
         with self.assertRaisesRegex(DeploymentError, 'Cannot reach'):
@@ -63,6 +88,11 @@ class SwarmReadinessTests(unittest.TestCase):
         self.assertEqual(docker.run.call_count, 1)
 
     def test_initialization_failure_or_unready_result_stops(self):
+        """
+        GIVEN the swarm readiness fixtures used by this case.
+        WHEN info() runs.
+        THEN initialization failure or unready result stops.
+        """
         for results in ([info('inactive', False), DeploymentError('init error')],
                         [info('inactive', False), 'created', info('inactive', False)]):
             docker = Mock()

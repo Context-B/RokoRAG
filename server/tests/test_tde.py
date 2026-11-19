@@ -22,6 +22,12 @@ def local_docker():
 @pytest.mark.parametrize('show_stderr', [False, True])
 @pytest.mark.parametrize('binary', [False, True])
 def test_docker_error_details_never_include_stdout(show_stderr, binary):
+    """
+    GIVEN tde with the supplied show stderr, binary cases.
+    WHEN pytest.raises() runs.
+    THEN docker_operations.DeploymentError is raised and detail in str(failure.value)
+      equals show_stderr.
+    """
     detail, secret = 'Docker mount failed: read-only filesystem', 'key-material-must-not-appear'
     result = Mock(returncode=125, stdout=secret.encode() if binary else secret,
                   stderr=detail.encode() if binary else detail)
@@ -33,6 +39,11 @@ def test_docker_error_details_never_include_stdout(show_stderr, binary):
 
 
 def test_key_generation_reports_launch_error_without_key_output(tmp_path):
+    """
+    GIVEN the tde fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN key generation reports launch error without key output.
+    """
     result = Mock(returncode=125, stdout='c2VjcmV0LWtleQ==', stderr='Docker helper mount is unavailable')
     with patch.object(tde, 'verify_mount'), patch.object(tde.os, 'chown', create=True), \
          patch.object(docker_operations.subprocess, 'run', return_value=result):
@@ -44,6 +55,11 @@ def test_key_generation_reports_launch_error_without_key_output(tmp_path):
 
 @pytest.mark.skipif(os.environ.get('RUN_TDE_BACKUP_TEST') != '1', reason='Opt-in isolated Docker volume check')
 def test_volume_checks_preserve_empty_and_existing_contents():
+    """
+    GIVEN the tde case configured with docker.
+    WHEN docker_operations.render() runs.
+    THEN before equals '' and tde.volume_has_data() is false or empty.
+    """
     docker = local_docker()
     config = configuration()
     config['native_agent'] = True
@@ -87,6 +103,11 @@ def test_volume_checks_preserve_empty_and_existing_contents():
     (False, False, False, True), (True, False, False, False),
     (True, True, True, False), (False, True, False, False), (False, False, True, False)])
 def test_provisioning(available, stored, nonempty, creates):
+    """
+    GIVEN tde with the supplied available, stored, nonempty, creates cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and generate receives no calls.
+    """
     config = configuration()
     config['native_agent'] = True
     config['tde'] = dict(installation_id=str(uuid4()), key_stored=stored)
@@ -115,6 +136,11 @@ def test_provisioning(available, stored, nonempty, creates):
 
 
 def test_store_failure_never_publishes_and_retry_reuses_native_key():
+    """
+    GIVEN the tde case configured with stack.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and save.call_count equals 2.
+    """
     config = configuration()
     config['native_agent'] = True
     stack = {'services': {'postgres': {'image': 'pinned'}}, 'volumes': {'postgres_data': {'name': 'test-data'}}}
@@ -141,6 +167,11 @@ def test_store_failure_never_publishes_and_retry_reuses_native_key():
 @pytest.mark.parametrize('filesystem,options,valid', [
     ('tmpfs', 'rw,noswap,nodev', True), ('tmpfs', 'rw,nodev', False), ('ext4', 'rw,noswap', False)])
 def test_mount_required(filesystem, options, valid):
+    """
+    GIVEN tde with the supplied filesystem, options, valid cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     result = Mock(returncode=0, stdout=json.dumps({'filesystems': [{'fstype': filesystem, 'options': options}]}))
     with patch.object(tde.subprocess, 'run', return_value=result):
         if valid:
@@ -151,6 +182,11 @@ def test_mount_required(filesystem, options, valid):
 
 
 def test_render_and_units():
+    """
+    GIVEN the tde fixtures used by this case.
+    WHEN docker_operations.render() runs.
+    THEN any() is truthy and any() is false or empty.
+    """
     config = configuration()
     stack, _, assets = docker_operations.render(config)
     postgres = stack['services']['postgres']
@@ -173,6 +209,11 @@ def test_render_and_units():
 
 
 def test_publish_rejects_unverified_mount_and_uses_restricted_atomic_file(tmp_path):
+    """
+    GIVEN the tde fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN publish rejects unverified mount and uses restricted atomic file.
+    """
     with patch.object(tde, 'directory', return_value=tmp_path), \
          patch.object(tde, 'verify_mount', side_effect=ValueError('not noswap')):
         with pytest.raises(ValueError, match='not noswap'):
@@ -188,6 +229,11 @@ def test_publish_rejects_unverified_mount_and_uses_restricted_atomic_file(tmp_pa
 
 @pytest.mark.skipif(os.environ.get('RUN_TDE_BACKUP_TEST') != '1', reason='Opt-in Linux systemd validation')
 def test_systemd_units_validate(tmp_path):
+    """
+    GIVEN the tde fixtures used by this case.
+    WHEN docker_operations.render() runs.
+    THEN result.returncode equals 0 and status.stdout.strip() equals '0'.
+    """
     from scripts.deployment.ingress_service import unit_text
     config = configuration()
     image = docker_operations.render(config)[0]['services']['postgres']['image']

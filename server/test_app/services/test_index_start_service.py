@@ -25,6 +25,11 @@ def start(services, **options):
 
 
 def test_start_index_no_roots(services):
+    """
+    GIVEN an indexing request with no eligible roots.
+    WHEN the service attempts to start a job.
+    THEN it raises an indexing error.
+    """
     jobs, scopes, profiles, tasks = services
     scopes.get_scope.return_value.roots = []
     with pytest.raises(IndexStartError, match='Add and activate at least one watched folder') as error:
@@ -36,6 +41,11 @@ def test_start_index_no_roots(services):
 
 
 def test_start_index_no_profile(services):
+    """
+    GIVEN an indexing request with eligible roots and no active embedding profile.
+    WHEN the service attempts to start a job.
+    THEN it raises an indexing error.
+    """
     jobs, _, profiles, tasks = services
     profiles.get_active_profile.side_effect = RuntimeError('No active profile')
     with pytest.raises(IndexStartError, match='Configure and activate a default embedding profile'):
@@ -46,6 +56,12 @@ def test_start_index_no_profile(services):
 
 @pytest.mark.parametrize('duplicate', [False, True])
 def test_start_index_job_creation_failure(services, duplicate):
+    """
+    GIVEN job creation that raises either a duplicate error or an unexpected service
+      error.
+    WHEN the service starts an indexing request.
+    THEN it distinguishes the duplicate from the unexpected failure.
+    """
     jobs, _, _, tasks = services
     failure = UniqueViolation('duplicate') if duplicate else RuntimeError('Job creation failed')
     jobs.create.side_effect = failure
@@ -61,6 +77,11 @@ def test_start_index_job_creation_failure(services, duplicate):
 
 
 def test_start_index_task_publishing_fails(services):
+    """
+    GIVEN an indexing job that was created successfully.
+    WHEN publishing the task fails.
+    THEN the indexing start operation surfaces the publishing failure.
+    """
     jobs, _, _, tasks = services
     tasks.start_bulk_index.side_effect = RuntimeError('Task publishing failed')
     with pytest.raises(IndexStartError, match='Task publishing failed') as error:
@@ -73,6 +94,12 @@ def test_start_index_task_publishing_fails(services):
 @pytest.mark.parametrize('force,retry,roots', [(False, False, ['root']),
     (True, False, ['root']), (False, True, ['root']), (False, False, ['one', 'two', 'three'])])
 def test_start_index_dispatches_and_returns_current_job(services, force, retry, roots):
+    """
+    GIVEN a valid indexing scope and embedding profile with the selected force and retry
+      options.
+    WHEN the service starts the job.
+    THEN it dispatches the work and returns the current job record.
+    """
     jobs, scopes, profiles, tasks = services
     scopes.get_scope.return_value.roots = roots
     context = AuditContext.system()

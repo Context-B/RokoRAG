@@ -17,6 +17,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public class ChatOAuthTunnelTests
 {
+    // Registration restricts callbacks.
     [Theory]
     [InlineData("https://chatgpt.com/connector/oauth/abc_123", true)]
     [InlineData("https://chatgpt.com/connector_platform_oauth_redirect", true)]
@@ -31,6 +32,7 @@ public class ChatOAuthTunnelTests
         Assert.Equal(accepted, ChatAuthentication.IsChatGptRedirect(uri));
     }
 
+    // Paired cloudflare o auth discovers registers exchanges and revokes.
     [Fact]
     public async Task PairedCloudflareOAuthDiscoversRegistersExchangesAndRevokes()
     {

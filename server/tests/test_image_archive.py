@@ -11,6 +11,11 @@ from build.scripts.image_archive import validate_archive
 
 class ImageArchiveTests(unittest.TestCase):
     def test_named_tags_match_docker_hub_aliases(self):
+        """
+        GIVEN the image archive fixtures used by this case.
+        WHEN validate_archive() runs.
+        THEN the assertions verify named tags match docker hub aliases.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'images.tar'
             for reference, exported in [('traefik:v3.7.11', 'docker.io/library/traefik:v3.7.11'),
@@ -26,6 +31,12 @@ class ImageArchiveTests(unittest.TestCase):
                         validate_archive(path, images)
 
     def test_builder_resolves_index_identity_then_strict_validation_passes(self):
+        """
+        GIVEN the image archive fixtures used by this case.
+        WHEN self.fixture() runs.
+        THEN item['imageId'] equals platform_id and item['sourceImageId'] equals
+          index_id.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'images.tar'
             images = self.fixture(path, indexed=False)
@@ -41,6 +52,11 @@ class ImageArchiveTests(unittest.TestCase):
             validate_archive(path, images)
 
     def test_identity_resolution_still_rejects_corruption_without_changing_metadata(self):
+        """
+        GIVEN the image archive fixtures used by this case.
+        WHEN self.fixture() runs.
+        THEN identity resolution still rejects corruption without changing metadata.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'images.tar'
             for options in ({'corrupt': True}, {'missing': 'layer'}, {'missing': 'config'},
@@ -86,6 +102,11 @@ class ImageArchiveTests(unittest.TestCase):
                                               'sourceReference': 'signoz/collector@' + root['digest']}}}
 
     def test_complete_and_incomplete_exports(self):
+        """
+        GIVEN the image archive fixtures used by this case.
+        WHEN self.fixture() runs.
+        THEN the assertions verify complete and incomplete exports.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'images.tar'
             for options, error in [({}, None), ({'indexed': False}, None),

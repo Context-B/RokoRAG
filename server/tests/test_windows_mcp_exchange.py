@@ -14,6 +14,11 @@ from mcp_service.server import create_server
 
 class WindowsMcpExchangeTests(unittest.TestCase):
     def test_exchange_crosses_mcp_and_backend_without_bearer_or_identity_claims(self):
+        """
+        GIVEN the Windows MCP exchange case configured with origin and backend.
+        WHEN the client sends POST /oauth/windows.
+        THEN response.status_code equals status and response.json() equals result.
+        """
         origin = 'https://rag.example.test'
         backend = FastAPI()
         backend.include_router(router)
@@ -53,6 +58,12 @@ class WindowsMcpExchangeTests(unittest.TestCase):
                 self.assertEqual(client.get('/mcp').status_code, 401)
 
     def test_no_openai_or_arbitrary_operation(self):
+        """
+        GIVEN the Windows MCP exchange case configured with backend.
+        WHEN client.post() runs.
+        THEN client.post(path, json={}).status_code equals 404 and native receives no
+          calls.
+        """
         backend = FastAPI()
         backend.include_router(router)
         with TestClient(backend) as client, patch('app.services.native_storage_service.NativeStorageService._exchange') as native:

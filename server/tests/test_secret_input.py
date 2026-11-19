@@ -15,6 +15,11 @@ from shared import secret_input, native_enrollment
     ('\x1b[200~secret\n\x1b[201~\r', 'secret'),
 ])
 def test_input_feedback_does_not_echo_secret(text, expected):
+    """
+    GIVEN the secret input case configured with source.
+    WHEN secret_input._read() runs.
+    THEN input feedback does not echo secret.
+    """
     source = iter(text)
     output = io.StringIO()
     assert secret_input._read(lambda: next(source, ''), output) == expected
@@ -23,6 +28,11 @@ def test_input_feedback_does_not_echo_secret(text, expected):
 
 
 def test_feedback_arrives_before_submit_and_clearing_restores_empty_message():
+    """
+    GIVEN the secret input fixtures used by this case.
+    WHEN output.getvalue() runs.
+    THEN feedback arrives before submit and clearing restores empty message.
+    """
     output = io.StringIO()
     def source():
         yield 'x'
@@ -37,6 +47,12 @@ def test_feedback_arrives_before_submit_and_clearing_restores_empty_message():
 
 @pytest.mark.parametrize('ending', ['\r', '\x03', ''])
 def test_posix_terminal_restored_on_submit_cancel_and_eof(monkeypatch, ending):
+    """
+    GIVEN secret input with the supplied ending cases.
+    WHEN secret_input.read_secret() runs.
+    THEN secret_input.read_secret() equals 's' and KeyboardInterrupt if ending == '/x03'
+      else EOFError is raised.
+    """
     original = [0, 0, 0, 63, 0, 0, [1, 0]]
     calls = []
     terminal = SimpleNamespace(ECHO=1, ECHONL=2, ICANON=4, ISIG=8, IEXTEN=16,
@@ -60,6 +76,11 @@ def test_posix_terminal_restored_on_submit_cancel_and_eof(monkeypatch, ending):
 
 
 def test_invalid_code_stops_before_connection_and_never_prints_code(capsys, monkeypatch):
+    """
+    GIVEN the secret input fixtures used by this case.
+    WHEN pytest.fail() runs.
+    THEN invalid code stops before connection and never prints code.
+    """
     monkeypatch.setattr(native_enrollment, 'bootstrap', lambda _: pytest.fail('invalid code must not connect'))
     values = iter(['private-invalid-code'])
     def prompt(_):
@@ -77,6 +98,11 @@ def test_invalid_code_stops_before_connection_and_never_prints_code(capsys, monk
 
 
 def test_pairing_retries_invalid_code_and_connection_failure(monkeypatch, capsys):
+    """
+    GIVEN the secret input case configured with values and attempts.
+    WHEN native_enrollment.prompt_authorization() runs.
+    THEN pairing retries invalid code and connection failure.
+    """
     values = iter(['private-invalid', 'valid', 'valid'])
     code, identity = {'code': 'safe'}, {'instance_id': 'native'}
     def decode(value):
@@ -97,6 +123,11 @@ def test_pairing_retries_invalid_code_and_connection_failure(monkeypatch, capsys
 
 
 def test_pairing_prompt_eof_does_not_retry():
+    """
+    GIVEN the secret input fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN pairing prompt eof does not retry.
+    """
     def prompt(_):
         raise EOFError
     with pytest.raises(EOFError):
@@ -104,12 +135,23 @@ def test_pairing_prompt_eof_does_not_retry():
 
 
 def test_noninteractive_input_is_rejected_without_reading(monkeypatch):
+    """
+    GIVEN the secret input fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN noninteractive input is rejected without reading.
+    """
     monkeypatch.setattr(secret_input, 'sys', SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: False)))
     with pytest.raises(ValueError, match='interactive terminal'):
         secret_input.read_secret('Paste:')
 
 
 def test_windows_console_input_ignores_function_keys_and_never_echoes(monkeypatch):
+    """
+    GIVEN the secret input case configured with characters.
+    WHEN secret_input.read_secret() runs.
+    THEN secret_input.read_secret() equals 'secret' and 'secret' is absent from
+      output.getvalue().
+    """
     characters = iter('\xe0Ksecret\r')
     monkeypatch.setitem(sys.modules, 'msvcrt', SimpleNamespace(getwch=lambda: next(characters)))
     monkeypatch.setattr(secret_input, 'os', SimpleNamespace(name='nt'))

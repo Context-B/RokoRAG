@@ -16,6 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_percona_deployment_contract():
+    """
+    GIVEN the PostgreSQL image fixtures used by this case.
+    WHEN operations.render() runs.
+    THEN service['image'].startswith() is truthy and compose['image'] equals
+      service['image'].
+    """
     service = operations.render(configuration())[0]['services']['postgres']
     compose = yaml.safe_load((ROOT / 'deployment/docker-compose.yml').read_text())['services']['postgres']
     assert service['image'].startswith('percona/percona-distribution-postgresql:18.6@sha256:')
@@ -36,6 +42,11 @@ def test_percona_deployment_contract():
 @pytest.mark.skipif(os.environ.get('RUN_POSTGRES_IMAGE_TEST') != '1',
                     reason='Set RUN_POSTGRES_IMAGE_TEST=1 for isolated Docker image acceptance')
 def test_fresh_percona_extensions_and_restart():
+    """
+    GIVEN the PostgreSQL image fixtures used by this case.
+    WHEN operations.render() runs.
+    THEN sql(query).splitlines()[-1] equals '1' and sql() equals 'heap'.
+    """
     service = operations.render(configuration())[0]['services']['postgres']
     name = 'rokorag-percona-test-' + uuid4().hex
     volume = name + '-data'

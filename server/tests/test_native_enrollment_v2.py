@@ -21,6 +21,11 @@ from deployment.swarm import native_credentials
 
 @pytest.mark.parametrize('before, after', [(' ', ''), ('', ' '), (' \t\r\n', '\r\n\t '), ('\u00a0', '\u2003')])
 def test_pairing_code_trims_surrounding_whitespace(before, after):
+    """
+    GIVEN native enrollment v2 with the supplied before, after cases.
+    WHEN enrollment.decode_code() runs.
+    THEN enrollment.decode_code() equals code and enrollment.EnrollmentError is raised.
+    """
     instance = str(uuid4())
     code = {'protocol_version': 3, 'instance_id': instance,
             'server_name': f'native-{instance}.rokorag.invalid',
@@ -44,6 +49,11 @@ def test_pairing_code_trims_surrounding_whitespace(before, after):
 ])
 @pytest.mark.parametrize('bootstrap', [True, False])
 def test_transport_errors_are_actionable_and_redacted(monkeypatch, error, expected, bootstrap):
+    """
+    GIVEN native enrollment v2 with the supplied error, expected, bootstrap cases.
+    WHEN pytest.raises() runs.
+    THEN transport errors are actionable and redacted.
+    """
     from unittest.mock import Mock
     connection = Mock()
     connection.request.side_effect = error
@@ -96,6 +106,12 @@ def authority(tmp_path):
 
 
 def test_bootstrap_verifies_logical_name_and_root_before_credentials(tmp_path, authority):
+    """
+    GIVEN the native enrollment v2 case configured with now and server key.
+    WHEN thread.start() runs.
+    THEN result['root'] equals identity['root'] and requests equals ['/pairing/v3/root',
+      '/pairing/v3/version'].
+    """
     key, root, identity, _ = authority
     now = datetime.now(timezone.utc)
     server_key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
@@ -137,6 +153,11 @@ def test_bootstrap_verifies_logical_name_and_root_before_credentials(tmp_path, a
 
 
 def test_lost_response_retains_same_key_and_does_not_reprompt(tmp_path, authority, monkeypatch):
+    """
+    GIVEN the native enrollment v2 case configured with code and encoded.
+    WHEN code.items() runs.
+    THEN lost response retains same key and does not reprompt.
+    """
     _, _, identity, issue = authority
     code = {**identity, 'endpoint': 'https://native.test:7446', 'authorization_id': str(uuid4()),
             'protocol_version': 3, 'secret': base64.b64encode(b'x'*32).decode(),
@@ -167,6 +188,11 @@ def test_lost_response_retains_same_key_and_does_not_reprompt(tmp_path, authorit
 
 @pytest.mark.parametrize('additional_rejections', [0, 2])
 def test_explicit_repair_refreshes_rejected_pending_code_without_changing_key(tmp_path, authority, monkeypatch, additional_rejections):
+    """
+    GIVEN native enrollment v2 with the supplied additional rejections cases.
+    WHEN enrollment.NativeRejection() runs.
+    THEN explicit repair refreshes rejected pending code without changing key.
+    """
     _, _, identity, issue = authority
     identity = {**identity, 'endpoint': 'https://native.test:7446', 'controller_id': str(uuid4()),
                 'pending': {'authorization_id': str(uuid4()), 'secret': 'expired'}}
@@ -198,12 +224,22 @@ def test_explicit_repair_refreshes_rejected_pending_code_without_changing_key(tm
 
 
 def test_missing_key_requires_explicit_replacement(tmp_path):
+    """
+    GIVEN the native enrollment v2 fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN missing key requires explicit replacement.
+    """
     (tmp_path/'identity.json').write_text('{"protocol_version":3}')
     with pytest.raises(enrollment.EnrollmentError, match='key is missing'):
         enrollment.ensure_controller(tmp_path, prompt=lambda _: pytest.fail('must not replace silently'))
 
 
 def test_role_credential_response_cannot_substitute_another_key(tmp_path, authority):
+    """
+    GIVEN the native enrollment v2 case configured with credential.
+    WHEN pytest.raises() runs.
+    THEN role credential response cannot substitute another key.
+    """
     _, _, identity, issue = authority
     identity['controller_id'] = str(uuid4())
     _, csr = enrollment.key_and_csr(tmp_path)
@@ -214,6 +250,12 @@ def test_role_credential_response_cannot_substitute_another_key(tmp_path, author
 
 
 def test_native_gateway_rewrites_scheme_for_tls_upstream(authority):
+    """
+    GIVEN the native enrollment v2 fixtures used by this case.
+    WHEN native_credentials.gateway_document() runs.
+    THEN listener['address']['socket_address']['port_value'] equals 7445 and managers is
+      truthy.
+    """
     import yaml
     _, _, identity, _ = authority
     identity['endpoint'] = 'https://192.0.2.10:7446'
@@ -235,6 +277,11 @@ def test_native_gateway_rewrites_scheme_for_tls_upstream(authority):
 
 @pytest.mark.skipif(not os.environ.get('ROKORAG_VALIDATE_ENVOY'), reason='Opt-in validation requires a local Docker engine and pinned Envoy image.')
 def test_pinned_envoy_accepts_all_native_proxy_configurations(tmp_path, authority):
+    """
+    GIVEN the native enrollment v2 case configured with csr and issued.
+    WHEN subprocess.run() runs.
+    THEN pinned envoy accepts all native proxy configurations.
+    """
     import subprocess
     key, _, identity, issue = authority
     identity['endpoint'] = 'https://192.0.2.10:7446'
@@ -261,6 +308,11 @@ def test_pinned_envoy_accepts_all_native_proxy_configurations(tmp_path, authorit
 
 
 def test_only_gateway_has_credentials_and_repeated_attach_is_idempotent(authority):
+    """
+    GIVEN the native enrollment v2 case configured with stack and assets.
+    WHEN native_credentials.attach_runtime() runs.
+    THEN only gateway has credentials and repeated attach is idempotent.
+    """
     _, _, identity, _ = authority
     identity.update(endpoint='https://windows.test:7446', controller_id=str(uuid4()))
     config = {'stack':'test', 'native_agent':True, 'native_pairing':{'protocol_version':3,
@@ -281,6 +333,11 @@ def test_only_gateway_has_credentials_and_repeated_attach_is_idempotent(authorit
 
 
 def test_deployment_orders_enrollment_before_images_and_database():
+    """
+    GIVEN the native enrollment v2 case configured with workflow and steps.
+    WHEN steps.index() runs.
+    THEN the expected value is truthy and intersection() is false or empty.
+    """
     from scripts.deployment.deploy_workflow import DeploymentWorkflow
     from scripts.deployment.requests import DeploymentRequest
     workflow = DeploymentWorkflow(DeploymentRequest('setup', Path('unused')), object())
@@ -292,6 +349,11 @@ def test_deployment_orders_enrollment_before_images_and_database():
 @pytest.mark.skipif(not os.environ.get('ROKORAG_VALIDATE_ENVOY'), reason='Requires Go and Docker for the real TLS gateway test.')
 @pytest.mark.parametrize('audit_status', ['0', '16', '14', 'missing-route'])
 def test_gateway_forwards_authenticated_http_and_grpc_and_denies_enrollment(tmp_path, authority, audit_status):
+    """
+    GIVEN native enrollment v2 with the supplied audit status cases.
+    WHEN subprocess.run() runs.
+    THEN gateway forwards authenticated HTTP and grpc and denies enrollment.
+    """
     import subprocess
     import time
     key, root_cert, identity, issue = authority

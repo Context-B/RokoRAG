@@ -18,6 +18,11 @@ from mcp_service.setup_activity import SetupActivity
 
 
 def test_wire_refresh_records_success_but_not_startup_or_denied_requests():
+    """
+    GIVEN the setup activity case configured with server and token.
+    WHEN the client sends POST /mcp.
+    THEN wire refresh records success but not startup or denied requests.
+    """
     server = create_server(Settings('http://backend', issuer='https://rag.example.test', provider='claude'))
     token = AccessToken(token='private-token', client_id='claude', scopes=['rokorag.search'],
                         resource='https://rag.example.test/mcp')
@@ -40,6 +45,11 @@ def test_wire_refresh_records_success_but_not_startup_or_denied_requests():
 
 @pytest.mark.parametrize('failure', ['none', 'tool_error', 'exception', 'cache'])
 def test_successful_tool_dispatch_only(failure):
+    """
+    GIVEN setup activity with the supplied failure cases.
+    WHEN pytest.raises() runs.
+    THEN RuntimeError is raised and asyncio.run() is result.
+    """
     attempt = str(uuid4())
     result = SimpleNamespace(root=SimpleNamespace(isError=failure == 'tool_error'))
     original = AsyncMock(return_value=result)
@@ -60,6 +70,11 @@ def test_successful_tool_dispatch_only(failure):
 
 
 def test_internal_activity_requires_valid_token_and_only_fixed_operations():
+    """
+    GIVEN the setup activity case configured with app and store.
+    WHEN the client sends POST /api/v1/chat/claude/setup-activity.
+    THEN internal activity requires valid token and only fixed operations.
+    """
     app = FastAPI(); app.include_router(router)
     store = Mock(); attempt = uuid4()
     store.activity_attempts.return_value = [{'attempt': attempt}]
@@ -79,6 +94,11 @@ def test_internal_activity_requires_valid_token_and_only_fixed_operations():
 
 
 def test_reporting_failure_is_best_effort(caplog):
+    """
+    GIVEN the setup activity case configured with activity.
+    WHEN asyncio.run() runs.
+    THEN reporting failure is best effort.
+    """
     def unavailable(request):
         return httpx.Response(503)
     activity = SetupActivity(SimpleNamespace(backend_url='http://backend', provider='claude'), httpx.MockTransport(unavailable))
@@ -89,6 +109,11 @@ def test_reporting_failure_is_best_effort(caplog):
 
 @pytest.mark.parametrize('result', [[], {'attempts': None}, {'attempts': ['not-a-uuid']}, {'attempts': 'wrong'}])
 def test_invalid_activity_backend_response_cannot_break_mcp(result):
+    """
+    GIVEN setup activity with the supplied result cases.
+    WHEN asyncio.run() runs.
+    THEN invalid activity backend response cannot break MCP.
+    """
     activity = SetupActivity(SimpleNamespace(backend_url='http://backend', provider='claude'),
                              httpx.MockTransport(lambda request: httpx.Response(200, json=result)))
     assert asyncio.run(activity.report('private-token', {'operation': 'tools/list'})) == {}

@@ -16,6 +16,11 @@ from tests.test_swarm_deploy import configuration
 
 class DoclingConfigTests(unittest.TestCase):
     def test_deployed_config_requests_rapidocr_and_preserves_ocr_controls(self):
+        """
+        GIVEN the Docling config fixtures used by this case.
+        WHEN DoclingApiClient._build_multipart_fields() runs.
+        THEN deployed config requests rapidocr and preserves OCR controls.
+        """
         with patch.dict(os.environ, ROKORAG_DOCLING_CONFIG=str(Path('deployment/docling.toml').resolve())):
             settings = load_settings()
         with patch('app.dataservices.docling_api_client.settings', settings):
@@ -25,6 +30,11 @@ class DoclingConfigTests(unittest.TestCase):
         self.assertEqual(fields['convert_force_ocr'], settings.docling_force_ocr)
 
     def test_comments_preserve_defaults_and_uncommenting_changes_requests(self):
+        """
+        GIVEN the Docling config fixtures used by this case.
+        WHEN load_docling_overrides() runs.
+        THEN comments preserve defaults and uncommenting changes requests.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'docling.toml'
             path.write_text('# ocr_engine = "tesseract"\n')
@@ -41,6 +51,11 @@ class DoclingConfigTests(unittest.TestCase):
                 self.assertEqual(fields['convert_ocr_lang'], 'eng')
 
     def test_timeout_config_overrides_environment(self):
+        """
+        GIVEN the Docling config fixtures used by this case.
+        WHEN load_settings() runs.
+        THEN load_settings().docling_timeout_seconds equals 420.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'docling.toml'
             path.write_text('timeout_seconds = 420\n')
@@ -48,6 +63,11 @@ class DoclingConfigTests(unittest.TestCase):
                 self.assertEqual(load_settings().docling_timeout_seconds, 420)
 
     def test_invalid_settings_are_rejected(self):
+        """
+        GIVEN the Docling config fixtures used by this case.
+        WHEN load_docling_overrides() runs.
+        THEN invalid settings are rejected.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'docling.toml'
             for content in ['ocr_engine = "unknown"', 'do_ocr = "false"', 'ocr_language = "en"', 'timeout_seconds = 0', 'timeout_seconds = true']:
@@ -56,6 +76,12 @@ class DoclingConfigTests(unittest.TestCase):
                     load_docling_overrides(path)
 
     def test_installer_mounts_same_commented_config_for_all_consumers(self):
+        """
+        GIVEN the Docling config fixtures used by this case.
+        WHEN swarm.render() runs.
+        THEN service['environment']['ROKORAG_DOCLING_CONFIG'] equals
+          '/run/configs/docling.toml' and len() equals 1.
+        """
         stack, _, assets = swarm.render(configuration())
         sources = []
         for name in ('rokorag', 'indexing-worker', 'scan-worker'):

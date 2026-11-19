@@ -87,6 +87,12 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(b'replacement-fixture-key', path.read_bytes(), str(path))
 
     async def test_openai_embedding_and_local_prefix(self):
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN result.status_code equals 200 and result.json()['data'][0]['embedding']
+          equals [0.1, 0.2].
+        """
         result = await self.client.post('/embeddings', json={'model': self.row['id'], 'input': ['hello']})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()['data'][0]['embedding'], [0.1, 0.2])
@@ -99,6 +105,11 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.seen[-1][0], '/custom/v1/chat/completions')
 
     async def test_anthropic_and_redacted_rate_limit(self):
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /chat/completions.
+        THEN result.status_code equals 200 and self.seen[-1][0] equals '/v1/messages'.
+        """
         self.source.provider = 'anthropic'
         result = await self.client.post('/chat/completions', json={'model': self.row['id'], 'messages': [{'role': 'user', 'content': 'hello'}], 'max_tokens': 10})
         self.assertEqual(result.status_code, 200, result.text)
@@ -110,6 +121,11 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.headers['Retry-After'], '7')
 
     async def test_streaming_tools_and_key_replacement(self):
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /chat/completions.
+        THEN result.status_code equals 200 and 'tool_calls' appears in result.text.
+        """
         result = await self.client.post('/chat/completions', json={'model': self.row['id'], 'stream': True, 'messages': [{'role': 'user', 'content': 'hello'}]})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertIn('tool_calls', result.text)
@@ -120,6 +136,12 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({k.lower(): v for k, v in self.seen[-1][1].items()}['authorization'], 'Bearer replacement-fixture-key')
 
     async def test_cohere_native_embedding_conversion(self):
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN result.status_code equals 200 and result.json()['data'][0]['embedding']
+          equals [0.1, 0.2].
+        """
         self.source.provider = 'cohere'
         self.source.endpoint = self.source.endpoint.removesuffix('/v1')
         for purpose in ('document', 'query'):
@@ -135,6 +157,12 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({k.lower(): v for k, v in headers.items()}['authorization'], 'Bearer fixture-secret')
 
     async def test_groq_native_chat(self):
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /chat/completions.
+        THEN result.status_code equals 200 and self.seen[-1][0] equals
+          '/openai/v1/chat/completions'.
+        """
         self.source.provider = 'groq'
         self.source.endpoint = self.source.endpoint.removesuffix('/v1') + '/openai'
         result = await self.client.post('/chat/completions', json={'model': self.row['id'],
@@ -146,6 +174,11 @@ class RealGatewayTests(unittest.IsolatedAsyncioTestCase):
         # Start the container with --network none and
         # --add-host bedrock-runtime.eu-west-1.amazonaws.com:127.0.0.1.
         # TLS validates against a test CA; no real AWS service or key is used.
+        """
+        GIVEN the bifrost integration fixtures used by this case.
+        WHEN the client sends POST /embeddings.
+        THEN response.status_code equals 200 and len() equals 2.
+        """
         with tempfile.TemporaryDirectory() as directory:
             cert, key = Path(directory) / 'cert.pem', Path(directory) / 'key.pem'
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',

@@ -16,6 +16,8 @@ import (
 )
 
 // Run against NegotiateLab --mode token with the development CA installed.
+// Use the configured Windows agent to verify issuance of a real native
+// authentication token.
 func TestNativeTokenIntegration(t *testing.T) {
 	if os.Getenv("ROKORAG_WINDOWS_AUTH_LAB") != "1" {
 		t.Skip("requires running Native token lab and trusted certificate")
@@ -77,6 +79,8 @@ func TestNativeTokenIntegration(t *testing.T) {
 	wg.Wait()
 }
 
+// Exercise the MCP request path with the configured native Windows authentication
+// endpoint.
 func TestMCPWindowsIntegration(t *testing.T) {
 	if os.Getenv("ROKORAG_WINDOWS_AUTH_LAB") != "1" {
 		t.Skip("requires Native token lab")

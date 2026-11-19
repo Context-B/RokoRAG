@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+// Exercise overlapping MCP requests and verify that responses keep their IDs while
+// notifications produce no response.
 func TestConcurrentAndNotifications(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var m struct {
@@ -64,6 +66,8 @@ func TestConcurrentAndNotifications(t *testing.T) {
 	}
 }
 
+// Preserve extension filter arguments and the search tool schema for both
+// desktop clients.
 func TestExtensionFilterAndSchemaPassThrough(t *testing.T) {
 	for _, client := range []string{"claude", "chatgpt"} {
 		t.Run(client, func(t *testing.T) {
@@ -97,6 +101,8 @@ func TestExtensionFilterAndSchemaPassThrough(t *testing.T) {
 		})
 	}
 }
+// Feed malformed and oversized messages to the bridge and verify that it rejects
+// each at the input boundary.
 func TestInvalidAndOversized(t *testing.T) {
 	p, _ := New("https://example.test/mcp", nil)
 	p.out = io.Discard
@@ -110,6 +116,8 @@ func TestInvalidAndOversized(t *testing.T) {
 		t.Fatal("accepted oversized stdin")
 	}
 }
+// Use a server that stalls to verify that the bridge returns control when the
+// request deadline expires.
 func TestTimeout(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -127,6 +135,8 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+// Exercise the HTTP exchange and verify that the bridge preserves the MCP request
+// and response.
 func TestTransport(t *testing.T) {
 	var received []byte
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +157,7 @@ func TestTransport(t *testing.T) {
 		t.Fatalf("lost payload or negotiation: %s", out.String())
 	}
 }
+// Reject authentication failures, redirects, and untrusted TLS certificates.
 func TestHTTPSFailures(t *testing.T) {
 	for _, status := range []int{401, 403, 302} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -170,6 +181,7 @@ func TestHTTPSFailures(t *testing.T) {
 		t.Fatal("trusted invalid certificate")
 	}
 }
+// Verify that the bridge reads a JSON-RPC response from an SSE stream.
 func TestSSE(t *testing.T) {
 	p, _ := New("https://example.test/mcp", nil)
 	var out bytes.Buffer
@@ -181,6 +193,8 @@ func TestSSE(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+// Bound diagnostic capture retention. Raw mode keeps exact bytes and redacted
+// mode omits the captured payload.
 func TestCapture(t *testing.T) {
 	for _, mode := range []string{"raw", "redacted"} {
 		t.Run(mode, func(t *testing.T) {
@@ -208,6 +222,7 @@ func TestCapture(t *testing.T) {
 		})
 	}
 }
+// Check configuration validation before the bridge attempts a connection.
 func TestValidation(t *testing.T) {
 	for _, v := range []string{"http://host/mcp", "https://user:secret@host/mcp", "https://host/mcp#x", "https://host/mcp?token=x"} {
 		if ValidateURL(v) == nil {
@@ -216,6 +231,8 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+// Close the input stream with work pending and verify that the bridge cancels the
+// in-flight request.
 func TestEOFClosesInflight(t *testing.T) {
 	started := make(chan struct{})
 	stopped := make(chan struct{})
@@ -257,6 +274,8 @@ func TestEOFClosesInflight(t *testing.T) {
 	}
 }
 
+// Verify that later MCP calls carry the session and protocol values negotiated
+// during initialization.
 func TestNegotiatedHeaders(t *testing.T) {
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Mcp-Session-Id") != "session" || r.Header.Get("MCP-Protocol-Version") != "2025-11-25" {

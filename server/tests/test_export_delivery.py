@@ -17,6 +17,11 @@ from tests.test_backup_exports import manager, policy, IDENTITY
 @pytest.mark.parametrize('staging,exports', [('/srv/staging','/mnt/company/exports'),
     ('/backup/local','/backup/remote')])
 def test_custom_paths(staging, exports):
+    """
+    GIVEN export delivery with the supplied staging, exports cases.
+    WHEN storage.paths() runs.
+    THEN the expected value equals exports.
+    """
     assert storage.paths({'stack': 'fixture', 'backup_storage': {
         'staging_path': staging, 'export_path': exports}})['export_path'] == exports
 
@@ -24,11 +29,21 @@ def test_custom_paths(staging, exports):
 @pytest.mark.parametrize('staging,exports', [('/tmp/a','/tmp/a/b'), ('/etc/backup','/mnt/exports'),
     ('relative','/mnt/exports'), ('/var/lib/docker/backup','/mnt/exports'), ('/tmp/a/../b','/mnt/exports')])
 def test_invalid_paths(staging, exports):
+    """
+    GIVEN export delivery with the supplied staging, exports cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     with pytest.raises(ValueError):
         storage.validate_paths(dict(staging_path=staging, export_path=exports))
 
 
 def test_setup_saves_custom_paths_without_enabling(tmp_path):
+    """
+    GIVEN the export delivery fixtures used by this case.
+    WHEN prepare() runs.
+    THEN setup saves custom paths without enabling.
+    """
     settings = tmp_path / 'settings.json'
     settings.write_text(json.dumps({'stack': 'fixture', 'settings': {}}))
     prepare(settings, prompt=Mock(side_effect=['/srv/local', '/mnt/share/backup']))
@@ -56,6 +71,12 @@ def destination(tmp_path, monkeypatch):
 
 
 def test_delivery_verifies_and_reconciles_completed_file(destination):
+    """
+    GIVEN the export delivery fixtures used by this case.
+    WHEN delivery.operation() runs.
+    THEN delivery.operation(payload)['delivered'] is truthy and (folder /
+      payload['name']).read_bytes() equals source.read_bytes().
+    """
     folder, source, payload = destination
     assert delivery.operation(payload)['delivered']
     assert (folder / payload['name']).read_bytes() == source.read_bytes()
@@ -65,6 +86,12 @@ def test_delivery_verifies_and_reconciles_completed_file(destination):
 
 
 def test_wrong_checksum_never_publishes(destination):
+    """
+    GIVEN the export delivery fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and not list(folder.iterdir()) and source.exists() is
+      truthy.
+    """
     folder, source, payload = destination
     payload['sha256'] = '0' * 64
     with pytest.raises(ValueError, match='checksum'):
@@ -73,6 +100,11 @@ def test_wrong_checksum_never_publishes(destination):
 
 
 def test_missing_mount_never_falls_back(destination, monkeypatch):
+    """
+    GIVEN the export delivery fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and list() is false or empty.
+    """
     folder, source, payload = destination
     monkeypatch.setattr(storage, 'inspect', lambda *a, **kw: {'source': '/dev/root', 'fstype': 'ext4'})
     with pytest.raises(ValueError, match='fallback'):
@@ -81,6 +113,11 @@ def test_missing_mount_never_falls_back(destination, monkeypatch):
 
 
 def test_conflicting_completed_file_preserved(destination):
+    """
+    GIVEN the export delivery case configured with final.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and final.read_bytes() equals b'other backup'.
+    """
     folder, source, payload = destination
     final = folder / payload['name']; final.write_bytes(b'other backup')
     with pytest.raises(ValueError, match='conflicting'):
@@ -89,6 +126,12 @@ def test_conflicting_completed_file_preserved(destination):
 
 
 def test_interrupted_copy_restarts_from_local_package(destination):
+    """
+    GIVEN the export delivery fixtures used by this case.
+    WHEN delivery.operation() runs.
+    THEN delivery.operation(payload)['delivered'] is truthy and checksum() equals
+      checksum().
+    """
     folder, source, payload = destination
     (folder / ('.' + payload['name'] + '.partial')).write_bytes(b'incomplete')
     assert delivery.operation(payload)['delivered']
@@ -96,6 +139,11 @@ def test_interrupted_copy_restarts_from_local_package(destination):
 
 
 def test_failed_delivery_preserves_local_and_blocks_new_backups(tmp_path, monkeypatch):
+    """
+    GIVEN the export delivery case configured with m and local.
+    WHEN m.store.get() runs.
+    THEN failed delivery preserves local and blocks new backups.
+    """
     monkeypatch.setattr('scripts.deployment.export_manager.record_audit', Mock())
     m = manager(tmp_path)
     local = tmp_path / '.pending'; local.mkdir()
@@ -117,6 +165,11 @@ def test_failed_delivery_preserves_local_and_blocks_new_backups(tmp_path, monkey
 
 
 def test_remote_timeout_preserves_worker_record_and_prevents_overlap(tmp_path, monkeypatch):
+    """
+    GIVEN the export delivery case configured with m and worker.
+    WHEN pytest.raises() runs.
+    THEN remote timeout preserves worker record and prevents overlap.
+    """
     import subprocess
     from scripts.deployment.export_remote import Remote
     m = manager(tmp_path)
@@ -135,6 +188,11 @@ def test_remote_timeout_preserves_worker_record_and_prevents_overlap(tmp_path, m
 
 
 def test_enrollment_is_idempotent_and_policy_is_preserved(tmp_path, monkeypatch):
+    """
+    GIVEN the export delivery case configured with m and filesystem.
+    WHEN m.store.put() runs.
+    THEN enrollment is idempotent and policy is preserved.
+    """
     m = manager(tmp_path)
     m.root = tmp_path / 'staging'
     m.export_path = str(tmp_path / 'exports')
@@ -154,6 +212,11 @@ def test_enrollment_is_idempotent_and_policy_is_preserved(tmp_path, monkeypatch)
 
 
 def test_unsuitable_staging_does_not_raise_or_change_policy(tmp_path, monkeypatch):
+    """
+    GIVEN the export delivery case configured with m.
+    WHEN m.store.put() runs.
+    THEN unsuitable staging does not raise or change policy.
+    """
     m = manager(tmp_path)
     m.store.put('policy', policy())
     monkeypatch.setattr(storage, 'inspect', Mock(side_effect=storage.ExportError('Not a local filesystem')))
@@ -163,6 +226,11 @@ def test_unsuitable_staging_does_not_raise_or_change_policy(tmp_path, monkeypatc
 
 
 def test_unrecorded_pending_package_blocks_new_database_backup(tmp_path):
+    """
+    GIVEN the export delivery case configured with pending and orphan.
+    WHEN pytest.raises() runs.
+    THEN unrecorded pending package blocks new database backup.
+    """
     from scripts.deployment.export_engine import Engine
     pending = tmp_path / '.pending'; pending.mkdir()
     orphan = pending / 'interrupted.tar.age'; orphan.write_bytes(b'ciphertext')
@@ -174,6 +242,12 @@ def test_unrecorded_pending_package_blocks_new_database_backup(tmp_path):
 
 
 def test_backup_readiness_and_duplicate_start(tmp_path, monkeypatch):
+    """
+    GIVEN the export delivery case configured with m.
+    WHEN m.store.put() runs.
+    THEN m.status()['can_backup'] is false or empty and m.status()['can_backup'] is
+      truthy.
+    """
     monkeypatch.setattr('scripts.deployment.export_manager.record_audit', Mock())
     from scripts.deployment.backup_store import timestamp
     m = manager(tmp_path)
@@ -188,6 +262,11 @@ def test_backup_readiness_and_duplicate_start(tmp_path, monkeypatch):
 
 
 def test_cancel_targets_current_job_and_prevents_queued_work(tmp_path):
+    """
+    GIVEN the export delivery case configured with m and identity.
+    WHEN pytest.raises() runs.
+    THEN cancel targets current job and prevents queued work.
+    """
     m = manager(tmp_path)
     identity = m.store.enqueue('backup', {})
     with pytest.raises(ValueError):
@@ -200,6 +279,11 @@ def test_cancel_targets_current_job_and_prevents_queued_work(tmp_path):
 
 
 def test_active_delivery_cannot_be_cancelled_as_local_work(tmp_path):
+    """
+    GIVEN the export delivery case configured with m and identity.
+    WHEN m.status() runs.
+    THEN active delivery cannot be cancelled as local work.
+    """
     m = manager(tmp_path)
     identity = m.store.enqueue('backup', {})
     m.store.progress(identity, 'delivery', 'Delivering')
@@ -210,6 +294,11 @@ def test_active_delivery_cannot_be_cancelled_as_local_work(tmp_path):
 
 @pytest.mark.parametrize('variable,expected_type', [('ROKORAG_TEST_CIFS_EXPORT', 'cifs'), ('ROKORAG_TEST_NFS_EXPORT', 'nfs')])
 def test_actual_remote_share_contract(tmp_path, variable, expected_type):
+    """
+    GIVEN export delivery with the supplied variable, expected type cases.
+    WHEN root.iterdir() runs.
+    THEN list() is false or empty and info['fstype'].startswith() is truthy.
+    """
     location = os.environ.get(variable)
     if not location:
         pytest.skip('Provide a dedicated empty administrator-mounted test share directory')

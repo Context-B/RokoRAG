@@ -18,6 +18,8 @@ public sealed class AgentCertificateStoreTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "rokorag-identity-test-" + Guid.NewGuid().ToString("N"));
 
+    // Move the identity directory after creation and compare the loaded key name and
+    // certificate bytes against the original.
     [Fact]
     public void Migrated_metadata_survives_a_directory_move_without_changing_key_or_certificate()
     {
@@ -32,6 +34,8 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(original, loaded.RawData);
     }
 
+    // Start with the path-derived key and a certificate of either validity state.
+    // Migration preserves both credentials while writing key identity metadata.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -54,6 +58,8 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.True(File.Exists(Path.Combine(store.IdentityDirectory, "key-identity.json")));
     }
 
+    // Renew an active or expired identity and verify that the certificate rotates
+    // while the key and registration state survive.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -87,6 +93,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(renewed.RawData, reloaded.RawData);
     }
 
+    // Restart reuses identity and public export contains no private key.
     [Fact]
     public void Restart_reuses_identity_and_public_export_contains_no_private_key()
     {
@@ -105,6 +112,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Empty(Directory.GetFiles(store.IdentityDirectory, "*.tmp"));
     }
 
+    // Private identity is nonexportable and directory access is restricted.
     [Fact]
     public void Private_identity_is_nonexportable_and_directory_access_is_restricted()
     {
@@ -126,6 +134,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
             Assert.Contains(rule.IdentityReference.Value, allowed);
     }
 
+    // Corrupt identity is not silently replaced.
     [Fact]
     public void Corrupt_identity_is_not_silently_replaced()
     {
@@ -137,6 +146,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(corrupted, File.ReadAllBytes(store.PublicCertificatePath));
     }
 
+    // Missing private key does not replace the public identity.
     [Fact]
     public void Missing_private_key_does_not_replace_the_public_identity()
     {
@@ -149,6 +159,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(original, saved.RawData);
     }
 
+    // Missing public certificate does not replace the private identity.
     [Fact]
     public void Missing_public_certificate_does_not_replace_the_private_identity()
     {
@@ -162,6 +173,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(publicKey.ExportSubjectPublicKeyInfo(), rsa.ExportSubjectPublicKeyInfo());
     }
 
+    // Separate installations get distinct identities.
     [Fact]
     public void Separate_installations_get_distinct_identities()
     {
@@ -170,6 +182,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.NotEqual(first.Thumbprint, second.Thumbprint);
     }
 
+    // Concurrent initialization cannot overwrite an identity.
     [Fact]
     public void Concurrent_initialization_cannot_overwrite_an_identity()
     {
@@ -182,6 +195,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
         Assert.Equal(original.RawData, loaded.RawData);
     }
 
+    // Reloaded certificate serves TLS without installing os trust.
     [Fact]
     public async Task Reloaded_certificate_serves_tls_without_installing_os_trust()
     {

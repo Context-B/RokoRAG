@@ -15,6 +15,11 @@ from console.services.numeric_input import parse_count
     ('1 k', None), ('1kk', None), ('00000000400', None),
 ])
 def test_count_syntax(text, expected):
+    """
+    GIVEN numeric input with the supplied text, expected cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised and parse_count() equals expected.
+    """
     if expected is None:
         with pytest.raises(ValueError):
             parse_count(text)
@@ -25,6 +30,11 @@ def test_count_syntax(text, expected):
 @pytest.mark.parametrize('route', ['cloud_litellm', 'local_fastembed'])
 @pytest.mark.parametrize('target,batch', [('8.193k', '64'), ('400', '1k'), ('400', '0.2k'), ('400', '0.064K'), ('oops', '64'), ('400', '')])
 def test_invalid_counts_preserve_text_without_saving(route, target, batch):
+    """
+    GIVEN numeric input with the supplied route, target, batch cases.
+    WHEN asyncio.run() runs.
+    THEN invalid counts preserve text without saving.
+    """
     from console.main import apply_embedding_config
     request = SimpleNamespace(form=AsyncMock(return_value=dict(
         route_type=route, chunk_target_tokens=target, embedding_batch_size=batch)))
@@ -38,6 +48,11 @@ def test_invalid_counts_preserve_text_without_saving(route, target, batch):
 
 
 def test_batch_count_accepts_only_digits():
+    """
+    GIVEN the numeric input fixtures used by this case.
+    WHEN parse_count() runs.
+    THEN batch count accepts only digits.
+    """
     assert parse_count(' 200 ', allow_k=False) == 200
     for value in ['0.2k', '1K', '2.0', '1e2']:
         with pytest.raises(ValueError, match='digits only'):

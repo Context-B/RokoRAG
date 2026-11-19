@@ -29,6 +29,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
         ModelManager._load_model.cache_clear()
 
     def test_cpu_selection_and_invalid_device(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN use_cuda() runs.
+        THEN use_cuda() is false.
+        """
         use_cuda.cache_clear()
         with patch.dict(os.environ, FASTEMBED_DEVICE='cpu'):
             self.assertFalse(use_cuda())
@@ -38,6 +43,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
                 use_cuda()
 
     def test_device_choice_applies_to_download_and_inference(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN manager.download_model() runs.
+        THEN device choice applies to download and inference.
+        """
         for cuda in (False, True):
             with self.subTest(cuda=cuda), tempfile.TemporaryDirectory() as directory, \
                     patch('fastembed_service.model_manager.use_cuda', return_value=cuda), \
@@ -51,11 +61,21 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
                 self.assertIs(model.call_args.kwargs['cuda'], cuda)
 
     def test_failed_cuda_check_prevents_manager_startup(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN the test evaluates the prepared state.
+        THEN failed cuda check prevents manager startup.
+        """
         with patch('fastembed_service.model_manager.use_cuda', side_effect=RuntimeError('CUDA failed')):
             with self.assertRaisesRegex(RuntimeError, 'CUDA failed'):
                 ModelManager('/unused')
 
     def test_download_failure_preserves_and_logs_original_error(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN manager.download_model() runs.
+        THEN download failure preserves and logs original error.
+        """
         with tempfile.TemporaryDirectory() as directory, \
                 patch('fastembed_service.model_manager.use_cuda', return_value=False), \
                 patch('fastembed_service.model_manager.TextEmbedding',
@@ -69,6 +89,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
         self.assertIn('model cache is read-only', '\n'.join(logs.output))
 
     def test_search_uses_query_embedding_without_changing_document_embedding(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN manager.embed() runs.
+        THEN search uses query embedding without changing document embedding.
+        """
         with tempfile.TemporaryDirectory() as directory, \
                 patch('fastembed_service.model_manager.use_cuda', return_value=False):
             manager = ModelManager(directory)
@@ -83,6 +108,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
             self.assertEqual([call.args for call in loaded.embed.call_args_list], [(['question'],), (['document'],)])
 
     def test_inference_failure_reloads_model_and_retries_once(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN manager.embed() runs.
+        THEN inference failure reloads model and retries once.
+        """
         with tempfile.TemporaryDirectory() as directory, \
                 patch('fastembed_service.model_manager.use_cuda', return_value=False):
             manager = ModelManager(directory)
@@ -97,6 +127,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
             self.assertIn('CUDA session unavailable', '\n'.join(logs.output))
 
     def test_repeated_inference_failure_preserves_both_causes(self):
+        """
+        GIVEN the FastEmbed accelerator fixtures used by this case.
+        WHEN str() runs.
+        THEN repeated inference failure preserves both causes.
+        """
         with tempfile.TemporaryDirectory() as directory, \
                 patch('fastembed_service.model_manager.use_cuda', return_value=False):
             manager = ModelManager(directory)
@@ -113,6 +148,11 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
             self.assertIsInstance(raised.exception.__cause__, ValueError)
 
     def test_unrecoverable_inference_marks_service_unhealthy_and_retryable(self):
+        """
+        GIVEN the FastEmbed accelerator case configured with request.
+        WHEN main.EmbeddingContext() runs.
+        THEN unrecoverable inference marks service unhealthy and retryable.
+        """
         from fastapi import HTTPException
         from fastembed_service import main
 

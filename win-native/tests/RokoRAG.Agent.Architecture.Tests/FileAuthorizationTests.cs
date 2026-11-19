@@ -13,6 +13,7 @@ public sealed class FileAuthorizationTests : IDisposable
     private readonly string directory = Path.Combine(Path.GetTempPath(),
         "rokorag-file-authz-tests", Guid.NewGuid().ToString("N"));
 
+    // Current user can read an accessible file and missing file is indeterminate.
     [Fact]
     public async Task Current_user_can_read_an_accessible_file_and_missing_file_is_indeterminate()
     {
@@ -34,6 +35,7 @@ public sealed class FileAuthorizationTests : IDisposable
         Assert.Equal("PATH_NOT_FOUND", decisions[1].Reason);
     }
 
+    // Directory read honors group allow and explicit user deny.
     [Fact]
     public async Task Directory_read_honors_group_allow_and_explicit_user_deny()
     {
@@ -66,6 +68,7 @@ public sealed class FileAuthorizationTests : IDisposable
         }
     }
 
+    // Invalid SID and unsupported access are rejected.
     [Fact]
     public async Task Invalid_sid_and_unsupported_access_are_rejected()
     {

@@ -38,6 +38,11 @@ class FactoryResetTests(unittest.TestCase):
         return saved, config, docker, objects
 
     def test_cancel_does_not_stop_or_delete_anything(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.reset() runs.
+        THEN cancel does not stop or delete anything.
+        """
         with tempfile.TemporaryDirectory() as directory:
             saved, config, docker, _ = self.fixture(Path(directory))
             with patch.object(ops, 'state_path', return_value=saved), patch('builtins.input', return_value='yes'), patch.object(reset, 'remove_stack') as stop:
@@ -48,6 +53,11 @@ class FactoryResetTests(unittest.TestCase):
             self.assertTrue((saved.parent / 'identity/key.pem').exists())
 
     def test_reset_retains_key_reference_without_contacting_native(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.reset() runs.
+        THEN reset retains key reference without contacting native.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             saved, config, docker, objects = self.fixture(root)
@@ -67,6 +77,11 @@ class FactoryResetTests(unittest.TestCase):
             self.assertFalse((root / 'identity/key.pem').exists())
 
     def test_noninteractive_exact_confirmation_never_deletes(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.reset() runs.
+        THEN noninteractive exact confirmation never deletes.
+        """
         with tempfile.TemporaryDirectory() as directory:
             saved, config, docker, _ = self.fixture(Path(directory))
             with patch.object(ops, 'state_path', return_value=saved), patch('builtins.input', return_value='reset rokorag') as prompt, \
@@ -76,6 +91,11 @@ class FactoryResetTests(unittest.TestCase):
                 remove.assert_not_called()
 
     def test_reset_clears_state_only_after_success_and_keeps_settings(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.reset() runs.
+        THEN reset clears state only after success and keeps settings.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             saved, config, docker, objects = self.fixture(root)
@@ -98,6 +118,11 @@ class FactoryResetTests(unittest.TestCase):
                     self.assertFalse((folder / name).exists())
 
     def test_failure_keeps_journal_and_old_state_and_retry_rejects_replacement(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN ops.DeploymentError() runs.
+        THEN failure keeps journal and old state and retry rejects replacement.
+        """
         with tempfile.TemporaryDirectory() as directory:
             saved, config, docker, objects = self.fixture(Path(directory))
             with patch.object(ops, 'state_path', return_value=saved), patch('builtins.input', return_value='reset rokorag'), patch.object(reset, 'remove_stack', side_effect=ops.DeploymentError('in use')):
@@ -113,6 +138,11 @@ class FactoryResetTests(unittest.TestCase):
                 stop.assert_not_called()
 
     def test_scope_and_fingerprint_mismatches_block_inventory(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.inventory() runs.
+        THEN the assertions verify scope and fingerprint mismatches block inventory.
+        """
         with tempfile.TemporaryDirectory() as directory:
             _, config, docker, objects = self.fixture(Path(directory))
             config['volumes']['other_database'] = 'created'
@@ -124,6 +154,11 @@ class FactoryResetTests(unittest.TestCase):
                 reset.inventory(docker, config)
 
     def test_hyphenated_volume_identity_mismatch_blocks_reset(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.reset() runs.
+        THEN hyphenated volume identity mismatch blocks reset.
+        """
         with tempfile.TemporaryDirectory() as directory:
             saved, config, docker, objects = self.fixture(Path(directory))
             config['volumes']['rokorag-signoz-clickhouse-data'] = 'original'
@@ -135,6 +170,11 @@ class FactoryResetTests(unittest.TestCase):
             self.assertFalse(any('rm' in call.args for call in docker.run.call_args_list))
 
     def test_other_installation_volume_names_block_inventory(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.inventory() runs.
+        THEN the assertions verify other installation volume names block inventory.
+        """
         for name in ('other-signoz-clickhouse-data', 'rokorag2-signoz-clickhouse-data'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 _, config, docker, _ = self.fixture(Path(directory))
@@ -143,10 +183,20 @@ class FactoryResetTests(unittest.TestCase):
                     reset.inventory(docker, config)
 
     def test_readiness_defaults_allow_fifteen_minutes(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN the test evaluates the prepared state.
+        THEN readiness defaults allow fifteen minutes.
+        """
         self.assertEqual(InstallRequest(Path('settings.json')).timeout, 900)
         self.assertEqual(DeploymentRequest('setup', Path('settings.json')).timeout, 900)
 
     def test_inventory_tolerates_removed_task_but_not_uninspectable_container(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.inventory() runs.
+        THEN reset.inventory(docker, config)['container'] equals {}.
+        """
         for remaining in ('', 'full-id'):
             with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as directory:
                 _, config, docker, _ = self.fixture(Path(directory))
@@ -159,6 +209,11 @@ class FactoryResetTests(unittest.TestCase):
                     self.assertEqual(reset.inventory(docker, config)['container'], {})
 
     def test_inventory_checks_container_owner_and_records_full_id(self):
+        """
+        GIVEN the factory reset fixtures used by this case.
+        WHEN reset.inventory() runs.
+        THEN inventory checks container owner and records full ID.
+        """
         with tempfile.TemporaryDirectory() as directory:
             _, config, docker, objects = self.fixture(Path(directory))
             docker.run.side_effect = lambda *args, **kw: 'short-id' if args[0] == 'ps' else ''

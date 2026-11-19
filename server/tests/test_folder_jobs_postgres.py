@@ -49,6 +49,12 @@ class FolderJobDatabaseTests(unittest.TestCase):
         cls.jobs=BulkIndexJobService(cls.url)
 
     def test_migration_concurrency_latest_totals_and_cancel_isolation(self):
+        """
+        GIVEN the folder jobs PostgreSQL fixtures used by this case.
+        WHEN self.jobs.get() runs.
+        THEN self.jobs.get(self.legacy).folder_id equals self.first and
+          (legacy.unchanged, legacy.no_text, legacy.skipped) equals (1, 1, 1).
+        """
         self.assertEqual(self.jobs.get(self.legacy).folder_id,self.first)
         legacy=self.jobs.get(self.legacy)
         self.assertEqual((legacy.unchanged,legacy.no_text,legacy.skipped),(1,1,1))
@@ -91,6 +97,12 @@ class FolderJobDatabaseTests(unittest.TestCase):
         with self.assertRaises(psycopg.errors.UniqueViolation): self.jobs.resume(first.job_id)
 
     def test_result_categories_and_duplicate_receipts(self):
+        """
+        GIVEN the folder jobs PostgreSQL case configured with job.
+        WHEN c.execute() runs.
+        THEN the expected value equals (3, 1, 1, 1) and (overview['no_text'],
+          overview['skipped']) equals (1, 1).
+        """
         folder,scan=uuid4(),uuid4()
         with psycopg.connect(self.url) as c:
             c.execute("INSERT INTO crawl.folders VALUES(%s,'Results',true,%s)",(folder,self.source))
@@ -107,6 +119,12 @@ class FolderJobDatabaseTests(unittest.TestCase):
         self.assertEqual((overview['no_text'],overview['skipped']),(1,1))
 
     def test_sync_schedule_claims_misses_failures_and_removal(self):
+        """
+        GIVEN the folder jobs PostgreSQL case configured with folder.
+        WHEN SyncScheduleService(self.url).get() runs.
+        THEN SyncScheduleService(self.url).get(folder)['enabled'] is true and
+          shown['summary'] equals 'Every 1 minute - UTC'.
+        """
         from datetime import datetime,timedelta,timezone
         from unittest.mock import Mock
         from app.services.sync_schedule_service import SyncScheduleService
@@ -155,6 +173,12 @@ class FolderJobDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM indexing.sync_schedules WHERE folder_id=%s',(folder,)).fetchone()[0],0)
 
     def test_retry_state_policy_persistence_and_override(self):
+        """
+        GIVEN the folder jobs PostgreSQL case configured with folder.
+        WHEN c.execute() runs.
+        THEN identity.evaluate(dict(fresh))['status'] equals 'deferred' and the expected
+          value equals failed_at.
+        """
         from app.services.persistence_service import PersistenceService
         from app.services.file_identity_service import FileIdentityService
         from tempfile import TemporaryDirectory
@@ -186,6 +210,11 @@ class FolderJobDatabaseTests(unittest.TestCase):
         self.assertEqual(self.jobs.get(job.job_id).mode,'update')
 
     def test_z_remove_retired_local_source(self):
+        """
+        GIVEN the folder jobs PostgreSQL case configured with job.
+        WHEN c.execute() runs.
+        THEN fetchone() is absent and the expected value is absent.
+        """
         source,folder,document=uuid4(),uuid4(),uuid4()
         with psycopg.connect(self.url) as c:
             c.execute("ALTER TABLE crawl.storage_sources ADD COLUMN source_type text NOT NULL DEFAULT 'native_agent'")

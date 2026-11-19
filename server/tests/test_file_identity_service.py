@@ -43,6 +43,12 @@ def stored_identity(path: Path, digest: str) -> StoredDocumentIdentity:
 
 class FileIdentityServiceTests(unittest.TestCase):
     def test_retry_policies_and_overrides(self):
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN service.evaluate() runs.
+        THEN service.evaluate(dict(event))['status'] equals 'deferred' and
+          service.evaluate(dict(event))['status'] equals 'process'.
+        """
         from datetime import datetime,timedelta,timezone
         from uuid import uuid4
         with tempfile.TemporaryDirectory() as directory:
@@ -72,6 +78,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(service.evaluate(dict(event))['status'],'process')
 
     def test_retry_override_does_not_force_successful_unchanged_files(self):
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN service.evaluate() runs.
+        THEN retry override does not force successful unchanged files.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'file.txt'
             path.write_text('content')
@@ -79,6 +90,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(service.evaluate({'file_path':str(path),'retry_incomplete':True})['status'],'unchanged')
 
     def test_unchanged_metadata_skips_without_hashing(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN service.evaluate() runs.
+        THEN unchanged metadata skips without hashing.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("same content", encoding="utf-8")
@@ -93,6 +109,12 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(len(persistence.refreshes), 1)
 
     def test_touched_file_with_matching_hash_refreshes_metadata_without_processing(self) -> None:
+        """
+        GIVEN file identity service with matching hash refreshes metadata without
+          processing.
+        WHEN str() runs.
+        THEN touched file with matching hash refreshes metadata without processing.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("same content", encoding="utf-8")
@@ -111,6 +133,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(len(persistence.refreshes), 1)
 
     def test_same_size_content_change_is_processed(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN str() runs.
+        THEN same size content change is processed.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("first", encoding="utf-8")
@@ -129,6 +156,12 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(persistence.refreshes, [])
 
     def test_forced_reindex_hashes_and_processes_unchanged_file(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN str() runs.
+        THEN result['status'] equals 'process' and result['event']['file_hash'] equals
+          digest.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("same content", encoding="utf-8")
@@ -145,6 +178,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(persistence.refreshes, [])
 
     def test_office_mime_type_is_platform_independent(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN str() runs.
+        THEN office mime type is platform independent.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.docx"
             path.write_bytes(b"test package")
@@ -159,6 +197,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             )
 
     def test_hashing_reports_byte_progress(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN str() runs.
+        THEN hashing reports byte progress.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_bytes(b"progress")
@@ -171,6 +214,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(heartbeats, [len(b"progress")])
 
     def test_file_changed_during_hash_is_rejected_without_refresh(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN service.evaluate() runs.
+        THEN file changed during hash is rejected without refresh.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("before", encoding="utf-8")
@@ -188,6 +236,11 @@ class FileIdentityServiceTests(unittest.TestCase):
             self.assertEqual(persistence.refreshes, [])
 
     def test_failed_hash_does_not_refresh_identity(self) -> None:
+        """
+        GIVEN the file identity service fixtures used by this case.
+        WHEN service.evaluate() runs.
+        THEN failed hash does not refresh identity.
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "document.txt"
             path.write_text("content", encoding="utf-8")

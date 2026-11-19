@@ -23,6 +23,11 @@ OFF = dict.fromkeys(OPTIONS, False)
 
 class DoclingEnrichmentTests(unittest.TestCase):
     def test_service_defaults_off_and_rejects_cpu_activation(self):
+        """
+        GIVEN the Docling enrichments case configured with connection.
+        WHEN service.effective() runs.
+        THEN service defaults off and rejects CPU activation.
+        """
         connection = MagicMock()
         connection.__enter__.return_value = connection
         connection.execute.return_value.fetchall.return_value = []
@@ -34,6 +39,12 @@ class DoclingEnrichmentTests(unittest.TestCase):
                 service.save({**OFF, 'code': True})
 
     def test_api_validates_two_boolean_choices_and_rejects_chart(self):
+        """
+        GIVEN a verified administrator session and GPU-backed Docling.
+        WHEN the client reads settings and sends valid and invalid enrichment updates.
+        THEN the API reports the current choices, saves valid booleans, and rejects
+          string booleans and chart extraction.
+        """
         app = FastAPI()
         app.include_router(router)
         service = MagicMock()
@@ -48,6 +59,11 @@ class DoclingEnrichmentTests(unittest.TestCase):
             self.assertEqual(client.put('/indexing/docling/enrichments', json={**choice, 'chart_extraction': True}).status_code, 422)
 
     def test_conversion_flags_and_picture_metadata_become_chunks(self):
+        """
+        GIVEN the Docling enrichments case configured with choice and fields.
+        WHEN client.iter_chunks() runs.
+        THEN fields['convert_to_formats'] equals ['json'] and all() is true.
+        """
         choice = dict.fromkeys(OPTIONS, True)
         fields = DoclingApiClient._build_multipart_fields('pdf', do_ocr=False, enrichments=choice)
         self.assertEqual(fields['convert_to_formats'], ['json'])
@@ -81,6 +97,11 @@ class DoclingEnrichmentTests(unittest.TestCase):
         self.assertFalse(any('Revenue' in item and '42' in item for item in chunks))
 
     def test_console_switches(self):
+        """
+        GIVEN GPU-backed Docling with enrichments disabled.
+        WHEN an administrator opens the enrichment form and checks only code.
+        THEN the page omits chart extraction and saves code on with formula off.
+        """
         service = MagicMock()
         service.docling_enrichments.return_value = {'choices': OFF, 'gpu_available': True}
         identity = MagicMock()

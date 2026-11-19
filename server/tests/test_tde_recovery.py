@@ -8,6 +8,11 @@ from scripts.deployment.encryption_keys import EncryptionKeyError
 
 @pytest.mark.parametrize('category', ['key not found', 'access denied', 'Native unreachable', 'association unknown'])
 def test_failure_preserves_association_and_never_prompts_or_deletes(category):
+    """
+    GIVEN tde recovery with the supplied category cases.
+    WHEN pytest.raises() runs.
+    THEN failure preserves association and never prompts or deletes.
+    """
     config = {'stack': 'test', 'tde': {'installation_id': str(uuid4())}}
     flow = SimpleNamespace(choices=SimpleNamespace(config=config), request=SimpleNamespace(config='settings'),
                            docker=Mock(), stack={}, ops=Mock(), saved='state')
@@ -24,6 +29,11 @@ def test_failure_preserves_association_and_never_prompts_or_deletes(category):
 
 
 def test_publish_reuses_same_bytes_and_rejects_different_key(tmp_path):
+    """
+    GIVEN the tde recovery fixtures used by this case.
+    WHEN (tmp_path / 'tde.keyring').stat() runs.
+    THEN publish reuses same bytes and rejects different key.
+    """
     with patch.object(tde, 'directory', return_value=tmp_path), patch.object(tde, 'verify_mount'), \
          patch.object(tde.os, 'fchown', create=True):
         tde.publish({}, b'original')
@@ -36,6 +46,11 @@ def test_publish_reuses_same_bytes_and_rejects_different_key(tmp_path):
 
 
 def test_generation_reads_binary_file_and_removes_temporary_database(tmp_path):
+    """
+    GIVEN the tde recovery case configured with secret.
+    WHEN str() runs.
+    THEN generation reads binary file and removes temporary database.
+    """
     secret = bytes(range(256))
     def run(*args, **kwargs):
         assert 'base64' not in str(args)

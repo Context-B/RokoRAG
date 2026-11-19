@@ -23,6 +23,11 @@ from shared.source_documents import SourceDocumentSettings, https_origin
 
 class SourceTests(unittest.TestCase):
     def test_approval_page_stays_still_and_continue_finishes_authorization(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN web.dispatch() runs.
+        THEN approval page stays still and continue finishes authorization.
+        """
         import re
         with patch.object(web, 'configuration'), patch.object(web, 'browser') as native:
             native.return_value = {'approved': False, 'approval': 'A'*32, 'document': str(uuid4())}
@@ -46,6 +51,11 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(response.headers['location'], '/d/' + document)
 
     def test_disabled_and_older_native_do_not_advertise_links(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN citation_origin() runs.
+        THEN citation_origin() is absent and native receives no calls.
+        """
         from app.services.source_document_service import citation_origin
         from app.services.native_storage_service import NativeStorageError
         with patch('app.services.source_document_service.SourceDocumentSettings') as settings, \
@@ -58,6 +68,11 @@ class SourceTests(unittest.TestCase):
             self.assertIsNone(citation_origin())
 
     def test_all_public_document_models_drop_internal_fields(self):
+        """
+        GIVEN the source documents case configured with row and listing.
+        WHEN model_dump() runs.
+        THEN field is absent from json.dumps().
+        """
         from shared.source_documents import PublicDocumentList, PublicDocumentText
         row = {'document_id': str(uuid4()), 'name': 'doc', 'source_url': 'https://rag.example.com/d/id',
                'path': '/private/storage', 'ocr_requested': True, 'source_id': 'internal', 'secret': 'token'}
@@ -68,6 +83,12 @@ class SourceTests(unittest.TestCase):
                 self.assertNotIn(field, json.dumps(value, default=str))
 
     def test_settings_default_to_claude_and_validate_explicit_origin(self):
+        """
+        GIVEN the source documents case configured with store.
+        WHEN store.get() runs.
+        THEN store.get()['effective_origin'] equals 'https://rag.example.com' and
+          https_origin() equals 'https://internal:8443'.
+        """
         store = SourceDocumentSettings('unused')
         store.query = MagicMock(side_effect=[[{'enabled': True, 'origin': ''}], [{'public_origin': 'https://rag.example.com'}]])
         self.assertEqual(store.get()['effective_origin'], 'https://rag.example.com')
@@ -78,6 +99,11 @@ class SourceTests(unittest.TestCase):
                 https_origin(value)
 
     def test_source_lookup_needs_native_authorization_and_rejects_stub(self):
+        """
+        GIVEN the source documents case configured with document.
+        WHEN SourceDocuments(repo).lookup() runs.
+        THEN source lookup needs native authorization and rejects stub.
+        """
         document = (uuid4(), 'file.pdf', f'/data/rokorag/sources/native/{uuid4()}/file.pdf')
         repo, auth = MagicMock(), MagicMock(allow_all_documents=False)
         repo.document.return_value = document
@@ -93,6 +119,11 @@ class SourceTests(unittest.TestCase):
                 SourceDocuments(repo).lookup(document[0], 'token', auth)
 
     def test_search_citations_are_configured_not_derived_from_path(self):
+        """
+        GIVEN the source documents case configured with identifier.
+        WHEN add_citations() runs.
+        THEN search citations are configured not derived from path.
+        """
         identifier = str(uuid4())
         value = {'results': [{'document_id': identifier, 'source': {'name': 'file', 'path': '/private/secret'}}]}
         with patch('app.services.source_document_service.citation_origin', return_value='https://rag.example.com'):
@@ -100,6 +131,12 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(value['results'][0]['source']['source_url'], 'https://rag.example.com/d/' + identifier)
 
     def test_mcp_wire_filters_internal_metadata_and_exposes_citations(self):
+        """
+        GIVEN the source documents case configured with URL and backend.
+        WHEN the client sends POST /mcp.
+        THEN response.status_code equals 200 and data['results'][0]['source'] equals
+          {'name': 'Document', 'source_url': url}.
+        """
         identifier, chunk = str(uuid4()), str(uuid4())
         url = 'https://rag.example.com/d/' + identifier
         result = dict(request_id=str(uuid4()), subject_verified=True, truncated=False, results=[dict(
@@ -131,6 +168,11 @@ class BrowserTests(unittest.TestCase):
         self.identifier = str(uuid4())
 
     def test_first_click_starts_independent_browser_approval(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN self.client.get() runs.
+        THEN first click starts independent browser approval.
+        """
         with patch.object(web, 'browser', return_value={'session': 'A' * 64, 'approval': 'B' * 32, 'redirect': None}) as native:
             response = self.client.get('/d/' + self.identifier, follow_redirects=False)
         self.assertEqual(response.status_code, 303)
@@ -141,12 +183,22 @@ class BrowserTests(unittest.TestCase):
         native.assert_called_once_with('begin', origin='https://rag.example.com', document=self.identifier)
 
     def test_disabled_links_cannot_serve_previously_shared_document(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN self.client.get() runs.
+        THEN disabled links cannot serve previously shared document.
+        """
         from fastapi import HTTPException
         with patch.object(web, 'configuration', side_effect=HTTPException(404)), patch.object(web, 'SourceDocuments') as source:
             self.assertEqual(self.client.get('/d/' + self.identifier).status_code, 404)
             source.assert_not_called()
 
     def test_status_polling_does_not_expose_code_or_session_and_never_restarts(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN response.json() runs.
+        THEN status polling does not expose code or session and never restarts.
+        """
         from app.services.native_storage_service import NativeStorageError
         self.client.cookies.set(web.COOKIE, 'A' * 64)
         with patch.object(web, 'browser') as native:
@@ -169,6 +221,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.client.get('/documents/session?format=json').json(), {'state': 'expired'})
 
     def test_browser_administration_requires_administrator_and_csrf_dependency(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN the client sends POST /api/v1/documents/browser/admin.
+        THEN browser administration requires administrator and CSRF dependency.
+        """
         from fastapi import HTTPException
         from app.services.console_storage_authorization import require_chat_administrator
         def denied():
@@ -179,6 +236,11 @@ class BrowserTests(unittest.TestCase):
             native.assert_not_called()
 
     def test_streams_file_with_safe_headers_and_closes_on_head(self):
+        """
+        GIVEN source documents with safe headers and closes on head.
+        WHEN self.client.get() runs.
+        THEN response.status_code equals 206 and response.content equals b'abcd'.
+        """
         self.client.cookies.set(web.COOKIE, 'A' * 64)
         metadata = SimpleNamespace(size=10, offset=2, length=4, partial=True, etag='"version"')
         close = MagicMock()
@@ -205,6 +267,11 @@ class BrowserTests(unittest.TestCase):
                     self.assertEqual(response.content, b'abcd' if method == 'get' else b'')
 
     def test_callback_binds_state_to_cookie_and_returns_to_native_document(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN the client sends GET /documents/callback?code=synthetic&state=state.
+        THEN callback binds state to cookie and returns to native document.
+        """
         self.client.cookies.set(web.COOKIE, 'A' * 64)
         with patch.object(web, 'browser', return_value={'approved': True, 'document': self.identifier}) as native:
             response = self.client.get('/documents/callback?code=synthetic&state=state', follow_redirects=False)
@@ -212,6 +279,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(response.headers['location'], '/d/' + self.identifier)
 
     def test_logout_requires_csrf_and_calls_native(self):
+        """
+        GIVEN the source documents fixtures used by this case.
+        WHEN the client sends POST /documents/logout.
+        THEN logout requires CSRF and calls native.
+        """
         self.client.cookies.set(web.COOKIE, 'A' * 64)
         with patch.object(web, 'browser', return_value={'loggedOut': True}) as native:
             self.assertEqual(self.client.post('/documents/logout', data={'csrf': 'wrong'}).status_code, 403)
@@ -222,6 +294,12 @@ class BrowserTests(unittest.TestCase):
 
 class RelayTests(unittest.TestCase):
     def test_public_relay_excludes_admin_and_moves_oauth_codes_out_of_urls(self):
+        """
+        GIVEN the source documents case configured with server and seen.
+        WHEN the client sends POST /api/v1/documents/browser/admin.
+        THEN response.status_code equals 303 and 'HttpOnly' appears in
+          response.headers['set-cookie'].
+        """
         settings = Settings('http://backend', issuer='https://rag.example.com', provider='claude')
         server = create_server(settings)
         seen = []
@@ -251,6 +329,12 @@ class RelayTests(unittest.TestCase):
 
 class ConsoleTests(unittest.TestCase):
     def test_inline_and_standalone_approval_share_validation_and_forward_admin_context(self):
+        """
+        GIVEN the source documents case configured with app.
+        WHEN the client sends POST /admin/chat-clients/browser-access.
+        THEN 'browser-approval-form' is absent from page and 'No approval code is
+          needed' appears in page.
+        """
         from console import chat_clients
         app = FastAPI(); app.include_router(chat_clients.router)
         with patch('console.chat_clients._post_chat', return_value=(200, {'approved': True})) as native, TestClient(app) as client:
@@ -273,6 +357,14 @@ class ConsoleTests(unittest.TestCase):
                 self.assertIn(word, response.json()['error'])
 
     def test_console_default_toggle_and_separate_browser_approval(self):
+        """
+        GIVEN source citation links are enabled and a separate browser approval is
+          available.
+        WHEN the administrator clears the settings checkbox and later approves a browser
+          code.
+        THEN the unchecked toggle saves as disabled and only approval submits the code
+          to the native service.
+        """
         from console import chat_clients
         app = FastAPI()
         add_audit_context(app)
@@ -294,6 +386,11 @@ class ConsoleTests(unittest.TestCase):
 
 class StreamCleanupTests(unittest.IsolatedAsyncioTestCase):
     async def test_source_tool_explains_unavailable_configuration(self):
+        """
+        GIVEN the source documents case configured with client.
+        WHEN client.get_source_document() runs.
+        THEN SearchBackendError is raised and 'Citation URLs' appears in str().
+        """
         from mcp_service.client import SearchBackendError
         client = SearchClient(Settings('http://backend', issuer='https://rag.example.test'), httpx.MockTransport(lambda _: httpx.Response(503, text='private failure')))
         with self.assertRaises(SearchBackendError) as failure:
@@ -302,6 +399,11 @@ class StreamCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private failure', str(failure.exception))
 
     async def test_disconnect_before_body_still_closes_upstream(self):
+        """
+        GIVEN the source documents case configured with close.
+        WHEN iter() runs.
+        THEN ClientDisconnect is raised and close receives the expected call.
+        """
         from shared.streaming_response import ClosingStreamingResponse
         from starlette.background import BackgroundTask
         from starlette.requests import ClientDisconnect

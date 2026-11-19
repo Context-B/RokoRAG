@@ -40,6 +40,12 @@ def auth():
 
 @pytest.mark.postgres
 def test_discovery_permission_pagination_and_no_paths(collections):
+    """
+    GIVEN the collections fixtures used by this case.
+    WHEN seen.extend() runs.
+    THEN {r.collection_id for r in seen} equals {folder, root} and {r.name for r in
+      seen} equals {'Source root', 'Sales reports'}.
+    """
     url, _, _, folder, root, nested = collections
     service, authorization = CollectionService(url), auth()
     cursor, seen = None, []
@@ -60,6 +66,11 @@ def test_discovery_permission_pagination_and_no_paths(collections):
 
 @pytest.mark.postgres
 def test_requested_collections_fail_closed_and_do_not_disclose_ids(collections):
+    """
+    GIVEN the collections fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN CollectionUnavailable is raised and RuntimeError is raised.
+    """
     url, _, _, folder, _, nested = collections
     service, authorization = CollectionService(url), auth()
     service.require([folder], 'token', authorization)
@@ -79,6 +90,11 @@ def test_requested_collections_fail_closed_and_do_not_disclose_ids(collections):
 
 @pytest.mark.postgres
 def test_combined_modifiers_and_cursor_binding(collections):
+    """
+    GIVEN the collections fixtures used by this case.
+    WHEN candidates() runs.
+    THEN len() equals 3 and all() is truthy.
+    """
     url, spec, _, folder, root, nested = collections
     with psycopg.connect(url) as conn:
         for approximate in [False,True]:
@@ -101,6 +117,12 @@ def test_combined_modifiers_and_cursor_binding(collections):
 
 @pytest.mark.parametrize('provider',['claude','openai','direct'])
 def test_shared_mcp_contract(provider):
+    """
+    GIVEN collections with the supplied provider cases.
+    WHEN asyncio.run() runs.
+    THEN request.headers['Authorization'] equals 'Bearer token' and
+      body['collection_ids'] equals [str(folder)].
+    """
     from mcp_service.config import Settings
     from mcp_service.client import SearchClient
     from mcp_service.server import create_server
@@ -127,6 +149,11 @@ def test_shared_mcp_contract(provider):
 
 
 def test_collection_validation():
+    """
+    GIVEN the collections fixtures used by this case.
+    WHEN sorted() runs.
+    THEN collection_ids equals sorted() and ValueError is raised.
+    """
     a,b=uuid4(),uuid4()
     assert SearchRequest(query='x',collection_ids=[b,a,b]).collection_ids==sorted([a,b])
     for values in [['bad'],[a]*101]:
@@ -135,6 +162,11 @@ def test_collection_validation():
 
 @pytest.mark.postgres
 def test_collection_permission_does_not_authorize_documents(collections):
+    """
+    GIVEN the collections case configured with authorization.
+    WHEN f.get() runs.
+    THEN collection permission does not authorize documents.
+    """
     from app.services.search_service import SearchService
     from app.services.document_listing_service import DocumentListingService
     url, _, _, folder, _, _ = collections
@@ -153,6 +185,11 @@ def test_collection_permission_does_not_authorize_documents(collections):
 
 
 def test_unavailable_collections_have_generic_http_error():
+    """
+    GIVEN the collections fixtures used by this case.
+    WHEN pytest.raises() runs.
+    THEN HTTPException is raised and caught.value.status_code equals 404.
+    """
     from fastapi import HTTPException
     from app.api.routes.search import _search
     from app.api.routes.documents import list_documents

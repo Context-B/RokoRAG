@@ -17,6 +17,11 @@ from mcp_service.oauth import forward
 
 class WireErrors(unittest.TestCase):
     def test_backend_failures_preserve_status_and_safe_structured_guidance(self):
+        """
+        GIVEN the MCP errors fixtures used by this case.
+        WHEN the client sends POST /mcp.
+        THEN response.status_code equals status and result['isError'] is true.
+        """
         settings = Settings('http://backend', issuer='https://example.test', provider='claude')
         for status in MESSAGES:
             with self.subTest(status=status):
@@ -48,6 +53,13 @@ class WireErrors(unittest.TestCase):
                     self.assertIn('error_description=', response.headers['www-authenticate'])
 
     def test_wire_discovery_advertises_oauth_on_every_tool(self):
+        """
+        GIVEN the MCP errors fixtures used by this case.
+        WHEN the client sends POST /mcp.
+        THEN {tool['name'] for tool in tools} equals the expected value and
+          tool['securitySchemes'] equals [{'type': 'oauth2', 'scopes':
+          ['rokorag.search']}].
+        """
         settings = Settings('http://backend', issuer='https://example.test', provider='claude')
         with patch('mcp_service.auth.NativeTokenVerifier.verify_token', return_value=AccessToken(
                 token='test', client_id='test', scopes=['rokorag.search'], resource=settings.resource)), \
@@ -63,6 +75,12 @@ class WireErrors(unittest.TestCase):
             self.assertEqual(tool['_meta']['securitySchemes'], tool['securitySchemes'])
 
     def test_authentication_dependency_status_reaches_client(self):
+        """
+        GIVEN the MCP errors fixtures used by this case.
+        WHEN the client sends POST /mcp.
+        THEN response.status_code equals status and response.headers['retry-after']
+          equals '10'.
+        """
         from mcp_service.errors import BackendFailure
         for status in (403, 429, 500, 503, 504):
             with self.subTest(status=status):
@@ -76,6 +94,11 @@ class WireErrors(unittest.TestCase):
                 self.assertNotIn('www-authenticate', response.headers)
 
     def test_retry_after_rejects_unsafe_values(self):
+        """
+        GIVEN the MCP errors fixtures used by this case.
+        WHEN retry_after() runs.
+        THEN retry after rejects unsafe values.
+        """
         for value in ('12\r\nX-Secret: value', 'private detail', '', None):
             self.assertIsNone(retry_after(value))
         self.assertEqual(retry_after('Wed, 21 Oct 2015 07:28:00 GMT'), 'Wed, 21 Oct 2015 07:28:00 GMT')
@@ -83,6 +106,12 @@ class WireErrors(unittest.TestCase):
 
 class OAuthErrors(unittest.IsolatedAsyncioTestCase):
     async def test_oauth_diagnostics_correlate_without_logging_secrets(self):
+        """
+        GIVEN the MCP errors case configured with real client and seen.
+        WHEN real_client() runs.
+        THEN seen equals [response.headers['x-request-id']] and the expected text
+          appears in logs.output[0].
+        """
         real_client = httpx.AsyncClient
         seen = []
         async def receive():
@@ -102,6 +131,11 @@ class OAuthErrors(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Expired refresh token: [redacted]', logs.output[0])
 
     async def test_incomplete_body_is_bounded_and_reports_408(self):
+        """
+        GIVEN the MCP errors case configured with request.
+        WHEN forward() runs.
+        THEN incomplete body is bounded and reports 408.
+        """
         async def receive():
             await asyncio.sleep(60)
         request = Request({'type': 'http', 'method': 'POST', 'path': '/oauth/token',
@@ -112,6 +146,11 @@ class OAuthErrors(unittest.IsolatedAsyncioTestCase):
         self.assertIn('request_id', json.loads(response.body))
 
     async def test_oauth_errors_and_retry_after_survive_forwarding(self):
+        """
+        GIVEN the MCP errors case configured with real client.
+        WHEN forward() runs.
+        THEN response.status_code equals status and json.loads() equals body.
+        """
         real_client = httpx.AsyncClient
         for status, body in ((400, {'error': 'invalid_grant'}), (401, {'error': 'invalid_client'}),
                              (429, {'error': 'temporarily_unavailable'}), (500, {'error': 'server_error'}),
@@ -130,6 +169,11 @@ class OAuthErrors(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.headers['retry-after'], '9')
 
     async def test_disconnect_is_not_an_internal_server_error(self):
+        """
+        GIVEN the MCP errors case configured with request.
+        WHEN forward() runs.
+        THEN disconnect is not an internal server error.
+        """
         async def receive():
             return {'type': 'http.disconnect'}
         request = Request({'type': 'http', 'method': 'POST', 'path': '/oauth/token', 'headers': []}, receive)
@@ -139,6 +183,12 @@ class OAuthErrors(unittest.IsolatedAsyncioTestCase):
 
 class NativeForwardingErrors(unittest.TestCase):
     def test_native_error_logs_share_request_id_and_redact_credentials(self):
+        """
+        GIVEN the MCP errors case configured with app and identifier.
+        WHEN the client sends POST /api/v1/chat/oauth/token.
+        THEN response.headers['x-request-id'] equals identifier and identifier appears
+          in logs.output[0].
+        """
         from fastapi import FastAPI
         from app.api.routes.chat_oauth import router
         app = FastAPI()
@@ -156,6 +206,12 @@ class NativeForwardingErrors(unittest.TestCase):
         self.assertIn('Client registration missing', logs.output[0])
 
     def test_diagnostics_keep_custom_errors_and_report_unexpected_structure(self):
+        """
+        GIVEN the MCP errors fixtures used by this case.
+        WHEN error_code() runs.
+        THEN error_code() equals 'registration_missing' and error_code() equals
+          'non_string_error'.
+        """
         from shared.oauth_diagnostics import error_code, error_details, grant_type
         self.assertEqual(error_code({'error': 'registration_missing'}), 'registration_missing')
         self.assertEqual(error_code({'error': ['invalid_grant']}), 'non_string_error')
@@ -171,6 +227,12 @@ class NativeForwardingErrors(unittest.TestCase):
         self.assertEqual(grant_type('grant_type=refresh_token&grant_type=authorization_code'), 'unknown')
 
     def test_native_oauth_status_and_retry_after_reach_api(self):
+        """
+        GIVEN the MCP errors case configured with app.
+        WHEN the client sends POST /api/v1/chat/claude/oauth/token.
+        THEN response.status_code equals status and response.json()['error'] equals
+          'invalid_grant'.
+        """
         from fastapi import FastAPI
         from app.api.routes.chat_oauth import router
         app = FastAPI()

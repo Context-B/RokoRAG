@@ -22,6 +22,7 @@ public sealed class ProviderCredentialStoreTests
         return context;
     }
 
+    // Audit failure prevents credential storage.
     [Fact]
     public async Task AuditFailurePreventsCredentialStorage()
     {
@@ -37,6 +38,7 @@ public sealed class ProviderCredentialStoreTests
         Assert.Equal(StatusCode.Unavailable, error.StatusCode);
     }
 
+    // Unconfirmed resolve outcome withholds secret.
     [Fact]
     public async Task UnconfirmedResolveOutcomeWithholdsSecret()
     {
@@ -55,6 +57,7 @@ public sealed class ProviderCredentialStoreTests
         Assert.Equal("controller", sink.Entries.Single().Actor.Kind);
     }
 
+    // Status success is quiet and unavailable status is audited.
     [Fact]
     public async Task StatusSuccessIsQuietAndUnavailableStatusIsAudited()
     {
@@ -69,6 +72,7 @@ public sealed class ProviderCredentialStoreTests
         Assert.Equal(AuditAction.CredentialStatusFailure, sink.Entries.Single().Action);
     }
 
+    // Gateway uses authenticated role not forwarded identity.
     [Theory]
     [InlineData(null, false)]
     [InlineData("console", false)]
@@ -102,6 +106,7 @@ public sealed class ProviderCredentialStoreTests
         }
     }
 
+    // Store writes only provider binding and clears temporary buffer.
     [Fact]
     public async Task Store_writes_only_provider_binding_and_clears_temporary_buffer()
     {
@@ -119,6 +124,7 @@ public sealed class ProviderCredentialStoreTests
         Assert.DoesNotContain("fixture-key", result.ToString());
     }
 
+    // Invalid key size is rejected before storage.
     [Theory]
     [InlineData(0)]
     [InlineData(2561)]
@@ -133,6 +139,7 @@ public sealed class ProviderCredentialStoreTests
         Assert.Null(broker.Binding);
     }
 
+    // Storage failure is sanitized and buffer is cleared.
     [Fact]
     public async Task Storage_failure_is_sanitized_and_buffer_is_cleared()
     {

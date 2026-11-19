@@ -25,6 +25,8 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         (await repository.GetSnapshotAsync(default)).ConfigurationRevision), default)).Source;
     private async Task<StorageSource> Current(Guid id) => (await manager.FindAsync(id, default))!.Source;
 
+    // Timed out waiters share one probe until actual completion then next probe is
+    // fresh.
     [Fact]
     public async Task Timed_out_waiters_share_one_probe_until_actual_completion_then_next_probe_is_fresh()
     {
@@ -45,6 +47,8 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal(StorageSourceLifecycle.Inactive, (await Current(source.SourceId)).Lifecycle);
     }
 
+    // Cancellation does not cancel shared work and different sources are
+    // independent.
     [Fact]
     public async Task Cancellation_does_not_cancel_shared_work_and_different_sources_are_independent()
     {
@@ -63,6 +67,8 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal(2, binding.Count);
     }
 
+    // Failure then retry passes through pending and never claims active before
+    // success.
     [Fact]
     public async Task Failure_then_retry_passes_through_pending_and_never_claims_active_before_success()
     {
@@ -84,6 +90,7 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal(2, binding.Count);
     }
 
+    // Caller timeout leaves pending and late success completes activation.
     [Fact]
     public async Task Caller_timeout_leaves_pending_and_late_success_completes_activation()
     {
@@ -99,6 +106,7 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal(1, binding.Count);
     }
 
+    // Deactivation or removal wins over late success.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -120,6 +128,7 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal("ACTIVATION_SUPERSEDED", result.Status!.ReasonCode);
     }
 
+    // Fresh agent is empty until controller snapshot rehydrates same source ID.
     [Fact]
     public async Task Fresh_agent_is_empty_until_controller_snapshot_rehydrates_same_source_id()
     {
@@ -138,6 +147,8 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         Assert.Equal(0, binding.Count);
     }
 
+    // Lost access marks active source failed until a new desired revision
+    // reconnects.
     [Fact]
     public async Task Lost_access_marks_active_source_failed_until_a_new_desired_revision_reconnects()
     {
@@ -156,6 +167,7 @@ public sealed class StorageProbeLifecycleTests : IDisposable
         reconnect.Complete();
     }
 
+    // Replaying a revision requires the same desired configuration.
     [Fact]
     public async Task Replaying_a_revision_requires_the_same_desired_configuration()
     {
@@ -170,6 +182,7 @@ public sealed class StorageProbeLifecycleTests : IDisposable
             7, [desired with { DisplayName = "changed without a revision" }], default).AsTask());
     }
 
+    // Controller deactivation releases the active binding.
     [Fact]
     public async Task Controller_deactivation_releases_the_active_binding()
     {

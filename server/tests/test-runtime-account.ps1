@@ -1,3 +1,5 @@
+# Exercise runtime credential, service, and task setup against doubles for Windows
+# account and service operations.
 # No account, service, task, profile, or WSL mutations. Windows operations are mocked.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

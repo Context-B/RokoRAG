@@ -30,12 +30,22 @@ ORIGIN = 'https://rag.example.com'
     '/d/11111111-1111-1111-1111-111111111111', '/documents/login', '/documents/callback',
     '/documents/approval', '/documents/session', '/documents/logout'])
 def test_route_filter_allows_required_paths(path):
+    """
+    GIVEN chat wizard with the supplied path cases.
+    WHEN the test evaluates the prepared state.
+    THEN route filter allows required paths.
+    """
     assert re.fullmatch(chat_wizard.CLOUDFLARE_PATH_FILTER, path)
 
 
 @pytest.mark.parametrize('path', ['/', '/admin', '/healthz', '/oauth/other', '/mcp/other',
     '/.well-known/rokorag-setup/not-a-uuid', '/documents/other', '/api/v1/search'])
 def test_route_filter_rejects_unrelated_paths(path):
+    """
+    GIVEN chat wizard with the supplied path cases.
+    WHEN the test evaluates the prepared state.
+    THEN route filter rejects unrelated paths.
+    """
     assert not re.fullmatch(chat_wizard.CLOUDFLARE_PATH_FILTER, path)
 
 
@@ -55,6 +65,11 @@ def setup(row):
 
 
 def test_gates_require_current_runtime_and_token_exchange(row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN allowed_step() runs.
+    THEN allowed_step() equals 3 and allowed_step() equals 4.
+    """
     assert allowed_step(row, setup) == 3
     setup['events']['approval'] = {}
     assert allowed_step(row, setup) == 3
@@ -68,6 +83,11 @@ def test_gates_require_current_runtime_and_token_exchange(row, setup):
 
 
 def test_candidate_does_not_verify_until_confirmed_and_hashes_are_private(row, setup):
+    """
+    GIVEN the chat wizard case configured with activity.
+    WHEN chat_wizard.evidence() runs.
+    THEN candidate does not verify until confirmed and hashes are private.
+    """
     activity = {'id': str(uuid4()), 'operation': 'tools/list', 'at': '2026-10-31T00:00:00Z', 'token_hash': digest('secret')}
     setup['events']['activity'] = activity
     result = chat_wizard.evidence(row, setup, 3)
@@ -83,6 +103,11 @@ def test_candidate_does_not_verify_until_confirmed_and_hashes_are_private(row, s
 
 
 def test_activity_confirmation_does_not_reconfigure_sign_in_or_wait_for_native(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN activity confirmation does not reconfigure sign in or wait for native.
+    """
     client, store = ui
     payload = {'attempt': setup['attempt'], 'event': str(uuid4()), 'decision': 'accept'}
     with patch('console.personal_login.ensure_public_identity', side_effect=ValueError('Sign-in unavailable')) as configure:
@@ -94,6 +119,12 @@ def test_activity_confirmation_does_not_reconfigure_sign_in_or_wait_for_native(u
 
 
 def test_activity_tracking_and_confirmation_actions(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN response.json() equals {'tracking': True} and store.begin_authorization
+      receives the expected call.
+    """
     client, store = ui
     response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/track')
     assert response.json() == {'tracking': True}
@@ -118,6 +149,12 @@ def fetcher(setup):
 
 
 def test_public_verification_checks_installation_and_metadata(row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN verify() runs.
+    THEN success and len(checks) == 3 is truthy and not success and 'this RokoRAG' in
+      checks[-1]['label'] is truthy.
+    """
     checks, success = verify(row, setup, fetcher(setup))
     assert success and len(checks) == 3
     fetch = Mock(return_value={'challenge': str(uuid4())})
@@ -130,6 +167,11 @@ def test_public_verification_checks_installation_and_metadata(row, setup):
 
 
 def test_https_reader_stops_at_eof_and_does_not_follow_redirects(row, setup):
+    """
+    GIVEN the chat wizard case configured with payloads and responses.
+    WHEN verify() runs.
+    THEN HTTPS reader stops at eof and does not follow redirects.
+    """
     payloads = list(fetcher(setup).side_effect)
     responses = []
     for payload in payloads:
@@ -157,6 +199,12 @@ def test_https_reader_stops_at_eof_and_does_not_follow_redirects(row, setup):
     (TimeoutError(), 'timed out'), (ProbeFailure('HTTP 403 from public route'), 'HTTP 403'),
     (ValueError(), 'expected OAuth JSON')])
 def test_public_errors_remain_actionable(row, setup, error, expected):
+    """
+    GIVEN chat wizard with the supplied error, expected cases.
+    WHEN verify() runs.
+    THEN not success and expected in checks[-1]['label'] is truthy and the expected
+      value is truthy.
+    """
     checks, success = verify(row, setup, Mock(side_effect=error))
     assert not success and expected in checks[-1]['label']
     expected_url = ORIGIN + '/.well-known/rokorag-setup/' + setup['attempt']
@@ -165,6 +213,11 @@ def test_public_errors_remain_actionable(row, setup, error, expected):
 
 @pytest.mark.parametrize('address', ['127.0.0.1', '192.168.1.4', '169.254.169.254', '::1', 'fc00::1'])
 def test_probe_rejects_private_dns(address):
+    """
+    GIVEN chat wizard with the supplied address cases.
+    WHEN pytest.raises() runs.
+    THEN probe rejects private dns.
+    """
     with patch('socket.getaddrinfo', return_value=[(None, None, None, None, (address, 443))]):
         with pytest.raises(ProbeFailure):
             public_addresses('rag.example.com')
@@ -175,6 +228,11 @@ def test_probe_rejects_private_dns(address):
     ('document', {'document': 'other-doc'}),
     ('register', {'client': 'other-client'})])
 def test_unrelated_traffic_cannot_complete_setup(setup, event, args):
+    """
+    GIVEN chat wizard with the supplied event, args cases.
+    WHEN observe() runs.
+    THEN unrelated traffic cannot complete setup.
+    """
     store = Mock(); store.query.return_value = [setup]
     with patch('shared.chat_setup.SetupStore', return_value=store):
         observe('claude', event, **args)
@@ -182,6 +240,11 @@ def test_unrelated_traffic_cannot_complete_setup(setup, event, args):
 
 
 def test_telemetry_hashes_tokens_and_guards_concurrent_attempts(setup):
+    """
+    GIVEN the chat wizard case configured with store.
+    WHEN observe() runs.
+    THEN the expected value is truthy and 'revision=(SELECT revision' appears in sql.
+    """
     store = Mock(); store.query.return_value = [setup]
     with patch('shared.chat_setup.SetupStore', return_value=store):
         observe('claude', 'token', client='client-a', token='secret-value')
@@ -207,6 +270,11 @@ def ui(row, setup):
 
 
 def test_login_warning_blocks_new_instructions_but_not_verified_connection(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.get() runs.
+    THEN login warning blocks new instructions but not verified connection.
+    """
     client, store = ui
     setup['events']['token'] = {'at': 'now'}
     with patch.object(chat_wizard, 'remote_login_status', return_value={'ready': False, 'message': 'Configure public sign-in.', 'url': ''}):
@@ -224,6 +292,11 @@ def test_login_warning_blocks_new_instructions_but_not_verified_connection(ui, r
 
 @pytest.mark.parametrize('provider', ['claude', 'openai'])
 def test_document_test_and_completion_do_not_check_login_configuration(ui, row, setup, provider):
+    """
+    GIVEN chat wizard with the supplied provider cases.
+    WHEN client.post() runs.
+    THEN 'data-step="4"' appears in page.text and the expected value is truthy.
+    """
     client, store = ui
     row['provider'] = provider
     setup['events'] = {key: {'at': 'now'} for key in ('token', 'search', 'source', 'document')}
@@ -238,6 +311,11 @@ def test_document_test_and_completion_do_not_check_login_configuration(ui, row, 
 
 
 def test_tracking_existing_activity_does_not_require_login_reconfiguration(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN tracking existing activity does not require login reconfiguration.
+    """
     client, store = ui
     with patch('console.personal_login.ensure_public_identity', side_effect=AssertionError('Unrelated login check')):
         response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/track')
@@ -245,6 +323,11 @@ def test_tracking_existing_activity_does_not_require_login_reconfiguration(ui, r
 
 
 def test_full_page_gates_and_preserves_form_during_polling(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.get() runs.
+    THEN full page gates and preserves form during polling.
+    """
     client, store = ui
     row['state'] = 'failed'
     page = client.get(f'/admin/chat-clients/{row["id"]}/edit?step=test').text
@@ -275,6 +358,11 @@ def test_full_page_gates_and_preserves_form_during_polling(ui, row, setup):
 
 
 def test_wizard_approval_uses_shared_handler_without_marking_delivery(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN wizard approval uses shared handler without marking delivery.
+    """
     from unittest.mock import AsyncMock
     client, store = ui
     setup['events']['token'] = {'at': 'issued'}
@@ -287,6 +375,12 @@ def test_wizard_approval_uses_shared_handler_without_marking_delivery(ui, row, s
 
 
 def test_separate_route_step_and_resume(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.get() runs.
+    THEN 'data-step="2"' in page and 'Step 2 of 4' in page is truthy and the expected
+      value is truthy.
+    """
     from html import unescape
     client, store = ui
     store.get_setup.return_value = None
@@ -304,6 +398,11 @@ def test_separate_route_step_and_resume(ui, row, setup):
 
 
 def test_actions_cannot_skip_failed_verification(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN actions cannot skip failed verification.
+    """
     client, store = ui
     setup['status'] = 'failed'
     response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/authorize')
@@ -315,6 +414,11 @@ def test_actions_cannot_skip_failed_verification(ui, row, setup):
 
 
 def test_address_requires_confirmation_and_deduplicates_pending_checks(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN address requires confirmation and deduplicates pending checks.
+    """
     client, store = ui
     setup.update(phase='address', status='checking')
     client.post(f'/admin/chat-clients/{row["id"]}/wizard/address', data={'origin': ORIGIN})
@@ -329,6 +433,12 @@ def test_address_requires_confirmation_and_deduplicates_pending_checks(ui, row, 
 
 
 def test_saved_address_retry_and_failed_save_preserve_confirmation(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.post() runs.
+    THEN 'Verify Public Address</button>' appears in response.text and re.search() is
+      truthy.
+    """
     client, store = ui
     setup.update(status='failed', phase='address')
     response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/address', data={'origin': ORIGIN})
@@ -345,6 +455,11 @@ def test_saved_address_retry_and_failed_save_preserve_confirmation(ui, row, setu
 
 
 def test_step_scoped_checks_and_resume(ui, row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN client.get() runs.
+    THEN tunnel['status'] equals 'verified' and 'HTTP 500' is absent from json.dumps().
+    """
     client, store = ui
     setup.update(status='failed', phase='address', checks=[{'label': 'HTTPS HTTP 500', 'ok': False}])
     tunnel = client.get(f'/admin/chat-clients/{row["id"]}/wizard/status?step=1').json()
@@ -360,6 +475,11 @@ def test_step_scoped_checks_and_resume(ui, row, setup):
 
 
 def test_challenge_relay_uses_backend_without_mcp_database_settings(setup):
+    """
+    GIVEN the chat wizard case configured with backend and store.
+    WHEN asyncio.run() runs.
+    THEN challenge relay uses backend without MCP database settings.
+    """
     from mcp_service.setup_challenge import forward_challenge
     from app.api.routes.chat_oauth import router
     backend = FastAPI(); backend.include_router(router)
@@ -377,6 +497,11 @@ def test_challenge_relay_uses_backend_without_mcp_database_settings(setup):
 
 @pytest.mark.parametrize('failure,status', [('missing', 404), ('database', 503), ('network', 503)])
 def test_challenge_backend_errors_are_not_unhandled_500s(setup, failure, status):
+    """
+    GIVEN chat wizard with the supplied failure, status cases.
+    WHEN asyncio.run() runs.
+    THEN challenge backend errors are not unhandled 500s.
+    """
     from mcp_service.setup_challenge import forward_challenge
     from app.api.routes.chat_oauth import router
     from shared.model_sources import ModelSourceError
@@ -400,6 +525,11 @@ def test_challenge_backend_errors_are_not_unhandled_500s(setup, failure, status)
 
 
 def test_native_authorize_and_token_responses_are_observed_in_backend():
+    """
+    GIVEN the chat wizard case configured with backend.
+    WHEN the client sends POST /api/v1/chat/claude/oauth/authorize.
+    THEN native authorize and token responses are observed in backend.
+    """
     from app.api.routes.chat_oauth import router
     backend = FastAPI(); backend.include_router(router)
     with TestClient(backend) as client, patch.dict(os.environ, {'ROKORAG_CLAUDE_ORIGIN': ORIGIN}, clear=True), \
@@ -416,6 +546,11 @@ def test_native_authorize_and_token_responses_are_observed_in_backend():
 
 
 def test_backend_records_search_and_source_only_after_success():
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN api_search.search() runs.
+    THEN backend records search and source only after success.
+    """
     from app.api.routes import search as api_search, documents
     from app.schemas.search import SearchRequest
     from shared.source_documents import SourceDocumentInput
@@ -438,6 +573,11 @@ def test_backend_records_search_and_source_only_after_success():
 
 @pytest.mark.parametrize('fail', [False, True])
 def test_backend_document_delivery_requires_successful_stream_completion(fail):
+    """
+    GIVEN chat wizard with the supplied fail cases.
+    WHEN pytest.raises() runs.
+    THEN backend document delivery requires successful stream completion.
+    """
     from app.api.routes import source_browser
     metadata = SimpleNamespace(length=3, size=3, offset=0, etag='fixture', partial=False)
     def chunks():
@@ -462,6 +602,11 @@ def test_backend_document_delivery_requires_successful_stream_completion(fail):
 
 
 def test_worker_does_not_run_duplicate_checks(row, setup):
+    """
+    GIVEN the chat wizard case configured with manager and pending.
+    WHEN manager.check_setup() runs.
+    THEN worker does not run duplicate checks.
+    """
     from mcp_service.manager import Manager
     manager = Manager(store=Mock(), credentials=Mock())
     manager.probes.shutdown()
@@ -478,6 +623,11 @@ def test_worker_does_not_run_duplicate_checks(row, setup):
 
 
 def test_cloudflare_auth_rejection_is_distinct_from_ingress_errors():
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN output.cloudflare_authentication_failure() runs.
+    THEN cloudflare auth rejection is distinct from ingress errors.
+    """
     from mcp_service.tunnel_diagnostics import TunnelDiagnostics
     output = TunnelDiagnostics()
     output.add('Origin returned 401 Unauthorized')
@@ -491,6 +641,12 @@ def test_cloudflare_auth_rejection_is_distinct_from_ingress_errors():
 @pytest.mark.postgres
 @pytest.mark.skipif(not os.environ.get('PIPELINE_TEST_DATABASE_URL'), reason='isolated PostgreSQL required')
 def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
+    """
+    GIVEN the chat wizard case configured with URL.
+    WHEN conninfo_to_dict(url)['dbname'].startswith() runs.
+    THEN conninfo_to_dict(url)['dbname'].startswith() is truthy and
+      store.get_setup(row)['status'] equals 'pending'.
+    """
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
     url = os.environ['PIPELINE_TEST_DATABASE_URL']
@@ -588,6 +744,11 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
 
 
 def test_document_delivery_guidance_uses_browser_login(row, setup):
+    """
+    GIVEN the chat wizard fixtures used by this case.
+    WHEN chat_wizard.evidence() runs.
+    THEN document delivery guidance uses browser login.
+    """
     setup.update(status='verified', events={'token': {'at': 'now'}, 'search': {'at': 'now'}, 'source': {'at': 'now'}})
     instruction = chat_wizard.evidence(row, setup, 4)['next_action']
     assert 'sign in to RokoRAG' in instruction

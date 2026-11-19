@@ -8,6 +8,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class ProviderCredentialTests
 {
+    // Keys are bound to exact destination and separate from storage.
     [Fact]
     public void Keys_are_bound_to_exact_destination_and_separate_from_storage()
     {
@@ -19,6 +20,7 @@ public sealed class ProviderCredentialTests
         Assert.NotEqual(first, ProviderCredentials.Request(Guid.NewGuid(), "https://provider.test/v1"));
     }
 
+    // Invalid bindings are rejected.
     [Theory]
     [InlineData("https://key@provider.test/v1")]
     [InlineData("https://provider.test/v1?key=secret")]
@@ -27,6 +29,7 @@ public sealed class ProviderCredentialTests
     public void Invalid_bindings_are_rejected(string endpoint) =>
         Assert.Throws<ArgumentException>(() => ProviderCredentials.Request(Guid.NewGuid(), endpoint));
 
+    // Only the application role can store check and resolve provider credentials.
     [Fact]
     public void Only_the_application_role_can_store_check_and_resolve_provider_credentials()
     {

@@ -23,6 +23,11 @@ from app.services.pipeline_steps import (
 
 class ParserConfigurationTests(unittest.TestCase):
     def test_rejects_unsupported_parser_when_configuration_loads(self) -> None:
+        """
+        GIVEN the parsing configuration scenario where configuration loads.
+        WHEN load_settings() runs.
+        THEN the assertions verify rejects unsupported parser when configuration loads.
+        """
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "invalid.toml"
             config_path.write_text(
@@ -34,6 +39,11 @@ class ParserConfigurationTests(unittest.TestCase):
                 load_settings(config_path)
 
     def test_parsing_service_rejects_unknown_parser_without_placeholder(self) -> None:
+        """
+        GIVEN the parsing configuration fixtures used by this case.
+        WHEN ParsingService().parse() runs.
+        THEN parsing service rejects unknown parser without placeholder.
+        """
         with tempfile.TemporaryDirectory() as directory:
             file_path = Path(directory) / "document.custom"
             file_path.write_text("real content", encoding="utf-8")
@@ -42,6 +52,11 @@ class ParserConfigurationTests(unittest.TestCase):
                 ParsingService().parse(str(file_path), parser_name="unknown")
 
     def test_invalid_parser_does_not_begin_document_persistence(self) -> None:
+        """
+        GIVEN the parsing configuration fixtures used by this case.
+        WHEN str() runs.
+        THEN invalid parser does not begin document persistence.
+        """
         class FakePersistence:
             began = False
 
@@ -81,6 +96,11 @@ class ParserConfigurationTests(unittest.TestCase):
 
 class LocalEmbeddingRequestTests(unittest.TestCase):
     def test_multiple_chunks_are_sent_and_returned_as_one_ordered_batch(self) -> None:
+        """
+        GIVEN the parsing configuration case configured with context.
+        WHEN _embed_local_batch() runs.
+        THEN multiple chunks are sent and returned as one ordered batch.
+        """
         class FakeResponse:
             def __enter__(self):
                 return self
@@ -101,6 +121,11 @@ class LocalEmbeddingRequestTests(unittest.TestCase):
         self.assertEqual(json.loads(open_request.call_args.args[0].data)["texts"], ["first", "second"])
 
     def test_capacity_response_is_distinguished_from_a_service_failure(self) -> None:
+        """
+        GIVEN the parsing configuration case configured with error.
+        WHEN _embed_local() runs.
+        THEN capacity response is distinguished from a service failure.
+        """
         error = HTTPError("http://fastembed/embed", 503, "busy",
                           {"X-ROKORAG-Embedding-Busy": "1"}, None)
         with patch("app.services.pipeline_steps.urlopen", side_effect=error):
@@ -111,6 +136,11 @@ class LocalEmbeddingRequestTests(unittest.TestCase):
                 })
 
     def test_service_error_includes_response_detail_and_preserves_http_cause(self) -> None:
+        """
+        GIVEN the parsing configuration case configured with error.
+        WHEN _embed_local() runs.
+        THEN service error includes response detail and preserves HTTP cause.
+        """
         error = HTTPError(
             "http://fastembed/embed",
             503,
@@ -127,6 +157,11 @@ class LocalEmbeddingRequestTests(unittest.TestCase):
         self.assertIs(raised.exception.__cause__, error)
 
     def test_correlation_context_is_sent_without_becoming_a_log(self) -> None:
+        """
+        GIVEN the parsing configuration case configured with context.
+        WHEN _embed_local() runs.
+        THEN correlation context is sent without becoming a log.
+        """
         class FakeResponse:
             def __enter__(self):
                 return self

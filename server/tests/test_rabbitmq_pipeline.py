@@ -26,6 +26,11 @@ from shared.rabbitmq import Publisher, canonical_file_path, file_queue
 
 class RoutingTests(unittest.TestCase):
     def test_retry_after_accepts_seconds_dates_and_invalid_headers(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.retry_after() runs.
+        THEN retry after accepts seconds dates and invalid headers.
+        """
         from datetime import datetime, timezone, timedelta
         from email.utils import format_datetime
         for value, expected in [('120', 120), ('invalid', 0), ('-1', 0)]:
@@ -36,11 +41,22 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(58 <= seconds <= 60)
 
     def test_canonical_windows_paths_and_posix_case(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN canonical_file_path() runs.
+        THEN canonical_file_path() equals 'c:/data/file.txt' and file_queue() equals
+          file_queue().
+        """
         self.assertEqual(canonical_file_path(r'C:\DATA\a\..\FILE.txt'), 'c:/data/file.txt')
         self.assertEqual(file_queue(r'C:\DATA\FILE.txt'), file_queue('c:/data/file.txt'))
         self.assertNotEqual(canonical_file_path('/data/A.txt'), canonical_file_path('/data/a.txt'))
 
     def test_retryable_service_errors_and_permanent_input_errors(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.transient() runs.
+        THEN runner.transient() is true and runner.transient() is false.
+        """
         for code in (429, 500, 503, 504):
             self.assertTrue(runner.transient(HTTPError('http://test', code, '', {}, None)))
         self.assertFalse(runner.transient(HTTPError('http://test', 422, '', {}, None)))
@@ -51,15 +67,32 @@ class RoutingTests(unittest.TestCase):
 
 class CancelledQueueDrainTests(unittest.TestCase):
     def test_cancelled_or_superseded_tasks_do_not_wait_for_file_lock(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN self.check_drain() runs.
+        THEN the assertions verify cancelled or superseded tasks do not wait for file
+          lock.
+        """
         for status, run in (('cancelled', 1), ('cancel_requested', 1), ('failed', 1), ('running', 2)):
             with self.subTest(status=status, run=run):
                 self.check_drain([Mock(status=status, run_number=run)], expected_locks=0)
 
     def test_cancellation_while_waiting_for_lock_stops_before_next_lock_attempt(self):
+        """
+        GIVEN the RabbitMQ pipeline scenario where waiting for lock stops before next
+          lock attempt.
+        WHEN self.check_drain() runs.
+        THEN cancellation while waiting for lock stops before next lock attempt.
+        """
         self.check_drain([Mock(status='running', run_number=1),
                           Mock(status='cancelled', run_number=1)], expected_locks=1)
 
     def test_backoff_remains_cancellable_and_checks_supersession(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN self.check_drain() runs.
+        THEN backoff remains cancellable and checks supersession.
+        """
         for status, run in [('cancel_requested', 1), ('running', 2)]:
             self.check_drain([Mock(status='backoff', run_number=1, error=None),
                               Mock(status=status, run_number=run)], expected_locks=0, expected_reports=1)
@@ -90,6 +123,11 @@ class CancelledQueueDrainTests(unittest.TestCase):
 
 class FileRetryWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_batch_backoff_is_left_to_runner_without_extra_delay(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with shutdown.
+        WHEN worker.wait_for_file_retry() runs.
+        THEN batch backoff is left to runner without extra delay.
+        """
         from unittest.mock import AsyncMock
         from app.workers import pipeline_worker as worker
         shutdown = Mock(is_set=Mock(return_value=False), wait=AsyncMock())
@@ -97,6 +135,11 @@ class FileRetryWaitTests(unittest.IsolatedAsyncioTestCase):
         shutdown.wait.assert_not_awaited()
 
     async def test_shutdown_or_delivery_loss_skips_wait(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN worker.wait_for_file_retry() runs.
+        THEN shutdown or delivery loss skips wait.
+        """
         from unittest.mock import AsyncMock
         from app.workers import pipeline_worker as worker
         for shutdown_set, stop_set in [(True, False), (False, True)]:
@@ -124,6 +167,11 @@ class RetryLimitTests(unittest.TestCase):
         self.addCleanup(local.stop)
 
     def test_full_index_waits_for_model_switch_without_losing_job_or_source_parse(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN str() runs.
+        THEN full index waits for model switch without losing job or source parse.
+        """
         from app.services.embedding_rebuild_service import EmbeddingRebuildService
         from types import SimpleNamespace
         for outcome in ('activated', 'cancelled', 'superseded', 'disconnected'):
@@ -187,6 +235,12 @@ class RetryLimitTests(unittest.TestCase):
                 stop.wait.assert_called_once_with(1)
 
     def test_embedding_batches_respect_count_clean_text_and_memory_limit(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with chunks.
+        WHEN runner.embedding_batches() runs.
+        THEN list() equals [['first', 'second'], ['third']] and list() equals
+          [['12345'], ['67890']].
+        """
         chunks = ['', ' first\x00 ', 'second', 'third']
         self.assertEqual(list(runner.embedding_batches(chunks, 2, 1, 1000)),
                          [['first', 'second'], ['third']])
@@ -194,6 +248,11 @@ class RetryLimitTests(unittest.TestCase):
                          [['12345'], ['67890']])
 
     def test_embedding_batches_flush_parsed_chunks_before_rethrowing_parser_failure(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with batches.
+        WHEN next() runs.
+        THEN next() equals ['useful'].
+        """
         def chunks():
             yield 'useful'
             raise ValueError('partial parser result')
@@ -203,6 +262,11 @@ class RetryLimitTests(unittest.TestCase):
             next(batches)
 
     def test_file_backoff_grows_with_shared_failure_budget(self):
+        """
+        GIVEN RabbitMQ pipeline with shared failure budget.
+        WHEN budget.backoff_seconds() runs.
+        THEN budget.backoff_seconds() equals 0 and budget.backoff_seconds() equals 60.
+        """
         budget = runner.RetryBudget('/test/file.pdf')
         with patch.object(runner.random, 'uniform', side_effect=lambda low, high: high) as jitter:
             self.assertEqual(budget.backoff_seconds(), 0)
@@ -218,6 +282,12 @@ class RetryLimitTests(unittest.TestCase):
             self.assertEqual(budget.backoff_seconds(), 3600)
 
     def test_cloud_429_backs_off_then_recovers_or_exhausts_budget(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN event.update() runs.
+        THEN embed.call_count equals 1 if recovers == 'credential' else 5 and
+          jobs.record_message_result receives no calls.
+        """
         for recovers in (True, False, 'resume', 'credential', 'retry_after', 'manual_backoff', 'automatic_backoff'):
             with self.subTest(recovers=recovers), ExitStack() as stack:
                 event = {'message_id': str(uuid4()), 'file_path': '/test/file.pdf', 'operation': 'update'}
@@ -293,6 +363,11 @@ class RetryLimitTests(unittest.TestCase):
                 jobs.record_message_result.assert_called_once_with(event, result)
 
     def test_shared_budget_exhaustion_is_permanent_and_logged(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with budget.
+        WHEN budget.failed() runs.
+        THEN shared budget exhaustion is permanent and logged.
+        """
         budget = runner.RetryBudget('/test/file.pdf')
         budget.failed(TimeoutError('parser timed out'))
         budget.failed(ConnectionError('embedding unavailable'))
@@ -306,6 +381,11 @@ class RetryLimitTests(unittest.TestCase):
         self.assertIn('after 5 failures', str(raised.exception))
 
     def test_batch_timeout_pauses_and_resume_retries_same_file(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN batch timeout pauses and resume retries same file.
+        """
         for stage in ('parser', 'embedding'):
             with self.subTest(stage=stage), ExitStack() as stack:
                 event = {'message_id': str(uuid4()), 'file_path': '/test/book.pdf',
@@ -361,6 +441,11 @@ class RetryLimitTests(unittest.TestCase):
                 jobs.record_message_result.assert_called_once_with(event, result)
 
     def test_exhausted_parser_failure_records_result_without_batch(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with event and budget.
+        WHEN range() runs.
+        THEN exhausted parser failure records result without batch.
+        """
         event = {'message_id': str(uuid4()), 'file_path': '/test/file.pdf', 'operation': 'update'}
         budget = runner.RetryBudget(event['file_path'])
         with ExitStack() as stack:
@@ -429,6 +514,11 @@ class RunnerPostgresTests(unittest.TestCase):
             return c.execute('SELECT d.status,c.chunk_text FROM indexing.documents d JOIN indexing.document_chunks c ON c.document_id=d.id WHERE d.file_path=%s ORDER BY c.chunk_index', (self.event['file_path'],)).fetchall()
 
     def test_preparation_revision_is_saved_and_stale_files_bypass_unchanged_detection(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN preparation revision is saved and stale files bypass unchanged detection.
+        """
         self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'indexed')
         persistence = runner.PersistenceService(self.url)
         self.assertTrue(persistence.preparation_current(self.event['file_path'], 'test'))
@@ -447,6 +537,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertFalse(persistence.preparation_stale(self.event['file_path'], 'different'))
 
     def test_read_only_preparation_audit_reports_oversized_chunks(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN read only preparation audit reports oversized chunks.
+        """
         from app.services import embedding_audit
         self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'indexed')
         folder = uuid4()
@@ -468,6 +563,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(before,self.rows())
 
     def test_nul_text_is_cleaned_before_embedding_and_postgres_storage(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN nul text is cleaned before embedding and PostgreSQL storage.
+        """
         self.chunks.side_effect = lambda *args: (text for text in ['', ' \t\n', '\x00\t\n', ' \tfirst\x00second\n\x00', '\ncafé\nthird\t'])
         result = runner.run_file(self.event, self.stop)
         self.assertEqual(result['status'], 'indexed', result)
@@ -476,6 +576,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.rows(), [('indexed', text) for text in expected])
 
     def test_oversized_embedding_persists_recovered_text_and_vectors(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with original.
+        WHEN conn.execute() runs.
+        THEN result['status'] equals 'indexed' and len() is greater than 1.
+        """
         from shared.embedding_policy import EmbeddingInputTooLong
         original = 'résumé 日本語 😀 sentence. ' * 5
         self.chunks.side_effect = lambda *args: (text for text in [original])
@@ -499,6 +604,12 @@ class RunnerPostgresTests(unittest.TestCase):
             self.assertEqual(json.loads(vector)[0], len(text))
 
     def test_rebuild_stages_recovered_text_without_replacing_published_chunks(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with original.
+        WHEN runner.run_file() runs.
+        THEN runner.run_file(self.event, self.stop)['status'] equals 'indexed' and
+          EmbeddingRebuildService(self.url).work_once() is true.
+        """
         from app.services.embedding_rebuild_service import EmbeddingRebuildService
         from shared.embedding_policy import EmbeddingInputTooLong
         original = 'A sufficiently long sentence for splitting. ' * 3
@@ -539,6 +650,11 @@ class RunnerPostgresTests(unittest.TestCase):
                 conn.execute('DELETE FROM indexing.index_versions WHERE id=%s', (index_id,))
 
     def test_provider_pause_is_durable_and_resume_preserves_run_and_counters(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with identifier and jobs.
+        WHEN jobs.get() runs.
+        THEN provider pause is durable and resume preserves run and counters.
+        """
         identifier = uuid4()
         with psycopg.connect(self.url) as connection:
             connection.execute("INSERT INTO indexing.bulk_index_jobs(id,mode,status,roots,glob_patterns,upsert_count,completed_count,indexed_count) VALUES (%s,'force','running','[]','[]',2,1,1)", (identifier,))
@@ -555,6 +671,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(jobs.get(identifier).status, 'cancelled')
 
     def test_backoff_resume_clears_deadline_and_fences_old_worker_updates(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with identifier and jobs.
+        WHEN jobs.get() runs.
+        THEN backoff resume clears deadline and fences old worker updates.
+        """
         identifier = uuid4()
         with psycopg.connect(self.url) as connection:
             connection.execute("INSERT INTO indexing.bulk_index_jobs(id,mode,status,roots,glob_patterns,upsert_count,completed_count,indexed_count) VALUES (%s,'force','running','[]','[]',2,1,1)", (identifier,))
@@ -575,6 +696,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(jobs.get(identifier).status, 'cancelled')
 
     def test_commit_then_redelivery_skips_all_stages(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN commit then redelivery skips all stages.
+        """
         first = runner.run_file(self.event, self.stop)
         self.assertEqual(first['status'], 'indexed')
         self.assertEqual(runner.run_file(self.event, self.stop), first)
@@ -585,6 +711,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.rows(), [('indexed', 'first'), ('indexed', 'second')])
 
     def test_interruption_keeps_saved_chunk_and_has_no_receipt(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN get_message_result() runs.
+        THEN interruption keeps saved chunk and has no receipt.
+        """
         def chunks(*args):
             yield 'first'
             self.stop.set()
@@ -596,6 +727,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertIsNone(runner.BulkIndexJobService(self.url).get_message_result(self.event))
 
     def test_no_text_is_skipped_and_receipt_prevents_reprocessing(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN no text is skipped and receipt prevents reprocessing.
+        """
         self.chunks.side_effect = runner.NoExtractableText('Docling returned no chunk text')
         result = runner.run_file(self.event, self.stop)
         self.assertEqual(result['status'], 'skipped')
@@ -606,6 +742,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.rows(), [])
 
     def test_parser_failure_keeps_useful_chunks_and_records_failure(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN parser failure keeps useful chunks and records failure.
+        """
         def chunks(*args):
             yield 'first'
             raise ValueError('broken remainder')
@@ -614,6 +755,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.rows(), [('partial', 'first')])
 
     def test_docling_partial_success_saves_chunks_and_receipt(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN DoclingApiClient().iter_chunks() runs.
+        THEN Docling partial success saves chunks and receipt.
+        """
         from app.dataservices.docling_api_client import DoclingApiClient
         def post(url, path, fields, artifact):
             artifact.write(b'{"documents":[{"status":"partial_success"}],"chunks":[{"text":"first"},{"text":"second"}]}')
@@ -630,6 +776,12 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.embed.call_count, 2)
 
     def test_crash_before_receipt_can_reprocess_without_duplicate_chunks(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN self.rows() runs.
+        THEN runner.run_file(self.event, self.stop)['status'] equals 'indexed' and len()
+          equals 2.
+        """
         with patch.object(runner.BulkIndexJobService, 'record_message_result', side_effect=RuntimeError('crash')):
             with self.assertRaisesRegex(RuntimeError, 'crash'):
                 runner.run_file(self.event, self.stop)
@@ -637,6 +789,12 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(len(self.rows()), 2)
 
     def test_update_delete_and_replayed_update_do_not_resurrect_file(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with delete.
+        WHEN runner.run_file() runs.
+        THEN runner.run_file(delete, self.stop)['status'] equals 'deleted' and
+          self.rows() equals [].
+        """
         runner.run_file(self.event, self.stop)
         delete = {**self.event, 'message_id': str(uuid4()), 'operation': 'delete'}
         self.assertEqual(runner.run_file(delete, self.stop)['status'], 'deleted')
@@ -644,11 +802,21 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.rows(), [])
 
     def test_buffer_limit_stops_before_embedding(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN buffer limit stops before embedding.
+        """
         with patch.dict(os.environ, PIPELINE_BUFFER_BYTES='1'):
             self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'failed')
         self.embed.assert_not_called()
 
     def test_slow_embedding_stops_parsing_and_same_path_but_other_paths_proceed(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with caller and parsed.
+        WHEN self.rows() runs.
+        THEN slow embedding stops parsing and same path but other paths proceed.
+        """
         entered, release = threading.Event(), threading.Event()
         caller = threading.local()
         parsed = []
@@ -683,6 +851,11 @@ class RunnerPostgresTests(unittest.TestCase):
             self.assertEqual(same.result(5)['status'], 'indexed')
 
     def test_transient_embedding_failure_retries_the_current_chunk(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN runner.run_file() runs.
+        THEN transient embedding failure retries the current chunk.
+        """
         self.embed.side_effect = [HTTPError('http://test', 503, '', {}, None),
                                   [[.1, .2, .3]], [[.1, .2, .3]]]
         with patch.object(self.stop, 'wait', return_value=False):
@@ -691,6 +864,11 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(self.embed.call_args_list[0].args[0], self.embed.call_args_list[1].args[0])
 
     def test_local_capacity_wait_does_not_consume_retry_budget(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with budget.
+        WHEN runner.run_file() runs.
+        THEN local capacity wait does not consume retry budget.
+        """
         self.embed.side_effect = [runner.EmbeddingCapacityBusy('busy'),
                                   [[.1, .2, .3]], [[.1, .2, .3]]]
         budget = runner.RetryBudget(self.event['file_path'])
@@ -719,6 +897,12 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         await self.queue.purge()
 
     async def test_prefetch_backpressure_ordering_and_redelivery(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with received.
+        WHEN received.get() runs.
+        THEN json.loads(first.body)['operation'] equals 'update' and
+          asyncio.TimeoutError is raised.
+        """
         received = asyncio.Queue()
         await self.queue.consume(received.put)
         for operation in ('update', 'delete'):
@@ -741,10 +925,20 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         await second.ack()
 
     async def test_mandatory_publish_rejects_unroutable_task(self):
+        """
+        GIVEN the RabbitMQ pipeline fixtures used by this case.
+        WHEN self.publisher.publish() runs.
+        THEN mandatory publish rejects unroutable task.
+        """
         with self.assertRaises(aio_pika.exceptions.DeliveryError):
             await self.publisher.publish('missing-' + str(uuid4()), {'message_id': str(uuid4())})
 
     async def test_single_active_consumer_fails_over_without_advancing_task(self):
+        """
+        GIVEN the RabbitMQ pipeline case configured with channel and queue.
+        WHEN standby.empty() runs.
+        THEN single active consumer fails over without advancing task.
+        """
         active, standby = asyncio.Queue(), asyncio.Queue()
         await self.queue.consume(active.put)
         channel = await self.connection.channel()

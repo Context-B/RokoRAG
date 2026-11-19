@@ -16,6 +16,11 @@ from app.services.mount_identity_service import (
 
 class MountIdentityServiceTests(unittest.TestCase):
     def test_inspection_records_directory_identity_beneath_canonical_root(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN MountIdentityService(root).inspect() runs.
+        THEN inspection records directory identity beneath canonical root.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "Finance"
@@ -29,6 +34,12 @@ class MountIdentityServiceTests(unittest.TestCase):
             self.assertTrue(identity.directory_id)
 
     def test_source_root_can_be_inspected(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN MountIdentityService(directory).inspect() runs.
+        THEN identity.relative_path equals '.' and Path() equals
+          Path(directory).resolve().
+        """
         with tempfile.TemporaryDirectory() as directory:
             identity = MountIdentityService(directory).inspect('.')
             self.assertEqual(identity.relative_path, '.')
@@ -36,11 +47,21 @@ class MountIdentityServiceTests(unittest.TestCase):
             self.assertTrue(identity.directory_id)
 
     def test_absolute_and_parent_paths_are_rejected(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN normalize_relative_path() runs.
+        THEN absolute and parent paths are rejected.
+        """
         for value in ("", "../Finance", "/Finance", r"D:\Finance"):
             with self.subTest(value=value), self.assertRaises(MountIdentityError):
                 normalize_relative_path(value)
 
     def test_same_scan_identity_mismatch_fails_closed(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN service.verify() runs.
+        THEN same scan identity mismatch fails closed.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Finance").mkdir()
@@ -52,6 +73,11 @@ class MountIdentityServiceTests(unittest.TestCase):
                 service.verify("Finance", "wrong-device", "wrong-directory")
 
     def test_source_mount_identity_comes_from_exact_mount_boundary(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN root.as_posix() runs.
+        THEN identity equals f'1499|0:71|/|{root.as_posix()}|9p|source'.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             mountinfo = root / "mountinfo"
@@ -67,6 +93,11 @@ class MountIdentityServiceTests(unittest.TestCase):
         self.assertEqual(identity, f"1499|0:71|/|{root.as_posix()}|9p|source")
 
     def test_source_mount_rejects_an_underlying_fallback_directory(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN source_mount_identity() runs.
+        THEN source mount rejects an underlying fallback directory.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             mountinfo = root / "mountinfo"
@@ -81,6 +112,11 @@ class MountIdentityServiceTests(unittest.TestCase):
                 ).source_mount_identity()
 
     def test_lists_only_top_level_available_folders(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN list_available_folders() runs.
+        THEN available equals ('Finance', 'finance-archive').
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Finance").mkdir()
@@ -92,6 +128,11 @@ class MountIdentityServiceTests(unittest.TestCase):
         self.assertEqual(available, ("Finance", "finance-archive"))
 
     def test_lists_immediate_children_beneath_a_selected_folder(self) -> None:
+        """
+        GIVEN the mount identity service fixtures used by this case.
+        WHEN list_available_folders() runs.
+        THEN available equals ('Finance/Invoices', 'Finance/Reports').
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Finance" / "Reports" / "Annual").mkdir(parents=True)

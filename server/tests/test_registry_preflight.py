@@ -15,6 +15,11 @@ import registry_preflight as registry
 
 class RegistryPreflightTests(unittest.TestCase):
     def test_request_retries_network_failure_then_succeeds(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.request() runs.
+        THEN request retries network failure then succeeds.
+        """
         response = MagicMock()
         response.__enter__.return_value = SimpleNamespace(status=202, headers={}, read=lambda: b'ok')
         with patch.object(registry, 'build_opener') as opener, patch.object(registry.time, 'sleep') as sleep:
@@ -24,6 +29,11 @@ class RegistryPreflightTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
     def test_request_network_retries_are_bounded_and_hide_secrets(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.request() runs.
+        THEN request network retries are bounded and hide secrets.
+        """
         with patch.object(registry, 'build_opener') as opener, patch.object(registry.time, 'sleep') as sleep, \
              patch('builtins.print') as output:
             opener.return_value.open.side_effect = TimeoutError('secret-detail')
@@ -34,6 +44,11 @@ class RegistryPreflightTests(unittest.TestCase):
         self.assertNotIn('secret', str(error.exception) + str(output.call_args_list))
 
     def test_request_retries_only_transient_http_errors(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.request() runs.
+        THEN request retries only transient HTTP errors.
+        """
         for status, attempts in [(408, 4), (429, 4), (500, 4), (502, 4), (503, 4), (504, 4),
                                  (401, 1), (403, 1), (404, 1), (405, 1)]:
             with self.subTest(status=status), patch.object(registry, 'build_opener') as opener, \
@@ -45,6 +60,12 @@ class RegistryPreflightTests(unittest.TestCase):
                 self.assertEqual(opener.return_value.open.call_count, attempts)
 
     def test_interactive_login_passes_hidden_pat_only_over_stdin(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.credentials() runs.
+        THEN registry.credentials() equals 'Basic saved' and 'test-pat' is absent from '
+          '.join().
+        """
         with patch.object(registry, 'saved_credentials', side_effect=[RuntimeError('missing'), 'Basic saved']), \
              patch.object(registry.sys.stdin, 'isatty', return_value=True), \
              patch('builtins.input', return_value='user'), \
@@ -55,6 +76,11 @@ class RegistryPreflightTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs['input'], 'test-pat\n')
 
     def test_noninteractive_login_does_not_prompt(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.credentials() runs.
+        THEN noninteractive login does not prompt.
+        """
         with patch.object(registry, 'saved_credentials', side_effect=RuntimeError('missing')), \
              patch.object(registry.sys.stdin, 'isatty', return_value=False), patch('builtins.input') as prompt:
             with self.assertRaisesRegex(RuntimeError, 'missing'):
@@ -62,11 +88,21 @@ class RegistryPreflightTests(unittest.TestCase):
             prompt.assert_not_called()
 
     def test_saved_login_does_not_prompt(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.credentials() runs.
+        THEN saved login does not prompt.
+        """
         with patch.object(registry, 'saved_credentials', return_value='Basic saved'), patch('builtins.input') as prompt:
             self.assertEqual(registry.credentials(interactive=True), 'Basic saved')
             prompt.assert_not_called()
 
     def test_http_failure_does_not_disclose_token_or_response_body(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.request() runs.
+        THEN HTTP failure does not disclose token or response body.
+        """
         with patch.object(registry, 'build_opener') as opener:
             opener.return_value.open.side_effect = HTTPError(
                 'https://ghcr.io/token', 403, 'secret-content', {}, None)
@@ -76,11 +112,21 @@ class RegistryPreflightTests(unittest.TestCase):
         self.assertNotIn('secret', str(error.exception))
 
     def test_missing_credentials_fail_with_login_instruction(self):
+        """
+        GIVEN registry preflight with login instruction.
+        WHEN registry.credentials() runs.
+        THEN the assertions verify missing credentials fail with login instruction.
+        """
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'DOCKER_CONFIG': directory}):
             with self.assertRaisesRegex(RuntimeError, 'docker login ghcr.io'):
                 registry.credentials()
 
     def test_push_check_starts_and_cancels_empty_upload(self):
+        """
+        GIVEN the registry preflight case configured with location and responses.
+        WHEN registry.check_push() runs.
+        THEN push check starts and cancels empty upload.
+        """
         location = '/v2/context-b/rokorag-test/blobs/uploads/id?state=opaque'
         responses = [(200, {}, b'{"token":"test-token"}'),
                      (202, {'Location': location}, b''), (204, {}, b'')]
@@ -92,6 +138,12 @@ class RegistryPreflightTests(unittest.TestCase):
                          ('https://ghcr.io' + location, 'Bearer test-token', 'DELETE'))
 
     def test_denied_upload_identifies_package(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN str() runs.
+        THEN RuntimeError is raised and 'ghcr.io/context-b/rokorag-test' appears in
+          str().
+        """
         with patch.object(registry, 'request', side_effect=[(200, {}, b'{"token":"secret"}'),
                                                           RuntimeError('HTTP 403')]):
             with self.assertRaises(RuntimeError) as error:
@@ -101,6 +153,11 @@ class RegistryPreflightTests(unittest.TestCase):
         self.assertNotIn('private', str(error.exception))
 
     def test_ghcr_singular_upload_path_and_unsupported_cancellation(self):
+        """
+        GIVEN the registry preflight case configured with responses.
+        WHEN registry.check_push() runs.
+        THEN request.call_args.args[2] equals 'DELETE'.
+        """
         responses = [(200, {}, b'{"token":"test-token"}'),
                      (202, {'Location': '/v2/context-b/rokorag-test/blobs/upload/id'}, b''),
                      registry.RegistryHTTPError('DELETE', 405)]
@@ -109,6 +166,11 @@ class RegistryPreflightTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[2], 'DELETE')
 
     def test_upload_location_cannot_send_credentials_to_other_host(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.check_push() runs.
+        THEN upload location cannot send credentials to other host.
+        """
         with patch.object(registry, 'request', side_effect=[(200, {}, b'{"token":"secret"}'),
                 (202, {'Location': 'https://example.com/upload'}, b'')]) as request:
             with self.assertRaisesRegex(RuntimeError, 'unexpected upload cancellation URL'):
@@ -116,6 +178,11 @@ class RegistryPreflightTests(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
 
     def test_credentials_use_configured_helper_without_exposing_output_on_failure(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.credentials() runs.
+        THEN RuntimeError is raised and 'secret' is absent from str().
+        """
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / 'config.json').write_text(json.dumps({'credsStore': 'desktop'}))
             with patch.dict(os.environ, {'DOCKER_CONFIG': directory}), \
@@ -127,6 +194,12 @@ class RegistryPreflightTests(unittest.TestCase):
             self.assertIn('docker login', str(error.exception))
 
     def test_inline_credentials_and_registry_specific_helper(self):
+        """
+        GIVEN the registry preflight fixtures used by this case.
+        WHEN registry.credentials() runs.
+        THEN registry.credentials() equals 'Basic ' + auth and run.call_args.args[0]
+          equals ['docker-credential-specific', 'get'].
+        """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config.json'
             auth = base64.b64encode(b'user:pat').decode()

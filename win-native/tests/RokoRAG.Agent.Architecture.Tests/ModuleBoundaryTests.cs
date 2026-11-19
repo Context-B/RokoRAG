@@ -9,6 +9,7 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class ModuleBoundaryTests
 {
+    // Credentials does not reference storage or authz.
     [Fact]
     public void Credentials_does_not_reference_storage_or_authz() =>
         AssertDoesNotReference(
@@ -16,6 +17,7 @@ public sealed class ModuleBoundaryTests
             "RokoRAG.Agent.Storage",
             "RokoRAG.Agent.FileAuthz");
 
+    // File authz does not reference storage or credentials.
     [Fact]
     public void FileAuthz_does_not_reference_storage_or_credentials() =>
         AssertDoesNotReference(
@@ -23,6 +25,7 @@ public sealed class ModuleBoundaryTests
             "RokoRAG.Agent.Storage",
             "RokoRAG.Agent.Credentials");
 
+    // Storage does not reference file authz.
     [Fact]
     public void Storage_does_not_reference_file_authz() =>
         AssertDoesNotReference(

@@ -212,6 +212,15 @@ def build_desktop_extension(source, tree):
 
 
 def test_launcher(tree, docker, recipes, *, output_directory=None):
+    """Run the Linux secret launcher tests before publishing release images.
+
+    GIVEN a checkout, a Docker command wrapper, and the release recipe mapping.
+    WHEN the Go tests are cross-compiled and run in the pinned Linux image.
+    THEN any failing test raises CalledProcessError and the container is removed.
+
+    The optional output directory receives the test binary. The function
+    returns None after a successful container exit.
+    """
     # Compile Linux tests on Windows, then execute against a pinned Linux image.
     output = Path(output_directory) if output_directory is not None else tree.parent / 'launcher-tests'
     output.mkdir()

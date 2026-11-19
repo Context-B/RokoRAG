@@ -6,6 +6,12 @@ from scripts.setup.public_urls import configure, validate_host
 
 
 def test_public_urls_preserve_internal_and_custom_addresses(tmp_path):
+    """
+    GIVEN the setup public URLs case configured with path.
+    WHEN configure() runs.
+    THEN settings['CONSOLE_PUBLIC_URL'] equals 'http://ubrr:28010' and
+      settings['TRAEFIK_DASHBOARD_PUBLIC_URL'] equals 'http://ubrr:18081/dashboard/'.
+    """
     path = tmp_path / 'settings.json'
     path.write_text(json.dumps({'settings': {
         'CONSOLE_PUBLIC_URL': 'http://localhost:18010',
@@ -35,11 +41,21 @@ def test_public_urls_preserve_internal_and_custom_addresses(tmp_path):
 
 @pytest.mark.parametrize('host', ['http://ubrr', 'ubrr:18010', '', 'host/path', '-host', 'user@host'])
 def test_reject_invalid_host(host):
+    """
+    GIVEN setup public URLs with the supplied host cases.
+    WHEN pytest.raises() runs.
+    THEN ValueError is raised.
+    """
     with pytest.raises(ValueError):
         validate_host(host)
 
 
 def test_ipv6_public_host(tmp_path):
+    """
+    GIVEN the setup public URLs case configured with path.
+    WHEN path.read_text() runs.
+    THEN the expected value equals 'http://[2001:db8::1]:18010'.
+    """
     path = tmp_path / 'settings.json'
     path.write_text(json.dumps({'settings': {'CONSOLE_PUBLIC_URL': 'http://localhost:18010'}}))
     configure(path, '2001:db8::1')

@@ -1,4 +1,6 @@
 #requires -version 5.1
+# Simulate Native Agent startup and listener ownership to verify that setup checks
+# the intended process and release.
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(

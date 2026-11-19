@@ -39,6 +39,11 @@ def database_connector(
 
 class IndexCheckerServiceTests(unittest.TestCase):
     def test_filename_lookup_is_case_insensitive_and_paginated(self) -> None:
+        """
+        GIVEN the index checker case configured with now.
+        WHEN service.search() runs.
+        THEN filename lookup is case insensitive and paginated.
+        """
         now = datetime.now(UTC)
         connector, cursor = database_connector(
             total=51,
@@ -81,6 +86,12 @@ class IndexCheckerServiceTests(unittest.TestCase):
         self.assertEqual(select_params, ("Report.pdf", DEFAULT_PAGE_SIZE, 50))
 
     def test_windows_host_path_maps_to_canonical_runtime_path(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN service.search() runs.
+        THEN result.lookup_kind equals 'path' and result.normalized_query equals
+          '/data/rokorag/Finance/Report.pdf'.
+        """
         connector, cursor = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -100,6 +111,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
         )
 
     def test_runtime_path_remains_canonical(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN service.search() runs.
+        THEN runtime path remains canonical.
+        """
         connector, _ = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -114,6 +130,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
         self.assertEqual(result.normalized_query, "/data/rokorag/Finance/Report.pdf")
 
     def test_posix_host_path_maps_to_runtime_path(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN service.search() runs.
+        THEN result.normalized_query equals '/data/rokorag/Finance/Report.pdf'.
+        """
         connector, _ = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -128,6 +149,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
         self.assertEqual(result.normalized_query, "/data/rokorag/Finance/Report.pdf")
 
     def test_case_insensitive_posix_host_mapping_preserves_relative_path_case(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN service.search() runs.
+        THEN case insensitive posix host mapping preserves relative path case.
+        """
         connector, _ = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -142,6 +168,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
         self.assertEqual(result.normalized_query, "/data/rokorag/Finance/Report.pdf")
 
     def test_case_sensitive_lookup_uses_exact_database_predicate(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN database_connector() runs.
+        THEN case sensitive lookup uses exact database predicate.
+        """
         connector, cursor = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -160,6 +191,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
         self.assertNotIn("lower(", cursor.execute.call_args_list[0].args[0])
 
     def test_rejects_relative_and_out_of_root_paths(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN database_connector() runs.
+        THEN IndexCheckerError is raised.
+        """
         connector, _ = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -179,6 +215,11 @@ class IndexCheckerServiceTests(unittest.TestCase):
                 service.search(value)
 
     def test_rejects_blank_query_and_oversized_page(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN database_connector() runs.
+        THEN IndexCheckerError is raised.
+        """
         connector, _ = database_connector(total=0)
         service = IndexCheckerService(
             "postgresql://test",
@@ -203,6 +244,12 @@ class IndexCheckerTemplateTests(unittest.TestCase):
         )
 
     def test_results_show_metadata_without_content_or_vectors(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN render() runs.
+        THEN '1 matching indexed file' appears in rendered and
+          '/data/rokorag/Finance/Report.pdf' appears in rendered.
+        """
         result = IndexLookupResult(
             query="Report.pdf",
             normalized_query="Report.pdf",
@@ -239,6 +286,12 @@ class IndexCheckerTemplateTests(unittest.TestCase):
         self.assertNotIn("document-id", rendered)
 
     def test_empty_result_explains_possible_non_indexed_states(self) -> None:
+        """
+        GIVEN the index checker fixtures used by this case.
+        WHEN render() runs.
+        THEN 'Not present in the index' appears in rendered and the expected text
+          appears in rendered.
+        """
         result = IndexLookupResult(
             query="missing.pdf",
             normalized_query="missing.pdf",

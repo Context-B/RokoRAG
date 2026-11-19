@@ -12,6 +12,11 @@ from scripts.deployment.backup_package import create, checksum
 
 class RecoveryTests(unittest.TestCase):
     def test_key_is_returned_but_never_stored_and_unverified_delivery_can_retry(self):
+        """
+        GIVEN the backup recovery fixtures used by this case.
+        WHEN store.put() runs.
+        THEN key is returned but never stored and unverified delivery can retry.
+        """
         with tempfile.TemporaryDirectory() as directory:
             store = Store(directory)
             manager = SimpleNamespace(store=store)
@@ -25,6 +30,11 @@ class RecoveryTests(unittest.TestCase):
                 generate_key(manager)
 
     def test_interrupted_pause_is_cleared_only_after_healthy_restart(self):
+        """
+        GIVEN the backup recovery fixtures used by this case.
+        WHEN store.put() runs.
+        THEN interrupted pause is cleared only after healthy restart.
+        """
         with tempfile.TemporaryDirectory() as directory:
             store = Store(directory)
             store.put('databasus_paused', True)
@@ -40,6 +50,11 @@ class RecoveryTests(unittest.TestCase):
             docker.run.assert_called_with('service', 'scale', 'fixture_databasus=1')
 
     def test_retention_preserves_seven_daily_packages_and_latest(self):
+        """
+        GIVEN the backup recovery case configured with names and latest.
+        WHEN prune_packages() runs.
+        THEN retention preserves seven daily packages and latest.
+        """
         names = [f'package-202611{day:02d}T020000Z-' + 'a' * 32 + '.tar.age' for day in range(10, 0, -1)]
         latest = 'package-20261110T030000Z-' + 'b' * 32 + '.tar.age'
         remote = Mock()
@@ -50,6 +65,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(deleted, {names[0], *names[7:]})
 
     def test_key_verification_decrypts_remote_package_without_retaining_identity(self):
+        """
+        GIVEN the backup recovery fixtures used by this case.
+        WHEN store.put() runs.
+        THEN verify_key(manager, key['private_key'])['verified'] is true and
+          store.get('state')['key_verified'] is true.
+        """
         import shutil
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -36,6 +36,11 @@ class GatewayAuthServiceTests(unittest.TestCase):
         )
 
     def test_development_uses_oidc_verifier(self) -> None:
+        """
+        GIVEN the gateway auth service case configured with opener and connection.
+        WHEN self.service(opener=opener).authorize() runs.
+        THEN development uses OIDC verifier.
+        """
         opener = MagicMock(return_value=_Response())
         connection = MagicMock()
         cursor = MagicMock()
@@ -49,6 +54,12 @@ class GatewayAuthServiceTests(unittest.TestCase):
         opener.assert_called_once()
 
     def test_production_never_bypasses_the_oidc_verifier(self) -> None:
+        """
+        GIVEN the gateway auth service case configured with opener.
+        WHEN authorize() runs.
+        THEN request.full_url equals 'http://oauth2-proxy/oauth2/auth' and
+          request.get_header() equals 'session=value'.
+        """
         opener = MagicMock(return_value=_Response())
         result = self.service(environment="production", opener=opener).authorize(
             "shared", {"cookie": "session=value", "x-forwarded-uri": "/"}
@@ -61,6 +72,11 @@ class GatewayAuthServiceTests(unittest.TestCase):
         self.assertNotIn("x-auth-request-user", result.headers)
 
     def test_unknown_policy_is_denied_even_in_no_auth_mode(self) -> None:
+        """
+        GIVEN the gateway auth service fixtures used by this case.
+        WHEN self.service().authorize() runs.
+        THEN unknown policy is denied even in no auth mode.
+        """
         result = self.service().authorize("unknown", {})
 
         self.assertEqual(result.status_code, 403)

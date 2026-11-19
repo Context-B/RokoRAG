@@ -72,6 +72,11 @@ class RequiredFormatAcceptanceTests(unittest.TestCase):
                     pass
 
     def test_required_formats_through_all_configured_routes(self) -> None:
+        """
+        GIVEN the required formats fixtures used by this case.
+        WHEN self._wait_for_persistence() runs.
+        THEN required formats through all configured routes.
+        """
         self.__class__.submitted_paths = []
         for route_type, profile in self.profiles.items():
             self._activate_profile(profile["profile_name"])
