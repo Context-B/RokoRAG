@@ -8,7 +8,7 @@ import sys
 import time
 from uuid import uuid4
 
-from console.services.identity_bootstrap_service import KeycloakAdminClient
+from console.services.identity_bootstrap_service import IdentityBootstrapService
 from shared.keycloak_audit import connect, diagnostics, USER_EVENTS, SOURCE_SQL
 
 
@@ -23,8 +23,7 @@ def verify(*, require_delivery=True, timeout=120):
     try:
         if require_delivery and not os.environ.get('DATABASE_URL'):
             raise ValueError('Missing database configuration')
-        admin = KeycloakAdminClient(os.environ.get('KEYCLOAK_URL', 'http://keycloak:8080'),
-            os.environ['KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME'], os.environ['KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD'])
+        admin = IdentityBootstrapService.from_environment().keycloak
         stage = 'authentication'
         admin._token()
         stage = 'policy'

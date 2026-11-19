@@ -90,6 +90,10 @@ class DeploymentWorkflow:
             Step('providers', self.providers, changed, mutates=True),
             Step('consumers', self.consumers, changed, mutates=True),
             Step('services', self.services, changed, mutates=True),
+            Step('identity maintenance', self.identity_maintenance,
+                 lambda: when(None if self.request.operation == 'plan' else True), mutates=True,
+                 remedy='Run scripts/deploy.py identity-recovery --status on the deployment host. '
+                        'Human sign-in is unaffected; automated identity setup, policy and recovery need host access.'),
             Step('verification', self.verification,
                  lambda: when(None if self.request.operation == 'plan' else True)),
             Step('administrator account', self.administrator_account, mutates=True),
@@ -184,7 +188,8 @@ class DeploymentWorkflow:
         print(f'{self.request.operation}: {descriptions[self.request.operation]}\n', flush=True)
         print(f"Application environment: {self.choices.config['settings'].get('APP_ENV', 'unspecified')} (selected by settings.APP_ENV).", flush=True)
         print('MCP search service: ' + ('enabled (internal port 8025)' if self.choices.config['settings'].get('MCP_ENABLED') == 'true' else 'disabled'), flush=True)
-        print('Database encryption: unique installation keyring stored in Native. Replacement backups are not yet implemented.', flush=True)
+        print('Database encryption uses a unique installation keyring stored in Native.', flush=True)
+        print('Encrypted backup exports and in-place restore are available. Recovery on a replacement installation is deferred.', flush=True)
         print(f"Docker connection: {self.ops.docker_target_label(self.choices.config)} | Application Stack name: {self.choices.config['stack']}", flush=True)
         print(f"Native Service connection: {('enabled' if self.choices.config['native_agent'] else 'disabled')} | Logs and monitoring (SigNoz): {('enabled' if self.choices.config['observability'] else 'disabled')}\n", flush=True)
         if self.saved.exists():
@@ -225,7 +230,6 @@ class DeploymentWorkflow:
             print(self.docker.run('stack', 'services', self.choices.config['stack']))
             if self.choices.config['completed_jobs']:
                 print('Completed one-shot jobs (0 running replicas expected): ' + ', '.join(sorted(self.choices.config['completed_jobs'])))
-            print('Replacement backups are not yet implemented.', flush=True)
             return 0
 
     def processing_choices(self):
@@ -443,9 +447,15 @@ class DeploymentWorkflow:
             manager.save('job', {'state': 'active', 'message': 'HTTPS is active.',
                                 'revision': self.choices.config['ingress']['revision']})
 
+    def identity_maintenance(self):
+        from scripts.deployment.identity_maintenance import initialize
+        initialize(self.docker, self.choices.config)
+
     def administrator_account(self):
         from scripts.setup.administrator import ensure_administrator
         ensure_administrator(self.docker, self.choices.config, unattended=self.request.yes)
+        from scripts.deployment.identity_maintenance import install_timer
+        install_timer(self.choices.config, self.request.config)
 
     def record_and_cleanup(self):
         document = json.loads(self.request.config.read_text(encoding='utf-8'))
@@ -465,5 +475,4 @@ class DeploymentWorkflow:
             print(f"Swarm deployment ready in {time.monotonic() - self.started:.1f}s: {self.choices.config['settings'].get('CONSOLE_PUBLIC_URL', '')}")
         else:
             print(f'No changes; no services restarted ({time.monotonic() - self.started:.1f}s)')
-        print('Replacement backups are not yet implemented.', flush=True)
         return 0

@@ -333,15 +333,18 @@ class Manager:
         self.verify(profile)
 
     def reconcile_identity(self, docker):
-        # Execute fixed code in the Console, where the existing Keycloak admin
-        # credentials already live. Never extract secrets into the host process.
+        # Run fixed code in a short-lived host maintenance container; Console
+        # holds no Keycloak administrator credential.
         ids = docker.run('ps', '-q', '--filter', 'label=com.docker.swarm.service.name=' + self.config['stack'] + '_console').split()
         if len(ids) != 1:
             raise ValueError('Console is not ready for identity callback reconciliation.')
-        # docker exec does not inherit secrets expanded by the main process's
-        # entrypoint. Load mounted secrets for this process as well.
-        output = docker.run('exec', ids[0], '/usr/local/bin/rokorag-secret-entrypoint',
-                            '/app/.venv/bin/python', '-m', 'console.services.ingress_identity', check=False)
+        from scripts.deployment.identity_maintenance import call
+        try:
+            output = json.dumps(call(docker, self.config, 'ingress'))
+        except ValueError as error:
+            # The maintenance job reports only a fixed stage, never provider output.
+            stage = getattr(error, 'stage', None)
+            output = json.dumps({'status': 'error', 'stage': stage} if isinstance(stage, str) else {})
         try:
             result = json.loads(output)
         except (ValueError, TypeError):

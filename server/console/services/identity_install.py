@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
-"""Private server-setup entry point. Credentials arrive only on standard input."""
+"""Server-setup provisioning. Invoked in-process by the host maintenance job.
+
+Credentials arrive only on standard input to that job; this module never reads a
+mounted administrator secret itself.
+"""
 import json
 import os
 import sys

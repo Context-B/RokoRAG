@@ -72,6 +72,7 @@ class LoginResult:
     session_token: str
     csrf_token: str
     return_to: str
+    fresh_authentication: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +82,7 @@ class VerifiedLogin:
     return_to: str
     refresh_token: str = ""
     authorization_expires_at: float = 0
+    fresh_authentication: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,7 +353,7 @@ class OidcAuthService:
         verified = self.verify_login(transaction_token, state, code)
         principal = replace(verified.principal, audit_session_id=str(uuid4()))
         session_token, csrf_token = self.repository.create_session(principal, verified.refresh_token, verified.authorization_expires_at)
-        return LoginResult(principal, session_token, csrf_token, verified.return_to)
+        return LoginResult(principal, session_token, csrf_token, verified.return_to, verified.fresh_authentication)
 
     def verify_login(self, transaction_token: str, state: str, code: str) -> VerifiedLogin:
         """Consume and validate login without creating an administrator session."""
@@ -371,6 +373,9 @@ class OidcAuthService:
         if not id_token:
             raise OidcAuthError("Keycloak did not return an ID token.")
         claims = self._verify_id_token(id_token, transaction.nonce)
+        auth_time = claims.get('auth_time')
+        fresh = (type(auth_time) is int and transaction.started_at > 0
+                 and transaction.started_at - 5 <= auth_time <= time.time() + 5)
         if transaction.require_fresh:
             authenticated_at = claims.get('auth_time')
             if (type(authenticated_at) is not int or transaction.started_at <= 0
@@ -397,7 +402,7 @@ class OidcAuthService:
         if self.client_id == CONSOLE_CLIENT_ID and not refresh_token:
             raise OidcAuthError('Keycloak did not return session refresh credentials.')
         return VerifiedLogin(principal, transaction.return_to, refresh_token,
-                             min(float(claims['exp']), time.time() + AUTHORIZATION_MAX_AGE))
+                             min(float(claims['exp']), time.time() + AUTHORIZATION_MAX_AGE), fresh)
 
     def authenticate(self, session_token: str) -> Principal | None:
         return self.repository.get_principal(session_token, self._refresh)

@@ -18,11 +18,31 @@ def recovery_command(argv=None):
     parser = argparse.ArgumentParser(description='Repair Advanced identity sign-in without a browser login.')
     parser.add_argument('--config', type=Path, default=ops.WSL_CONFIG if ops.WSL_CONFIG.exists() else ops.DEFAULT_CONFIG)
     parser.add_argument('--offline', action='store_true', help='Stop Keycloak temporarily and bootstrap temporary recovery access.')
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument('--rotate', action='store_true', help='Rotate the host maintenance credential.')
+    actions.add_argument('--revoke', action='store_true', help='Revoke host maintenance access; offline recovery restores it.')
+    actions.add_argument('--status', action='store_true', help='Show lifecycle status without credentials.')
+    actions.add_argument('--retire-pending', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     config = ops.load_configuration(args.config)
     docker = ops.Docker(config)
+    from scripts.deployment.identity_maintenance import command, call
+    action = next((name for name in ('rotate', 'revoke', 'status') if getattr(args, name)), None)
+    if args.retire_pending:
+        action = 'retire'
+    if action:
+        if action in {'rotate', 'revoke'} and input('Confirm identity maintenance ' + action + '? Type yes: ').strip() != 'yes':
+            return 1
+        command(docker, config, action, args.config)
+        return 0
     if input('Repair Advanced identity sign-in' + (' with temporary sign-in downtime' if args.offline else '') + '? Type yes: ').strip() != 'yes':
         return 1
+    if not args.offline:
+        result = call(docker, config, 'recover-advanced')
+        if result != {'status': 'advanced_repaired'}:
+            raise ValueError('Identity repair failed; use offline host recovery.')
+        print('Advanced identity sign-in repaired.')
+        return 0
     service_name = config['stack'] + '_keycloak'
     recovery_id = 'rokorag-recovery-' + secrets.token_hex(8)
     recovery_secret = secrets.token_urlsafe(40)
@@ -85,8 +105,8 @@ def recovery_command(argv=None):
                                 '--filter', 'status=running', '--format', '{{.ID}}').split()
         if len(containers) != 1:
             raise ValueError('Run recovery on the Docker node with the Console container.')
-        result = json.loads(docker.run('exec', '-i', containers[0], '/usr/local/bin/rokorag-secret-entrypoint',
-            '/app/.venv/bin/python', '-m', 'console.services.identity_install', 'recover-advanced', input=json.dumps(values)))
+        from scripts.deployment.identity_maintenance import recover
+        result = recover(docker, config, values)
         if result != {'status': 'advanced_repaired'}:
             raise ValueError('Identity repair failed. If setup credentials are unavailable, retry with --offline. '
                              'A failed offline repair may leave temporary client ' + recovery_id + '; remove it after restoring access.')
@@ -124,10 +144,8 @@ def ensure_administrator(docker, config, *, unattended=False, read=None, passwor
 
     def exchange(action, values=None):
         try:
-            result = json.loads(docker.run('exec', '-i', containers[0], '/usr/local/bin/rokorag-secret-entrypoint',
-                '/app/.venv/bin/python', '-m',
-                'console.services.identity_install', action,
-                input=json.dumps(values) if values is not None else ''))
+            from scripts.deployment.identity_maintenance import call
+            result = call(docker, config, action, values)
             status = result['status']
         except (ValueError, KeyError, TypeError):
             raise ValueError('Unable to verify administrator setup. Check Keycloak and database availability, then rerun setup.') from None

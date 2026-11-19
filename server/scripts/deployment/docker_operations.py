@@ -380,6 +380,14 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
     except ValueError as error:
         raise DeploymentError(f'deployment/docling.toml: {error}') from None
     stack = interpolate(json.loads(TEMPLATE.read_text(encoding='utf-8')), config['settings'])
+    from scripts.deployment.identity_maintenance import directory, read
+    identity_state = read(directory(config))
+    # Console never receives administrator credentials, including during setup.
+    for key in ('KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME', 'KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD'):
+        stack['services']['console']['environment'].pop(key, None)
+    if identity_state.get('account_deleted') or identity_state.get('retired'):
+        for key in ('KC_BOOTSTRAP_ADMIN_USERNAME', 'KC_BOOTSTRAP_ADMIN_PASSWORD'):
+            stack['services']['keycloak']['environment'].pop(key, None)
     # The replacement backup workflow is not implemented yet.
     stack['services'].pop('databasus', None)
     stack['volumes'].pop('databasus_data', None)
@@ -966,14 +974,12 @@ def verify_keycloak_audit(docker: Docker, config: dict) -> None:
     if not ids:
         raise DeploymentError('Console is not running; Keycloak audit settings cannot be verified.')
     try:
-        # docker exec does not inherit secrets expanded in the main process.
-        args = ['exec', ids[0], '/usr/local/bin/rokorag-secret-entrypoint',
-                '/app/.venv/bin/python', '-m', 'console.services.keycloak_audit_setup']
-        if not config['native_agent']:
-            args.append('--local-only')
-        result = json.loads(docker.run(*args, check=False))
-    except (DeploymentError, ValueError):
-        result = {}
+        # The maintenance job carries the host credential; Console has none.
+        from scripts.deployment.identity_maintenance import call
+        result = call(docker, config, 'audit', {'require_delivery': bool(config['native_agent'])})
+    except (DeploymentError, ValueError) as error:
+        stage = getattr(error, 'stage', None)
+        result = {'stage': stage} if isinstance(stage, str) else {}
     if result == {'status': 'OK'}:
         return
     # Only display our fixed messages, never arbitrary container output.

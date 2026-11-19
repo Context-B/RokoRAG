@@ -288,7 +288,9 @@ def verify_mounted_secrets(command, network, image):
     ('password-secret', 'Cannot run'),
     ('[]', 'Cannot run'),
 ])
-def test_setup_reports_only_safe_failure_stages(output, expected):
+def test_setup_reports_only_safe_failure_stages(output, expected, monkeypatch):
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.initialize', lambda *args: None)
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.call', lambda *args: json.loads(output))
     from unittest.mock import Mock
     from scripts.deployment.docker_operations import verify_keycloak_audit, DeploymentError
     docker = Mock()

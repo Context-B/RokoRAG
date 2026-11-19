@@ -33,14 +33,19 @@ class _Repository:
         self.state = replace(self.state, initial_identity_subject=subject,
                              identity_admin_granted_at=datetime.now(timezone.utc))
 
+    def record_selected_administrator(self, subject):
+        self.state = replace(self.state, initial_identity_subject=subject)
+
+    def record_verified_login(self, subject):
+        self.verified_logins = getattr(self, 'verified_logins', []) + [subject]
+
     def complete_after_verified_administrator(self) -> IdentityBootstrapState:
         if self.state.status not in {"awaiting_login_verification", "complete"}:
             raise IdentityBootstrapError(
                 "Identity setup is not waiting for administrator verification."
             )
-        self.state = IdentityBootstrapState(
-            status="complete", identity_mode=self.state.identity_mode
-        )
+        # The real repository updates status only and preserves the recorded subject.
+        self.state = replace(self.state, status="complete")
         return self.state
 
     def save(self, **values: object) -> IdentityBootstrapState:
@@ -177,6 +182,9 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
 
         self.assertEqual(state.status, "complete")
         self.assertEqual(state.identity_mode, "local")
+        # Console records the selection only; the privileged grant happens on the host.
+        self.assertEqual(state.initial_identity_subject, 'initial-user-id')
+        self.assertIsNone(state.identity_admin_granted_at)
 
     def test_enterprise_setup_records_only_non_secret_mapping_metadata(self) -> None:
         service, repository, keycloak = self.service()

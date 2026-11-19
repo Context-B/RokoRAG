@@ -6,6 +6,8 @@ from urllib.request import Request as UrlRequest, urlopen
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+import psycopg
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.responses import HTMLResponse, RedirectResponse
@@ -49,6 +51,20 @@ def verify_public_issuer(public):
     if (not isinstance(discovery, dict) or discovery.get('issuer') != issuer
             or discovery.get('authorization_endpoint') != issuer + '/protocol/openid-connect/auth'):
         raise PersonalRoutingError('Keycloak advertised a different sign-in address. Redeploy the current server release and check the identity proxy configuration.')
+
+
+def provisioned_personal_client(provider, origin):
+    """The deployment host owns these Keycloak clients; Console only matches them."""
+    try:
+        with psycopg.connect(os.environ['DATABASE_URL']) as connection:
+            row = connection.execute('SELECT origin FROM admin.identity_personal_client WHERE provider=%s',
+                                     (provider,)).fetchone()
+    except psycopg.Error:
+        raise PersonalRoutingError('Personal sign-in provisioning state is unavailable. Check the database.') from None
+    if not row or row[0] != origin:
+        raise PersonalRoutingError('Personal sign-in is not provisioned for this connection address. '
+                                   'Rerun server setup on the deployment host.')
+    return 'rokorag-personal-' + provider
 
 
 def remote_login_status(provider):
@@ -147,7 +163,7 @@ def authorization_service(provider, origin):
     public = origin + '/identity'
     if provider != 'direct':
         verify_public_issuer(public)
-    client_id = bootstrap.keycloak.provision_personal_client(provider, origin, secret)
+    client_id = provisioned_personal_client(provider, origin)
     repository = PersonalLoginRepository(os.environ['DATABASE_URL'], client_id=client_id,
         issuer=child_url(public, 'realms/rokorag'), callback_uri=origin + '/personal/callback')
     oidc = OidcAuthService(repository, keycloak_internal_url=os.environ.get('KEYCLOAK_URL', 'http://keycloak:8080'),

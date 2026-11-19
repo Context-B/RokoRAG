@@ -206,6 +206,45 @@ def run():
             tokens, prompts = login(browser, 'master', 'advanced-probe')
             assert access(tokens['access_token']) == 403
             emit('explicit_revocation', refresh_status=refreshed.status_code, new_login_admin_status=403)
+        from console.services.identity_maintenance import (configure_policy, create_client,
+                                                           effective_roles, management_clients,
+                                                           verify_scope)
+        from uuid import uuid4
+        maintenance = {'client_id': 'rokorag-host-maintenance-' + uuid4().hex,
+                       'client_secret': secrets.token_urlsafe(40)}
+        provisioner.configure_identity_administration()
+        create_client(provisioner, maintenance)
+        machine = KeycloakAdminClient(base, '', '', **maintenance)
+        _, found = machine._request('GET', '/admin/realms/master/clients?clientId=' +
+                                    maintenance['client_id'], expected={200})
+        _, account = machine._request('GET', '/admin/realms/master/clients/' + found[0]['id'] +
+                                      '/service-account-user', expected={200})
+        for realm, management in management_clients(machine).items():
+            assert 'impersonation' not in effective_roles(machine, account['id'], management), realm
+        verify_scope(machine)  # Realm creation and self-impersonation must be refused.
+        machine.configure_audit_history()
+        machine.configure_identity_administration()
+        machine.grant_identity_administrator(source['id'])
+        configure_policy(machine, require_totp=True)
+        configure_policy(machine, require_totp=True)
+        for realm in ('master', 'rokorag'):
+            assert 'length(14)' in admin('GET', realm)['passwordPolicy']
+            assert admin('GET', realm)['browserFlow'] == 'rokorag-local-mfa'
+        # Password policy is enforced by Keycloak, not just the installer.
+        short = client.put(base + '/admin/realms/rokorag/users/' + source['id'] + '/reset-password',
+            headers={'Authorization': 'Bearer ' + machine._token()},
+            json={'type': 'password', 'value': 'too-short', 'temporary': False})
+        assert short.status_code == 400
+        from console.services.identity_maintenance import configure_realm_hardening
+        assert sorted(configure_realm_hardening(machine)) == ['master', 'rokorag']
+        assert configure_realm_hardening(machine) == []  # Applied once.
+        for realm in ('master', 'rokorag'):
+            hardened = admin('GET', realm)
+            assert hardened['bruteForceProtected'] and not hardened['permanentLockout']
+            assert hardened['ssoSessionIdleTimeout'] == 1800 and hardened['ssoSessionMaxLifespan'] == 43200
+        emit('maintenance_permissions', verified=True, password_policy=True,
+             realm_creation_refused=True, impersonation_withheld=True,
+             brute_force=True, session_limits=True)
         # Break the broker, then exercise the documented offline bootstrap path.
         provider_path = 'master/identity-provider/instances/rokorag-administrators'
         admin('PUT', provider_path, {**admin('GET', provider_path), 'enabled': False})

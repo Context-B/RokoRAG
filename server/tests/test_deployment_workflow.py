@@ -101,6 +101,8 @@ class DeploymentPaths(unittest.TestCase):
             setattr(self.ops, name, Mock(side_effect=lambda *a, _name=name, **kw: self.events.append((_name, a))))
         for target, effect in (
             ('scripts.setup.administrator.ensure_administrator', lambda *args, **kwargs: None),
+            ('scripts.deployment.identity_maintenance.initialize', lambda *args: None),
+            ('scripts.deployment.identity_maintenance.install_timer', lambda *args: None),
             ('scripts.deployment.ingress_service.install', lambda *args: None),
             ('scripts.deployment.backup_service.install', lambda *args: None),
             ('scripts.deployment.export_service.install', lambda *args: None),

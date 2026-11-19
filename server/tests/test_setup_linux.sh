@@ -32,6 +32,7 @@ grep -q 'usermod -aG docker wsl-user' "$SETUP_TEST_LOG"
 
 mkdir -p "$fixture/scripts/setup" "$fixture/deployment/swarm/bin/linux-amd64" "$fixture/.venv/bin"
 cp "$root/scripts/setup/unix-common.sh" "$fixture/scripts/setup/"
+echo 'check_install_space() { :; }' > "$fixture/scripts/setup/disk-space.sh"
 touch "$fixture/.release-bundle" "$fixture/release-manifest.json" "$fixture/deployment/swarm/bin/linux-amd64/secret-entrypoint"
 cat > "$fixture/scripts/setup/linux-engine.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -43,6 +44,9 @@ cat > "$fixture/.venv/bin/python" <<'EOF'
 [[ $EUID == 0 ]]
 printf 'python %s\n' "$*" >> "$SETUP_TEST_LOG"
 if [[ $1 == -c && $2 == *settings_path* ]]; then echo "$SETUP_TEST_STATE/settings.json"; fi
+if [[ ${2:-} == scripts.setup.maintenance_runtime ]]; then printf '%s\n' "${!#}"; fi
+if [[ $1 == scripts/deploy.py ]]; then exit "${SETUP_TEST_DEPLOY_EXIT:-0}"; fi
+if [[ ${2:-} == scripts.setup.verify_console ]]; then exit "${SETUP_TEST_VERIFY_EXIT:-0}"; fi
 EOF
 chmod +x "$fixture/.venv/bin/python"
 export SETUP_TEST_STATE="$fixture/state"
@@ -65,4 +69,14 @@ grep -q 'scripts.deploy\|scripts/deploy.py install' "$SETUP_TEST_LOG"
 grep -q -- '--pairing-token /path with spaces/token' "$SETUP_TEST_LOG"
 [[ $(stat -c '%u:%g:%a' "$SETUP_TEST_STATE") == 0:0:700 ]]
 ! grep -q wrong "$SETUP_TEST_LOG"
+export SETUP_TEST_DEPLOY_EXIT=7
+result=0
+( setup_main debian -- --yes ) > "$fixture/output" 2>&1 || result=$?
+[[ $result == 7 ]]
+! grep -q 'setup complete' "$fixture/output"
+export SETUP_TEST_DEPLOY_EXIT=0 SETUP_TEST_VERIFY_EXIT=8
+result=0
+( setup_main debian -- --yes ) > "$fixture/output" 2>&1 || result=$?
+[[ $result == 8 ]]
+! grep -q 'setup complete' "$fixture/output"
 echo 'Mocked Linux setup tests passed.'

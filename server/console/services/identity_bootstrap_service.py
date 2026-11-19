@@ -192,6 +192,31 @@ class IdentityBootstrapRepository:
         except psycopg.Error as error:
             raise IdentityBootstrapError('Unable to record the initial Identity administrator grant; rerun setup.') from error
 
+    def record_selected_administrator(self, subject: str) -> None:
+        """Persist the chosen subject. The privileged grant happens on the host."""
+        try:
+            with psycopg.connect(self.database_url) as connection:
+                connection.execute('SELECT pg_advisory_xact_lock(8675309002)')
+                connection.execute(
+                    'UPDATE admin.identity_bootstrap SET initial_identity_subject=%s '
+                    'WHERE singleton AND (initial_identity_subject IS NULL OR initial_identity_subject=%s)',
+                    (subject, subject))
+        except psycopg.Error as error:
+            raise IdentityBootstrapError('Unable to record the initial Identity administrator.') from error
+
+    def record_verified_login(self, subject: str) -> None:
+        """Mark bootstrap-retirement eligibility for a freshly verified sign-in."""
+        try:
+            with psycopg.connect(self.database_url) as connection:
+                connection.execute(
+                    'INSERT INTO admin.identity_retirement_login(singleton, subject, verified_at) '
+                    'SELECT true, %s, now() FROM admin.identity_bootstrap '
+                    'WHERE singleton AND initial_identity_subject=%s '
+                    'ON CONFLICT(singleton) DO UPDATE SET subject=excluded.subject, verified_at=excluded.verified_at',
+                    (subject, subject))
+        except psycopg.Error as error:
+            raise IdentityBootstrapError('Bootstrap retirement eligibility could not be recorded.') from error
+
     def complete_after_verified_administrator(self) -> IdentityBootstrapState:
         try:
             with psycopg.connect(self.database_url) as connection:
@@ -230,10 +255,14 @@ class KeycloakAdminClient:
         *,
         opener: Callable[..., Any] = urlopen,
         timeout_seconds: float = 10.0,
+        client_id: str | None = None,
+        client_secret: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.admin_username = admin_username
         self.admin_password = admin_password
+        self.client_id = client_id
+        self.client_secret = client_secret
         self.opener = opener
         self.timeout_seconds = timeout_seconds
         self._access_token: str | None = None
@@ -440,7 +469,8 @@ class KeycloakAdminClient:
         if len(admin_clients) != 1:
             raise IdentityBootstrapError('Master administration console is unavailable.')
         self._request('PUT', master + '/clients/' + admin_clients[0]['id'],
-            {'authenticationFlowBindingOverrides': {'browser': flow['id']}}, expected={204})
+            {'authenticationFlowBindingOverrides': {'browser': next(
+                (f['id'] for f in flows if f['alias'] == 'rokorag-local-mfa'), flow['id'])}}, expected={204})
 
     def identity_administrator_candidate(self, *, username=None, subject=None) -> dict:
         path = f'/admin/realms/{REALM_NAME}/users'
@@ -942,14 +972,19 @@ class KeycloakAdminClient:
     def _token(self) -> str:
         if self._access_token and time.monotonic() < self._token_expires_at:
             return self._access_token
-        body = urlencode(
-            {
+        if self.client_id:
+            credentials = {'grant_type': 'client_credentials', 'client_id': self.client_id,
+                           'client_secret': self.client_secret}
+        elif self.admin_username and self.admin_password:
+            credentials = {
                 "grant_type": "password",
                 "client_id": "admin-cli",
                 "username": self.admin_username,
                 "password": self.admin_password,
             }
-        ).encode()
+        else:
+            raise IdentityBootstrapError('Identity maintenance requires the deployment host.')
+        body = urlencode(credentials).encode()
         request = Request(
             f"{self.base_url}/realms/master/protocol/openid-connect/token",
             data=body,
@@ -1060,8 +1095,10 @@ class IdentityBootstrapService:
             IdentityBootstrapRepository(os.environ["DATABASE_URL"]),
             KeycloakAdminClient(
                 os.environ.get("KEYCLOAK_URL", "http://keycloak:8080"),
-                os.environ["KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME"],
-                os.environ["KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD"],
+                os.environ.get("KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME", ""),
+                os.environ.get("KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD", ""),
+                client_id=os.environ.get('ROKORAG_MAINTENANCE_CLIENT_ID'),
+                client_secret=os.environ.get('ROKORAG_MAINTENANCE_CLIENT_SECRET'),
             ),
             environment=os.environ.get("APP_ENV", "development"),
             console_public_url=from_environment("CONSOLE_PUBLIC_URL"),
@@ -1077,9 +1114,17 @@ class IdentityBootstrapService:
 
     def complete_after_verified_administrator(self, subject: str) -> IdentityBootstrapState:
         state = self.get_state()
-        if state.status == 'awaiting_login_verification' and state.identity_admin_auto_assign:
-            self.repository.grant_initial_identity_administrator(self.keycloak, subject)
+        if state.initial_identity_subject and state.initial_identity_subject != subject:
+            raise IdentityBootstrapError('Sign in with the selected initial administrator.')
+        if state.status == 'awaiting_login_verification':
+            # Console holds no Keycloak access, so it can only record the selected
+            # subject; the host maintenance job performs the actual role grant.
+            self.repository.record_selected_administrator(subject)
         return self.repository.complete_after_verified_administrator()
+
+    def record_verified_login(self, subject: str) -> None:
+        """Mark retirement eligibility. Never blocks or fails a verified sign-in."""
+        self.repository.record_verified_login(subject)
 
     def recover_empty_local(self, values: LocalIdentityInput) -> IdentityBootstrapState:
         self._validate_local(values)

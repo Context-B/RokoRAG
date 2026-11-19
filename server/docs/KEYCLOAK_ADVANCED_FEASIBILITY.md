@@ -60,8 +60,10 @@ creation of independent grants.
 
 Targeted regression coverage includes navigation, bootstrap, administration,
 host recovery, personal identity proxy, and connection identity routing. Master
-and admin paths remain excluded from the MCP/tunnel proxy. Runtime bootstrap
-credential replacement remains separate IDP-2 work.
+and admin paths remain excluded from the MCP/tunnel proxy. The permanent
+bootstrap credential is retired after a verified human sign-in and replaced by
+a host-held maintenance credential; see [administrator sign-in](IDENTITY_SETUP.md).
+
 
 ## References
 

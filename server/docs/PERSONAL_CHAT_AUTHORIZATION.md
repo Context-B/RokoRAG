@@ -29,6 +29,12 @@ assignments are managed in Keycloak. Removing that role is not silently undone b
 later logins. The role allows granting service-account document access; it does
 not select a different file identity.
 
+The Personal sign-in clients in Keycloak are provisioned by the deployment host,
+not by Console. After changing a connection's address in Console, rerun server
+setup on the host before that connection can sign in again; Console reports this
+instead of silently using a stale callback address. See
+[administrator sign-in](IDENTITY_SETUP.md).
+
 New connector authorization requires fresh authentication. Queries and refresh-token
 exchanges do not. Switching browsers in Claude or ChatGPT does not require
 reauthorizing an established connector stored by that provider.

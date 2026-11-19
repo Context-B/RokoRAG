@@ -1,6 +1,7 @@
 """Permission boundaries and durable initial grants against the packaged Keycloak."""
 import base64
 import hashlib
+import json
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -16,10 +17,21 @@ from console.services.identity_bootstrap_service import (
     PIPELINE_ADMIN_ROLE, IDENTITY_ADMIN_ROLE, IdentityBootstrapRepository, IdentityBootstrapService,
     IdentityBootstrapError, KeycloakAdminClient, LocalIdentityInput,
 )
+from console.services.identity_maintenance import grant_pending_identity_administrator
 from console.services.identity_install import provision
 from console.services.navigation_service import NavigationService
 from console.services.oidc_auth_service import Principal, OidcSessionRepository
 from scripts.setup.administrator import ensure_administrator
+
+
+# Applied in order by the live acceptance tests. 010 is created by the shared
+# live_keycloak fixture, so it is deliberately absent here.
+ADMIN_MIGRATIONS = ('002_identity_bootstrap.sql', '003_identity_setup_claim.sql', '004_console_oidc_sessions.sql',
+                    '005_authenticated_setup.sql', '006_server_identity_setup.sql', '007_personal_authorization.sql',
+                    '009_audit_session_identity.sql',
+                    '011_identity_administration.sql', '012_application_roles.sql',
+                    '013_local_identity_recovery.sql', '014_identity_retirement.sql',
+                    '015_personal_client_provisioning.sql')
 
 
 def test_live_empty_realm_recovery_and_interrupted_grant(live_keycloak):
@@ -28,10 +40,7 @@ def test_live_empty_realm_recovery_and_interrupted_grant(live_keycloak):
     admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
     migrations = Path(__file__).parents[1] / 'deployment/sql/migrations/admin'
     with psycopg.connect(dsn, autocommit=True) as connection:
-        for migration in ('002_identity_bootstrap.sql', '003_identity_setup_claim.sql', '004_console_oidc_sessions.sql',
-                          '005_authenticated_setup.sql', '006_server_identity_setup.sql', '007_personal_authorization.sql',
-                          '009_audit_session_identity.sql', '011_identity_administration.sql', '012_application_roles.sql',
-                          '013_local_identity_recovery.sql'):
+        for migration in ADMIN_MIGRATIONS:
             connection.execute((migrations / migration).read_text().split('-- migrate:down')[0])
         connection.execute("INSERT INTO admin.identity_bootstrap(singleton,status,identity_mode,completed_at, "
                            "initial_identity_subject,identity_admin_granted_at) VALUES(true,'complete','local',now(),%s,now())",
@@ -143,7 +152,9 @@ def test_roles_are_independent_and_identity_link_is_not_public(monkeypatch):
             assert links['keycloak-advanced'].url == 'https://example.test/identity/admin/master/console/#/master'
 
 
-def test_upgrade_selects_verified_subject_without_password(capsys):
+def test_upgrade_selects_verified_subject_without_password(capsys, monkeypatch):
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.call',
+        lambda docker, config, action, values=None: json.loads(docker.run('maintenance', action, input=json.dumps(values or {}))))
     import json
     docker = Mock()
     docker.run.side_effect = ['container', json.dumps({'status': 'identity_admin_selection_required'}),
@@ -156,7 +167,9 @@ def test_upgrade_selects_verified_subject_without_password(capsys):
     assert 'chosen-id' in capsys.readouterr().out
 
 
-def test_unattended_upgrade_requires_selection():
+def test_unattended_upgrade_requires_selection(monkeypatch):
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.call',
+        lambda docker, config, action, values=None: json.loads(docker.run('maintenance', action, input=json.dumps(values or {}))))
     docker = Mock()
     docker.run.side_effect = ['container', '{"status":"identity_admin_selection_required"}']
     with pytest.raises(ValueError, match='one-time account selection'):
@@ -284,10 +297,7 @@ def test_live_identity_permissions_sso_upgrade_and_retry(live_keycloak):
 
     migrations = Path(__file__).parents[1] / 'deployment/sql/migrations/admin'
     with psycopg.connect(dsn, autocommit=True) as connection:
-        for migration in ('002_identity_bootstrap.sql', '003_identity_setup_claim.sql', '004_console_oidc_sessions.sql',
-                          '005_authenticated_setup.sql', '006_server_identity_setup.sql', '007_personal_authorization.sql',
-                          '009_audit_session_identity.sql', '011_identity_administration.sql', '012_application_roles.sql',
-                          '013_local_identity_recovery.sql'):
+        for migration in ADMIN_MIGRATIONS:
             connection.execute((migrations / migration).read_text().split('-- migrate:down')[0])
         # Simulate an already installed system: no recorded original administrator.
         connection.execute("INSERT INTO admin.identity_bootstrap(singleton,status,identity_mode,completed_at) VALUES(true,'complete','local',now())")
@@ -329,8 +339,14 @@ def test_live_identity_permissions_sso_upgrade_and_retry(live_keycloak):
         issuer_url='https://enterprise.example.test', provider_alias='enterprise',
         administrator_claim='groups', administrator_claim_value='rag-admins')
     state = service.complete_after_verified_administrator(accounts['rag'])
-    assert state.initial_identity_subject == accounts['rag'] and state.identity_admin_granted_at
-    assert service.complete_after_verified_administrator(accounts['both']).initial_identity_subject == accounts['rag']
+    # Console records the selection only; the host maintenance job performs the grant.
+    assert state.initial_identity_subject == accounts['rag'] and not state.identity_admin_granted_at
+    assert grant_pending_identity_administrator(service, admin)
+    assert service.get_state().identity_admin_granted_at
+    # Repeating completion is idempotent, and a different account never re-points it.
+    assert service.complete_after_verified_administrator(accounts['rag']).initial_identity_subject == accounts['rag']
+    with pytest.raises(IdentityBootstrapError, match='selected initial administrator'):
+        service.complete_after_verified_administrator(accounts['both'])
     # The grant invalidates cached permissions; it never invents token claims.
     import time
     sessions = OidcSessionRepository(dsn)
@@ -363,10 +379,7 @@ def test_live_session_refresh_role_removal_and_disable(live_keycloak):
     admin.grant_identity_administrator(subject)
     migrations = Path(__file__).parents[1] / 'deployment/sql/migrations/admin'
     with psycopg.connect(dsn, autocommit=True) as connection:
-        for migration in ('002_identity_bootstrap.sql', '003_identity_setup_claim.sql', '004_console_oidc_sessions.sql',
-                          '005_authenticated_setup.sql', '006_server_identity_setup.sql', '007_personal_authorization.sql',
-                          '009_audit_session_identity.sql', '011_identity_administration.sql', '012_application_roles.sql',
-                          '013_local_identity_recovery.sql'):
+        for migration in ADMIN_MIGRATIONS:
             connection.execute((migrations / migration).read_text().split('-- migrate:down')[0])
     repository = OidcSessionRepository(dsn)
     auth = OidcAuthService(repository, keycloak_internal_url=base, keycloak_public_url=base,
@@ -404,3 +417,246 @@ def test_live_session_refresh_role_removal_and_disable(live_keycloak):
     expire()
     assert auth.authenticate(token) is None
     assert auth.authenticate(token) is None
+def test_live_maintenance_credential_scope_and_local_policy(live_keycloak):
+    """Host credential scope and realm policy, verified against the packaged Keycloak."""
+    import secrets
+    from urllib.parse import quote
+    from console.services.identity_maintenance import (HARDENING_VERSION, PERMISSIONS, WITHHELD,
+                                                       configure_policy, configure_realm_hardening,
+                                                       create_client, effective_roles,
+                                                       management_clients, verify_scope)
+    base, dsn, _, _ = live_keycloak
+    provisioner = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
+    provisioner.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
+    for realm in ('rokorag', 'master'):
+        provisioner._request('PUT', '/admin/realms/' + realm, {'sslRequired': 'none'}, expected={204})
+    provisioner.configure_advanced_administration('http://localhost:9999/identity', backchannel_url=base)
+
+    credential = {'client_id': 'rokorag-host-maintenance-' + uuid4().hex,
+                  'client_secret': 'isolated-' + secrets.token_urlsafe(32)}
+    create_client(provisioner, credential)
+    machine = KeycloakAdminClient(base, '', '', **credential)
+
+    _, found = machine._request('GET', '/admin/realms/master/clients?clientId=' +
+                                quote(credential['client_id'], safe=''), expected={200})
+    _, account = machine._request('GET', '/admin/realms/master/clients/' + found[0]['id'] +
+                                  '/service-account-user', expected={200})
+    for realm, client_id in management_clients(machine).items():
+        granted = effective_roles(machine, account['id'], client_id)
+        assert granted == set(PERMISSIONS), realm
+        assert not granted & set(WITHHELD), realm
+    verify_scope(machine)  # Realm creation and self-impersonation must be refused.
+
+    # A stricter operator policy is preserved rather than weakened.
+    machine._request('PUT', '/admin/realms/rokorag', {'passwordPolicy': 'length(18)'}, expected={204})
+    configure_policy(machine, require_totp=True)
+    configure_policy(machine, require_totp=True)  # The migration runs once.
+    for realm, expected in (('rokorag', 'length(18)'), ('master', 'length(14)')):
+        _, data = machine._request('GET', '/admin/realms/' + realm, expected={200})
+        assert expected in data['passwordPolicy'], (realm, data['passwordPolicy'])
+        assert data['browserFlow'] == 'rokorag-local-mfa', realm
+    _, executions = machine._request('GET', '/admin/realms/rokorag/authentication/flows/'
+                                     'rokorag-local-mfa/executions', expected={200})
+    otp = [e for e in executions if e.get('providerId') == 'auth-otp-form']
+    assert len(otp) == 1 and otp[0]['requirement'] == 'REQUIRED'
+    # Keycloak refuses to run a browser flow that demands a second factor before the
+    # password branch: every sign-in then fails with HTTP 400 and no login page.
+    # Making the conditional 2FA subflow REQUIRED reorders it to the front, so the
+    # applied flow must be checked for order, not just for requirements.
+    kinds = [e.get('providerId') for e in executions]
+    assert 'auth-username-password-form' in kinds, kinds
+    assert kinds.index('auth-username-password-form') < kinds.index('auth-otp-form'), kinds
+    password = next(e for e in executions if e.get('providerId') == 'auth-username-password-form')
+    assert password['requirement'] == 'REQUIRED'
+    parent = [e for e in executions[:executions.index(otp[0])]
+              if e.get('authenticationFlow')
+              and e.get('level', 0) == otp[0].get('level', 0) - 1][-1]
+    assert parent['requirement'] == 'REQUIRED', parent
+    # Conditions inside the second-factor branch must not be able to bypass TOTP.
+    for execution in executions[executions.index(parent) + 1:]:
+        if execution.get('level', 0) <= parent.get('level', 0):
+            break
+        if execution['id'] != otp[0]['id']:
+            assert execution['requirement'] == 'DISABLED', execution
+
+    # Brute force and explicit session limits, applied once and verified.
+    assert configure_realm_hardening(machine) == ['rokorag', 'master']
+    assert configure_realm_hardening(machine) == []
+    for realm in ('rokorag', 'master'):
+        _, data = machine._request('GET', '/admin/realms/' + realm, expected={200})
+        assert data['bruteForceProtected'] is True and data['permanentLockout'] is False
+        assert data['failureFactor'] == 10 and data['maxFailureWaitSeconds'] == 3600
+        assert data['ssoSessionIdleTimeout'] == 1800 and data['ssoSessionMaxLifespan'] == 43200
+        assert data['ssoSessionIdleTimeoutRememberMe'] == 1800
+        assert data['attributes']['rokorag.realm-hardening-version'] == HARDENING_VERSION
+
+    # Keycloak itself enforces the length, not only the installer prompt.
+    machine._request('POST', '/admin/realms/rokorag/users', {'username': 'policy-probe', 'enabled': True,
+                         'email': 'policy@example.test', 'emailVerified': True}, expected={201})
+    _, users = machine._request('GET', '/admin/realms/rokorag/users?username=policy-probe&exact=true',
+                                expected={200})
+    target = users[0]['id']
+    for value, expected in (('seventeen-chars-1', 400), ('eighteen-chars-123', 204)):
+        status, _ = machine._request('PUT', '/admin/realms/rokorag/users/' + target + '/reset-password',
+                                     {'type': 'password', 'value': value, 'temporary': False},
+                                     expected={200, 204, 400})
+        assert status == expected, (value, status)
+    machine._request('POST', '/admin/realms/master/users', {'username': 'policy-master-probe',
+                         'enabled': True, 'email': 'policy-master@example.test', 'emailVerified': True},
+                     expected={201})
+    _, users = machine._request('GET', '/admin/realms/master/users?username=policy-master-probe&exact=true',
+                                expected={200})
+    assert users, 'master probe user was not created'
+    for value, expected in (('thirteen-char', 400), ('fourteen-chars', 204)):
+        status, _ = machine._request('PUT', '/admin/realms/master/users/' + users[0]['id'] + '/reset-password',
+                                     {'type': 'password', 'value': value, 'temporary': False},
+                                     expected={200, 204, 400})
+        assert status == expected, (value, status)
+
+
+def retirement_setup(live_keycloak, monkeypatch, operational_username):
+    """Real Keycloak + PostgreSQL state for one retirement attempt."""
+    import time
+    from console.services import identity_maintenance as host_identity
+    base, dsn, _, _ = live_keycloak
+    admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
+    admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
+    for realm in ('rokorag', 'master'):
+        admin._request('PUT', '/admin/realms/' + realm, {'sslRequired': 'none'}, expected={204})
+    admin.configure_advanced_administration('http://localhost:9999/identity', backchannel_url=base)
+    # The retire action runs as the host maintenance credential, exactly as in production.
+    import secrets
+    from console.services.identity_maintenance import create_client
+    credential = {'client_id': 'rokorag-host-maintenance-' + uuid4().hex,
+                  'client_secret': 'isolated-' + secrets.token_urlsafe(32)}
+    create_client(admin, credential)
+    migrations = Path(__file__).parents[1] / 'deployment/sql/migrations/admin'
+    # The selected human administrator must be a real, enabled realm account.
+    admin._request('POST', '/admin/realms/rokorag/users', {'username': 'retire-human', 'enabled': True,
+                         'email': 'retire@example.test', 'emailVerified': True}, expected={201})
+    _, humans = admin._request('GET', '/admin/realms/rokorag/users?username=retire-human&exact=true',
+                               expected={200})
+    subject = humans[0]['id']
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        for migration in ADMIN_MIGRATIONS:
+            connection.execute((migrations / migration).read_text().split('-- migrate:down')[0])
+        connection.execute("INSERT INTO admin.identity_bootstrap(singleton,status,identity_mode,completed_at,"
+                           "issuer_url,provider_alias,administrator_claim,administrator_claim_value,"
+                           "initial_identity_subject,identity_admin_granted_at) "
+                           "VALUES(true,'complete','enterprise_oidc',now(),'https://enterprise.example.test',"
+                           "'enterprise','groups','rag-admins',%s,now())", (subject,))
+        assert IdentityBootstrapRepository(dsn).get().initial_identity_subject == subject
+    # A throwaway master account stands in for the installer bootstrap user.
+    admin._request('POST', '/admin/realms/master/users', {'username': operational_username, 'enabled': True,
+                         'email': operational_username + '@example.test', 'emailVerified': True,
+                         'credentials': [{'type': 'password', 'value': 'operational-password-1',
+                                          'temporary': False}]}, expected={201})
+    _, found = admin._request('GET', '/admin/realms/master/users?username=' + operational_username +
+                              '&exact=true', expected={200})
+    for name, value in (('DATABASE_URL', dsn), ('KEYCLOAK_URL', base),
+                        ('KEYCLOAK_PUBLIC_URL', 'http://localhost:9999/identity'),
+                        ('CONSOLE_PUBLIC_URL', 'http://localhost:9999'),
+                        ('OAUTH2_PROXY_PUBLIC_URL', 'http://localhost:9998'),
+                        ('LITELLM_PUBLIC_URL', 'http://localhost:9997'),
+                        ('CONSOLE_OIDC_CLIENT_SECRET', 'isolated-client-secret'),
+                        ('ROKORAG_MAINTENANCE_CLIENT_ID', credential['client_id']),
+                        ('ROKORAG_MAINTENANCE_CLIENT_SECRET', credential['client_secret'])):
+        monkeypatch.setenv(name, value)
+    values = {'bootstrap_id': found[0]['id'], 'not_before': time.time() - 60,
+              'public_url': 'http://localhost:9999/identity'}
+    return admin, dsn, subject, host_identity, values
+
+
+def test_live_bootstrap_retirement_deletes_and_is_idempotent(live_keycloak, monkeypatch):
+    admin, dsn, subject, host_identity, values = retirement_setup(live_keycloak, monkeypatch, 'lab-operational')
+    admin.grant_identity_administrator(subject)
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute('INSERT INTO admin.identity_retirement_login(singleton,subject,verified_at) '
+                           'VALUES(true,%s,now()) ON CONFLICT(singleton) DO UPDATE SET subject=excluded.subject',
+                           (subject,))
+    assert host_identity.execute('retire', values) == {'status': 'retired'}
+    assert admin._request('GET', '/admin/realms/master/users/' + values['bootstrap_id'],
+                          expected={200, 404})[0] == 404
+    # The original password can no longer obtain tokens.
+    denied = httpx.post(admin.base_url + '/realms/master/protocol/openid-connect/token',
+                        data={'grant_type': 'password', 'client_id': 'admin-cli',
+                              'username': 'lab-operational', 'password': 'operational-password-1'})
+    assert denied.status_code in (400, 401)
+    assert host_identity.execute('retire', values) == {'status': 'retired'}  # Safe to retry.
+
+
+def test_live_policy_preserves_broker_branch_and_requires_local_totp(live_keycloak):
+    base, dsn, _, _ = live_keycloak
+    from console.services.identity_maintenance import configure_policy
+    admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
+    admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
+    for realm in ('rokorag', 'master'):
+        admin._request('PUT', '/admin/realms/' + realm, {'sslRequired': 'none'}, expected={204})
+    before = admin._request('GET', '/admin/realms/rokorag/authentication/flows/browser/executions', expected={200})[1]
+    configure_policy(admin)
+    _, after = admin._request('GET', '/admin/realms/rokorag', expected={200})
+    assert 'length(14)' in after['passwordPolicy']
+    executions = admin._request('GET', '/admin/realms/rokorag/authentication/flows/' + after['browserFlow'] + '/executions', expected={200})[1]
+    broker = lambda rows: next(e['requirement'] for e in rows if e.get('providerId') == 'identity-provider-redirector')
+    assert broker(executions) == broker(before)
+    assert next(e['requirement'] for e in executions if e.get('providerId') == 'auth-otp-form') == 'REQUIRED'
+
+def test_live_policy_rerun_with_the_marker_present_keeps_sign_in_usable(live_keycloak):
+    """Re-running the migration on an already-migrated realm must not break sign-in.
+
+    The realm carries the version marker, so configure_policy takes its skip path.
+    That path still has to leave the browser flow executable: a flow that demands a
+    second factor ahead of the username/password branch is refused outright by
+    Keycloak, which is the HTTP 400 this regression produced.
+    """
+    import httpx
+    from console.services.identity_maintenance import (POLICY_VERSION, configure_policy,
+                                                       configure_realm_hardening)
+    base, _, _, _ = live_keycloak
+    admin = KeycloakAdminClient(base, 'test-admin', 'isolated-test-only')
+    admin.provision_base_realm('http://localhost:9999', 'isolated-client-secret')
+    for realm in ('rokorag', 'master'):
+        admin._request('PUT', '/admin/realms/' + realm, {'sslRequired': 'none'}, expected={204})
+    configure_policy(admin, require_totp=True)
+    configure_realm_hardening(admin)
+
+    path = '/admin/realms/rokorag'
+    _, realm = admin._request('GET', path, expected={200})
+    assert (realm.get('attributes') or {}).get('rokorag.local-policy-version') == POLICY_VERSION
+    assert realm['browserFlow'] == 'rokorag-local-mfa'
+    # An explicit operator choice on a migrated realm must survive the rerun.
+    admin._request('PUT', path, {'passwordPolicy': 'length(20)'}, expected={204})
+
+    def sign_in():
+        return httpx.get(base + '/realms/rokorag/protocol/openid-connect/auth', params={
+            'client_id': 'rokorag-console',
+            'redirect_uri': 'http://localhost:9999/auth/callback',
+            'response_type': 'code', 'scope': 'openid profile email', 'state': 'x'}, timeout=15)
+
+    exec_path = path + '/authentication/flows/rokorag-local-mfa/executions'
+    for attempt in range(3):
+        configure_policy(admin, require_totp=True)   # marker present: the skip path
+        _, executions = admin._request('GET', exec_path, expected={200})
+        kinds = [e.get('providerId') for e in executions]
+        assert kinds.index('auth-username-password-form') < kinds.index('auth-otp-form'), \
+            (attempt, kinds)
+        response = sign_in()
+        assert response.status_code != 400 and 'kc-error-message' not in response.text, \
+            (attempt, response.status_code)
+    _, after = admin._request('GET', path, expected={200})
+    assert after['passwordPolicy'] == 'length(20)'  # not re-written by the rerun
+
+
+def test_live_retirement_is_blocked_before_the_administrator_is_verified(live_keycloak, monkeypatch):
+    admin, dsn, subject, host_identity, values = retirement_setup(
+        live_keycloak, monkeypatch, 'lab-operational-blocked')
+    # No fresh verified sign-in yet, and the selected account lacks the Identity role.
+    assert host_identity.execute('retire', values) == {'status': 'pending'}
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute('INSERT INTO admin.identity_retirement_login(singleton,subject,verified_at) '
+                           'VALUES(true,%s,now()) ON CONFLICT(singleton) DO UPDATE SET subject=excluded.subject',
+                           (subject,))
+    # A verified sign-in alone is not enough without the Identity administrator role.
+    assert host_identity.execute('retire', values) == {'status': 'pending'}
+    assert admin._request('GET', '/admin/realms/master/users/' + values['bootstrap_id'],
+                          expected={200, 404})[0] == 200

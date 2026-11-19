@@ -18,10 +18,15 @@ def test_login_service_uses_connection_origin_not_console_setting(origin, monkey
     provider = 'direct' if '192.' in origin else 'claude' if 'claude' in origin else 'openai'
     bootstrap = Mock()
     bootstrap.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
-    bootstrap.keycloak.provision_personal_client.return_value = 'rokorag-personal-' + provider
+    # Console must never reach Keycloak administration for Personal sign-in; the
+    # deployment host provisions these clients.
     with patch.object(personal_login.IdentityBootstrapService, 'from_environment', return_value=bootstrap), \
-         patch.object(personal_login, 'verify_public_issuer') as verify:
+         patch.object(personal_login, 'verify_public_issuer') as verify, \
+         patch.object(personal_login, 'provisioned_personal_client',
+                      return_value='rokorag-personal-' + provider) as provisioned:
         service = personal_login.authorization_service(provider, origin)
+    assert not [name for name in bootstrap.keycloak.mock_calls]
+    provisioned.assert_called_once_with(provider, origin)
     assert service.oidc.issuer == origin + '/identity/realms/rokorag'
     assert service.oidc.callback_uri == origin + '/personal/callback'
     assert service.oidc.repository.binding == ('rokorag-personal-' + provider,

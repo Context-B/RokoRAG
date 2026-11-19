@@ -15,6 +15,10 @@ def generated_secret(key):
 
 def initialize(docker, config, stack, saved):
     missing = SECRET_KEYS - config.get('secrets', {}).keys()
+    from scripts.deployment.identity_maintenance import directory, read
+    identity = read(directory(config))
+    if identity.get('account_deleted') or identity.get('retired'):
+        missing.discard('KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD')
     if not missing:
         return
     # Missing local state must never cause new credentials for an existing DB.

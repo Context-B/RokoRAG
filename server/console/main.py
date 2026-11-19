@@ -735,6 +735,15 @@ async def login_callback(request: Request) -> Any:
             if (completed.identity_admin_granted_at and completed.initial_identity_subject == result.principal.subject
                     and not bootstrap.identity_admin_granted_at):
                 oidc_auth_service().repository.record_initial_identity_grant(result.session_token, result.principal.subject)
+        if result.fresh_authentication and (result.principal.is_identity_administrator or
+                bootstrap.identity_admin_auto_assign and result.principal.is_pipeline_administrator):
+            # Retirement eligibility only. A failure here must never reject a
+            # sign-in that has already been verified and given a session.
+            try:
+                identity_bootstrap_service().record_verified_login(result.principal.subject)
+            except IdentityBootstrapError:
+                await record_audit(AuditContext.from_principal(result.principal), "identity.retirement",
+                                   "failed", "RETIREMENT_ELIGIBILITY_UNAVAILABLE", required=False)
     except (OidcAuthError, IdentityBootstrapError) as exc:
         await record_audit(AuditContext("", "", "", "", str(uuid4()), "unknown"), "session.login", "failed", "LOGIN_REJECTED", required=False)
         return templates.TemplateResponse(

@@ -13,6 +13,17 @@ from scripts.setup.administrator import ensure_administrator
 CONFIG = {'stack': 'customer', 'settings': {'CONSOLE_PUBLIC_URL': 'https://rag.example.test'}}
 
 
+@pytest.fixture(autouse=True)
+def maintenance_transport(monkeypatch):
+    """Setup interaction tests stub the host boundary; job isolation is tested separately."""
+    def call(docker, config, action, values=None):
+        return json.loads(docker.run('maintenance', action, input=json.dumps(values or {})))
+    def recover(docker, config, values):
+        return call(docker, config, 'recover-advanced', values)
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.call', call)
+    monkeypatch.setattr('scripts.deployment.identity_maintenance.recover', recover)
+
+
 @pytest.mark.parametrize('offline,fail_job', [(False, False), (True, False), (True, True)])
 def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkeypatch, offline, fail_job):
     from scripts.setup.administrator import recovery_command
@@ -30,7 +41,7 @@ def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkey
             raise RuntimeError('Simulated removal failure')
         if args[0] == 'ps':
             return 'console-container'
-        if args[0] == 'exec':
+        if args[0] == 'maintenance':
             return json.dumps({'status': 'advanced_repaired'})
         return ''
     monkeypatch.setattr('builtins.input', lambda _: 'yes')
@@ -45,7 +56,7 @@ def test_advanced_host_recovery_uses_stdin_and_cleans_temporary_resources(monkey
         assert not any(args[0] == 'exec' for args, _ in calls)
         return
     assert recovery_command(['--offline'] if offline else []) == 0
-    invocation, options = next(c for c in calls if c[0][0] == 'exec')
+    invocation, options = next(c for c in calls if c[0][0] == 'maintenance')
     assert invocation[-1] == 'recover-advanced'
     values = json.loads(options['input'])
     if offline:
@@ -141,8 +152,7 @@ def test_first_install_creates_account_with_private_input_and_prints_login_url(c
     password = Mock(return_value='test-password-long-enough')
     ensure_administrator(docker, CONFIG, read=read, password=password)
     args, kwargs = docker.run.call_args
-    assert args == ('exec', '-i', 'abc123', '/usr/local/bin/rokorag-secret-entrypoint',
-                    '/app/.venv/bin/python', '-m', 'console.services.identity_install', 'create')
+    assert args == ('maintenance', 'create')
     assert json.loads(kwargs['input']) == {'username': 'admin', 'email': 'admin@example.test', 'password': 'test-password-long-enough'}
     assert 'test-password' not in str(args)
     output = capsys.readouterr().out
