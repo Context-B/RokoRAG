@@ -14,7 +14,9 @@ import time
 from types import SimpleNamespace
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    # Direct script execution starts with the scripts directory on sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.deployment import backups, docker_operations as operations
 from scripts.deployment.backup_store import Store
 from scripts.deployment.databasus_api import Client, DockerTransport, physical_policy
@@ -36,11 +38,16 @@ def wait(check, message, timeout=180):
 
 
 def main():
+    """Run disposable backup and recovery checks using the parsed CLI options.
+
+    Write evidence under the requested output directory and return the suite
+    exit status. Without a context override, Docker selects the engine.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--docker-context')
     parser.add_argument('--output', type=Path, default=Path('.local/backup-tests'))
     args = parser.parse_args()
-    docker = operations.Docker({'docker_context': args.docker_context} if args.docker_context else {})
+    docker = operations.Docker(args.docker_context)
     docker.run('version', '--format', '{{.Server.Version}}')
     template = json.loads(operations.TEMPLATE.read_text())
     images = {name: template['services'][name]['image'] for name in ('postgres', 'databasus')}

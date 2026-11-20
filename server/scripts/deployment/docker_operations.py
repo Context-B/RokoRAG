@@ -268,7 +268,14 @@ def validate_config(config: dict) -> None:
 
 
 class Docker:
-    def __init__(self, context: str | dict):
+    """Build and run Docker CLI commands for local or saved deployment targets.
+
+    Pass a context name, a saved deployment mapping, or None to use the Docker
+    CLI's engine selection. Commands run only when requested through the wrapper.
+    """
+
+    def __init__(self, context: str | dict | None):
+        """Select the command prefix without contacting the Docker engine."""
         config = context if isinstance(context, dict) else {'docker_context': context}
         self.distribution = config.get('wsl_distribution')
         self.runtime_sid = config.get('wsl_runtime_sid')
@@ -280,6 +287,8 @@ class Docker:
             self.prefix = self.wsl_prefix + ['--distribution', self.distribution, '--exec',
                            'env', '-u', 'DOCKER_CONTEXT', '-u', 'DOCKER_HOST', '-u', 'DOCKER_TLS_VERIFY',
                            '-u', 'DOCKER_CERT_PATH', 'docker', '--host', 'unix:///var/run/docker.sock']
+        elif context is None:
+            self.prefix = ['docker']
         else:
             self.prefix = ['docker', '--context', config['docker_context']]
 

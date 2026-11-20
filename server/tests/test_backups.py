@@ -4,10 +4,12 @@ import unittest
 import tempfile
 import contextlib
 import io
+import sys
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock, patch
 
+from scripts import test_backups as recovery_runner
 from scripts.deployment import backups
 from scripts.deployment import docker_operations as swarm
 from scripts.deployment.release_artifacts import catalog
@@ -15,6 +17,27 @@ from tests.test_swarm_deploy import configuration
 
 
 class BackupTests(unittest.TestCase):
+    def test_recovery_runner_probes_the_selected_docker_engine(self):
+        """GIVEN recovery CLI arguments with and without a context override.
+        WHEN the runner issues its initial version probe.
+        THEN only the explicit context adds a Docker context flag.
+        """
+        for context in (None, 'backup-test-engine'):
+            with self.subTest(context=context):
+                args = ['test_backups.py']
+                expected = ['docker']
+                if context is not None:
+                    args += ['--docker-context', context]
+                    expected += ['--context', context]
+                with (
+                    patch.object(sys, 'argv', args),
+                    patch.object(swarm.subprocess, 'run', side_effect=RuntimeError('stop after Docker probe')) as run,
+                    self.assertRaisesRegex(RuntimeError, 'stop after Docker probe'),
+                ):
+                    recovery_runner.main()
+                self.assertEqual(run.call_args.args[0], expected + ['version', '--format', '{{.Server.Version}}'])
+                self.assertEqual(run.call_count, 1)
+
     def test_databasus_is_not_deployed_for_new_or_legacy_installations(self):
         """
         GIVEN the backups fixtures used by this case.
