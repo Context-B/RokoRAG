@@ -79,12 +79,20 @@ class Runner:
         (self.output/name).write_text(value.replace(self.password, '[redacted]'), encoding='utf-8')
 
     def provision(self):
+        """Start a disposable PostgreSQL container and verify UTF-8 before use.
+
+        Populate the runner's localhost database URLs once Docker publishes the
+        port. Raise if startup fails or the server reports a different encoding.
+        """
         result = self.command(['docker', 'version', '--format', '{{.Server.Version}}'])
         if result.returncode:
             raise RuntimeError('Docker engine unavailable: ' + result.stdout)
         self.created = True  # Also clean up if create succeeds but the command is interrupted.
+        # The pinned image can default to SQL_ASCII under the C locale, causing
+        # psycopg to return text columns as bytes.
         result = self.command(['docker', 'run', '-d', '--name', self.name,
-            '-e', 'POSTGRES_PASSWORD', '-p', '127.0.0.1::5432', image_reference()], timeout=180)
+            '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_INITDB_ARGS=--encoding=UTF8',
+            '-p', '127.0.0.1::5432', image_reference()], timeout=180)
         if result.returncode:
             raise RuntimeError('PostgreSQL startup failed: ' + result.stdout)
         result = self.command(['docker', 'port', self.name, '5432/tcp'])
@@ -100,7 +108,9 @@ class Runner:
         while time.monotonic() < ready_deadline:
             try:
                 with psycopg.connect(self.admin_url, connect_timeout=3) as connection:
-                    connection.execute('SELECT 1')
+                    encoding, = connection.execute('SHOW server_encoding').fetchone()
+                    if encoding != 'UTF8':
+                        raise RuntimeError(f'Integration PostgreSQL requires UTF8 server encoding, got {encoding!r}')
                 return
             except psycopg.OperationalError:
                 time.sleep(1)
