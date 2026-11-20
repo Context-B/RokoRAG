@@ -60,3 +60,6 @@ try {
     if (-not $resolved.StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected temporary path' }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
+
+# GitHub Actions propagates $LASTEXITCODE, which still holds the simulated failure.
+exit 0
