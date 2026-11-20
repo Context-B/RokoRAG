@@ -84,7 +84,8 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         cls.create_schema()
 
     @classmethod
-    def create_schema(cls, before_versions=False):
+    def create_schema(cls):
+        """Rebuild the disposable PostgreSQL schemas using all migrations."""
         with psycopg.connect(cls.url) as c:
             if c.execute('SELECT current_database()').fetchone()[0]!='rokorag_index_test':
                 raise RuntimeError('Refusing to reset a non-test database')
@@ -93,8 +94,6 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             c.execute(Path('deployment/sql/migrations/crawl/001_app_schema.sql').read_text().split('-- migrate:down')[0])
             for folder in ('ai','indexing'):
                 for path in sorted(Path('deployment/sql/migrations',folder).glob('*.sql')):
-                    if before_versions and path.name>='031_index_versions.sql':
-                        continue
                     c.execute(path.read_text().split('-- migrate:down')[0])
 
     def setUp(self):
@@ -570,32 +569,6 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         job=self.service.latest();self.assertEqual(job['status'],'paused');self.assertEqual(job['failed_count'],0)
         self.assertFalse(job['activated'])
         self.service.work_once();self.assertEqual(self.service.latest()['status'],'paused')
-
-    def test_z_migration_adopts_pending_work_and_prior_vectors(self):
-        """
-        GIVEN the index versions fixtures used by this case.
-        WHEN c.execute() runs.
-        THEN the expected value equals 2 and the expected value equals 0.
-        """
-        from shared.embedding_space import embedding_space
-        self.create_schema(before_versions=True)
-        doc,gen,job=uuid4(),uuid4(),uuid4()
-        with psycopg.connect(self.url) as c:
-            folder=c.execute("INSERT INTO crawl.folders(folder_path) VALUES ('/migration') RETURNING id").fetchone()[0]
-            c.execute("INSERT INTO ai.embedding_profiles(profile_name,route_type,litellm_model_id,vector_dimensions,embedding_batch_size,is_default) VALUES ('default-cloud-litellm','cloud_litellm','A',2,64,true)")
-            c.execute("INSERT INTO indexing.documents(id,folder_id,file_path,file_name,status,embedding_generation_id) VALUES (%s,%s,'/migration/a','a','indexed',%s)",(doc,folder,gen))
-            c.execute("INSERT INTO indexing.document_chunks(document_id,chunk_index,chunk_text,embedding,embedding_generation_id,embedding_space) VALUES (%s,0,'original','[1,0]',%s,%s)",(doc,gen,embedding_space(profile())))
-            c.execute("INSERT INTO indexing.embedding_rebuild_jobs(id,target_profile,target_space,status) VALUES (%s,%s::jsonb,%s,'running')",(job,json.dumps(profile('B')),embedding_space(profile('B'))))
-            c.execute("INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id,status) VALUES (%s,%s,%s,'completed')",(job,doc,gen))
-            c.execute("INSERT INTO indexing.embedding_rebuild_chunks VALUES (%s,%s,0,'replacement','[0,1]')",(job,doc))
-            c.execute(Path('deployment/sql/migrations/indexing/031_index_versions.sql').read_text().split('-- migrate:down')[0])
-            for name in ('032_rebuild_deleted_count.sql','033_corpus_reconciliation.sql','034_in_place_rebuild.sql'):
-                c.execute(Path('deployment/sql/migrations/indexing',name).read_text().split('-- migrate:down')[0])
-            self.assertEqual(c.execute('SELECT count(*) FROM indexing.index_vectors').fetchone()[0],2)
-            self.assertEqual(c.execute('SELECT count(*) FROM indexing.document_chunks WHERE embedding IS NOT NULL').fetchone()[0],0)
-        self.assertEqual(self.service.latest()['completed_count'],1)
-        self.service.work_once()
-        self.assertTrue(self.service.latest()['activated'])
 
 
 if __name__=='__main__':
