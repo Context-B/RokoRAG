@@ -16,6 +16,10 @@ from scripts.deployment.backup_package import safe_name
 from scripts.deployment.backup_store import timestamp
 
 
+# Share the isolated server's existing startup allowance with WAL replay.
+RECOVERY_TIMEOUT_SECONDS = 600
+
+
 def extract(source, target, budget):
     """Unpack only ordinary files/directories, with a decompressed size bound."""
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -93,6 +97,27 @@ def unpack_bundle(bundle, root, budget):
                         raise ValueError('WAL exceeds the restore disk budget.')
                     output.write(data)
     return names
+
+
+def _wait_for_recovery(sql, container: str, deadline: float) -> None:
+    """Wait for the container's SQL status to report recovery complete.
+
+    The SQL callback takes a container name and query and returns stripped
+    psql output. Propagate query failures and reject unexpected status values.
+    The deadline uses the monotonic clock shared with server startup.
+    """
+    while time.monotonic() < deadline:
+        state = sql(container, 'SELECT pg_is_in_recovery()')
+        if state == 'f':
+            return
+        if state != 't':
+            raise ValueError('PostgreSQL returned an unexpected recovery status.')
+        # Hot standby can answer read-only queries while WAL replay continues.
+        # Poll at one-second intervals without sleeping beyond the deadline.
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
+    raise TimeoutError('Point-in-time recovery did not finish within the PostgreSQL startup and WAL replay deadline.')
 
 
 def verify(manager, client, job):
@@ -175,10 +200,10 @@ def verify(manager, client, job):
             docker.run('exec', '--user', 'postgres', name, 'touch', '/work/data/recovery.signal')
             docker.run('exec', '-i', '--user', 'postgres', name, 'sh', '-c',
                        'cat > /work/data/pg_hba.conf', input='local all all trust\n')
+            recovery_deadline = time.monotonic() + RECOVERY_TIMEOUT_SECONDS
             docker.run('exec', '--user', 'postgres', name, 'pg_ctl', '-D', '/work/data', '-l', '/work/data/verification.log',
-                       '-w', '-t', '600', '-o', '-c max_wal_senders=10', 'start')
-            if sql(name, 'SELECT pg_is_in_recovery()') != 'f':
-                raise ValueError('Point-in-time recovery did not finish.')
+                       '-w', '-t', str(RECOVERY_TIMEOUT_SECONDS), '-o', '-c max_wal_senders=10', 'start')
+            _wait_for_recovery(sql, name, recovery_deadline)
             result = sql(name, f"SELECT count(*) FILTER (WHERE id='{marker}-before'), count(*) FILTER (WHERE id='{marker}-after') FROM rokorag_backup_verification.markers")
             if result != '1|0':
                 raise ValueError('The restored data did not match the requested point in time.')

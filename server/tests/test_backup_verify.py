@@ -4,8 +4,41 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from scripts.deployment.backup_verify import extract
+from scripts.deployment.backup_verify import _wait_for_recovery, extract
+
+
+class RecoveryReadinessTests(unittest.TestCase):
+    """Exercise the restored server's recovery status without Docker."""
+
+    def test_readable_standby_can_finish_recovery(self):
+        """GIVEN a server that first answers queries while still replaying WAL.
+        WHEN the verifier waits for recovery completion.
+        THEN the verifier proceeds only after the next probe returns false.
+        """
+        sql = Mock(side_effect=['t', 'f'])
+        with (
+            patch('scripts.deployment.backup_verify.time.monotonic', side_effect=[0, 0, 1]),
+            patch('scripts.deployment.backup_verify.time.sleep') as sleep,
+        ):
+            _wait_for_recovery(sql, 'restore-fixture', deadline=2)
+
+        self.assertEqual(sql.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    def test_recovery_still_active_at_deadline_fails(self):
+        """GIVEN a server that stays in recovery throughout the time budget.
+        WHEN the shared startup and WAL replay deadline expires.
+        THEN the verifier reports a timeout before continuing to data checks.
+        """
+        sql = Mock(return_value='t')
+        with (
+            patch('scripts.deployment.backup_verify.time.monotonic', side_effect=[0, 0, 1]),
+            patch('scripts.deployment.backup_verify.time.sleep'),
+            self.assertRaisesRegex(TimeoutError, 'Point-in-time recovery did not finish'),
+        ):
+            _wait_for_recovery(sql, 'restore-fixture', deadline=1)
 
 
 class RestoreArchiveTests(unittest.TestCase):
