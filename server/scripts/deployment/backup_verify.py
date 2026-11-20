@@ -152,21 +152,29 @@ def verify(manager, client, job):
             names = unpack_bundle(root / 'restore.tar', root, budget)
             if (root / 'recon/full/PG_VERSION').read_text().strip() != '18':
                 raise ValueError('The recovery set is not PostgreSQL 18.')
-            manager.store.progress(job['id'], 'restore', 'Replaying WAL in an isolated PostgreSQL container.')
+            manager.store.progress(job['id'], 'restore', 'Assembling the physical restore set in an isolated PostgreSQL container.')
             docker.run('volume', 'create', '--label', label, volume)
             docker.run('run', '-d', '--name', name, '--label', label, '--network', 'none',
                 '--memory', '2g', '--cpus', '2', '--pids-limit', '256',
                 '--mount', f'type=volume,source={volume},target=/work', '--entrypoint', 'sleep', image, 'infinity')
             docker.run('cp', str(root / 'recon'), name + ':/work/recon')
             docker.run('cp', str(root / 'wal'), name + ':/work/wal')
-            docker.run('exec', name, 'pg_combinebackup', *['/work/recon/' + item for item in names], '-o', '/work/data')
+            # Docker creates the new volume and copied files as root. Give the
+            # database user ownership before it reads or writes the restore set.
+            docker.run('exec', '--user', 'root', name, 'chown', '-R', 'postgres:postgres', '/work',
+                       show_stderr=True)
+            docker.run('exec', '--user', 'postgres', name, 'pg_combinebackup', *['/work/recon/' + item for item in names],
+                       '-o', '/work/data', show_stderr=True)
+            manager.store.progress(job['id'], 'restore', 'Replaying WAL in an isolated PostgreSQL container.')
             # Never reuse production archive hooks, connection strings or network
             # authentication while validating an untrusted restore candidate.
             settings = "archive_mode=off\nlisten_addresses=''\nrestore_command='cp /work/wal/%f %p'\n" + \
                 "recovery_target_time='" + datetime.fromisoformat(target).isoformat() + "'\nrecovery_target_action='promote'\n"
-            docker.run('exec', '-i', name, 'sh', '-c', 'cat > /work/data/postgresql.auto.conf', input=settings)
-            docker.run('exec', name, 'sh', '-c', 'touch /work/data/recovery.signal; chown -R postgres:postgres /work/data /work/wal')
-            docker.run('exec', '-i', name, 'sh', '-c', 'cat > /work/data/pg_hba.conf', input='local all all trust\n')
+            docker.run('exec', '-i', '--user', 'postgres', name, 'sh', '-c',
+                       'cat > /work/data/postgresql.auto.conf', input=settings)
+            docker.run('exec', '--user', 'postgres', name, 'touch', '/work/data/recovery.signal')
+            docker.run('exec', '-i', '--user', 'postgres', name, 'sh', '-c',
+                       'cat > /work/data/pg_hba.conf', input='local all all trust\n')
             docker.run('exec', '--user', 'postgres', name, 'pg_ctl', '-D', '/work/data', '-l', '/work/data/verification.log',
                        '-w', '-t', '600', '-o', '-c max_wal_senders=10', 'start')
             if sql(name, 'SELECT pg_is_in_recovery()') != 'f':
