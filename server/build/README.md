@@ -8,6 +8,35 @@ category fails. Individual categories help during development. See the
 [developer manual](../docs/DEVELOPER_MANUAL.md#before-pushing-to-origin) for
 prerequisites and details. This menu does not change the build's own test gates.
 
+## Sign a Native release
+
+Install the Windows SDK SignTool and the matching Azure Artifact Signing Client
+Tools on the build machine. Use an Azure identity assigned the **Artifact Signing
+Certificate Profile Signer** role on your profile, and authenticate with
+`az login`. Configure the Artifact Signing metadata JSON with your regional
+endpoint, signing account name, and certificate profile name. Set these
+environment variables to the corresponding local files:
+
+- `ROKORAG_SIGNTOOL` points to `signtool.exe`.
+- `ROKORAG_ARTIFACT_SIGNING_DLIB` points to `Azure.CodeSigning.Dlib.dll`.
+- `ROKORAG_ARTIFACT_SIGNING_METADATA` points to the metadata JSON.
+
+Build the Native ZIP with `build.ps1` or use one you already built. From the
+repository root, run:
+
+```powershell
+.\server\build\sign-native.ps1 -ZipPath .\server\build\dist\rokorag-native-v1-win-x64.zip
+```
+
+The signer writes `rokorag-native-v1-win-x64-signed.zip` and
+`rokorag-native-v1-win-x64-signed.zip.sha256` beside the original ZIP. It signs
+the Native host, first-party Native DLLs, and packaged PowerShell scripts,
+verifies their timestamped Authenticode signatures, and refreshes the manifest
+hashes and ZIP checksum. The original ZIP stays available if you need to retry.
+For publishing, put only the selected Native ZIP and its matching sidecar
+alongside the Docker TAR and its sidecar in the prepared release directory.
+[Microsoft Artifact Signing setup](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations)
+
 See the [developer manual](../docs/DEVELOPER_MANUAL.md) for the build command,
 all PowerShell options, and the release workflow.
 

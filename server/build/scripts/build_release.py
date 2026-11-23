@@ -1,4 +1,9 @@
-"""Coordinate both repositories into one release. Never called by installation."""
+"""Build and package release artifacts from the application and Native repositories.
+
+Use main for the CLI, build_release for orchestration, or package to archive a
+staged installer. Builds read source repositories, run build tools, may access
+container registries, and write release archives and checksum files.
+"""
 import argparse
 from contextlib import contextmanager, nullcontext
 import hashlib
@@ -441,7 +446,12 @@ def package_tar(destination, output, version):
     return bundle
 
 
-def package(destination, output, version, manifest):
+def package(destination, output, version, manifest, *, bundle_name=None):
+    """Hash the staged payload and write an archive and SHA-256 sidecar.
+
+    A caller repackaging a ZIP can supply its output basename while preserving
+    the version recorded in the manifest.
+    """
     print('Calculating release file checksums...', flush=True)
     manifest['files'] = {path.relative_to(destination).as_posix(): file_checksum(path)
                          for path in sorted(destination.rglob('*'))
@@ -455,7 +465,8 @@ def package(destination, output, version, manifest):
         return package_tar(destination, output, version)
     verify_files(destination, manifest)
     suffix = {'native': 'win-x64', 'docker': 'linux-amd64'}.get(artifact)
-    bundle = output / (f'rokorag-{artifact}-{version}-{suffix}.zip' if suffix else f'rokorag-{version}.zip')
+    default_name = f'rokorag-{artifact}-{version}-{suffix}.zip' if suffix else f'rokorag-{version}.zip'
+    bundle = output / (bundle_name or default_name)
     if bundle.exists():
         raise ValueError(f'Release already exists: {bundle}; choose a new version.')
     temporary = bundle.with_suffix('.zip.partial')
@@ -508,6 +519,8 @@ def clear_release_archives(output, *, native_only=False):
     for pattern in (prefix + '.zip', prefix + '.zip.sha256', prefix + '.zip.partial',
                     prefix + '.tar', prefix + '.tar.sha256', prefix + '.tar.partial'):
         for path in output.glob(pattern):
+            if path.name.lower().endswith(('-signed.zip', '-signed.zip.sha256')):
+                continue
             if path.is_file() or path.is_symlink():
                 print(f'Removing previous build artifact: {path.name}', file=sys.stderr)
                 path.unlink()
