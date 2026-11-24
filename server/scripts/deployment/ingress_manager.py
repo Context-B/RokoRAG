@@ -317,7 +317,7 @@ class Manager:
         self.config = ops.load_configuration(self.settings)
         docker = ops.Docker(self.config)
         stack, _, assets = ops.render(self.config)
-        names = [n for n in ('keycloak', 'console', 'oauth2-proxy', 'signoz-authz', 'signoz', 'litellm',
+        names = [n for n in ('keycloak', 'console', 'oauth2-proxy', 'signoz-authz', 'signoz', 'bifrost',
                              'rokorag', 'mcp-direct', 'native-configuration-worker', 'traefik') if n in stack['services']]
         live = docker.services([self.config['stack'] + '_' + name for name in names])
         for name in names:

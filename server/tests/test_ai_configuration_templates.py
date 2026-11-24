@@ -182,7 +182,7 @@ class AiConfigurationTemplateTests(unittest.TestCase):
             selection=None,
             local_selection=None,
             active_route=None,
-            displayed_route="cloud_litellm",
+            displayed_route="cloud_bifrost",
             downloaded_local_models=[],
             available_local_models=[],
             vector_dimensions=1536,
@@ -193,7 +193,7 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn("No active Bifrost embedding models are available", rendered)
         self.assertIn("Add embedding model", rendered)
         self.assertIn('hx-target="#model-editor"', rendered)
-        self.assertNotIn('value="cloud_litellm"  disabled', rendered)
+        self.assertNotIn('value="cloud_bifrost"  disabled', rendered)
 
     def test_route_selection_reveals_associated_settings_within_one_panel(self) -> None:
         """
@@ -255,7 +255,7 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         """
         template = self.environment.get_template('admin/partials/embedding_config.html')
         context = dict(models=[], downloaded_local_models=[], error='', message='',
-                       active_route='cloud_litellm', displayed_route='cloud_litellm')
+                       active_route='cloud_bifrost', displayed_route='cloud_bifrost')
         cloud_view = template.render(**context, local_device='cpu')
         self.assertIn('id="local-embedding-settings" data-available="false" class="border-t border-slate-200 p-4 hidden"', cloud_view)
         self.assertIn('FastEmbed is running on CPU. Local embedding may be slow', cloud_view)
@@ -362,7 +362,7 @@ class AiConfigurationTemplateTests(unittest.TestCase):
             selection=None,
             local_selection=None,
             active_route="local_fastembed",
-            displayed_route="cloud_litellm",
+            displayed_route="cloud_bifrost",
             downloaded_local_models=[],
             available_local_models=[],
             vector_dimensions=1536,
@@ -528,7 +528,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         changed = embedding_selection_changed(
             profiles,
-            route_type="cloud_litellm",
+            route_type="cloud_bifrost",
             model_reference="same-displayed-model-name",
             vector_dimensions=768,
         )
@@ -549,7 +549,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             model_name="text-embedding-3-small",
             is_active=True,
             mode="embedding",
-            litellm_params={"model": "openai/text-embedding-3-small"},
+            bifrost_params={"model": "openai/text-embedding-3-small"},
         )
         selection = SimpleNamespace(
             model_id=model.model_id,
@@ -561,7 +561,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         models.get_model.return_value = model
         profiles = MagicMock()
         profiles.set_cloud_selection.return_value = selection
-        profiles.get_active_route.return_value = "cloud_litellm"
+        profiles.get_active_route.return_value = "cloud_bifrost"
         profiles.get_cloud_selection.return_value = selection
 
         with (
@@ -572,7 +572,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             result = await apply_embedding_config(
                 _FormRequest(
                     {
-                        "route_type": "cloud_litellm",
+                        "route_type": "cloud_bifrost",
                         "cloud_model_id": model.model_id,
                         "cloud_vector_dimensions": "1536",
                     }
@@ -581,7 +581,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "rendered")
         profiles.set_cloud_selection.assert_called_once_with(model, 1536, 64, None, 400)
-        self.assertEqual(response.call_args.kwargs["displayed_route"], "cloud_litellm")
+        self.assertEqual(response.call_args.kwargs["displayed_route"], "cloud_bifrost")
         self.assertIn("now active", response.call_args.kwargs["message"])
 
     async def test_local_source_and_model_are_applied_together(self) -> None:
@@ -705,12 +705,12 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             model_name="new-embedding-model",
             is_active=True,
             mode="embedding",
-            litellm_params={"model": "openai/text-embedding-3-small"},
+            bifrost_params={"model": "openai/text-embedding-3-small"},
         )
         models = MagicMock()
         models.get_model.return_value = replacement
         profiles = MagicMock()
-        profiles.get_active_route.return_value = "cloud_litellm"
+        profiles.get_active_route.return_value = "cloud_bifrost"
         profiles.get_cloud_selection.return_value = current
         profiles.count_indexed_documents.return_value = 12_345
 
@@ -725,7 +725,7 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             result = await apply_embedding_config(
                 _FormRequest(
                     {
-                        "route_type": "cloud_litellm",
+                        "route_type": "cloud_bifrost",
                         "cloud_model_id": replacement.model_id,
                         "cloud_vector_dimensions": "1536",
                     }
@@ -753,15 +753,15 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
             models=[],
             selection=None,
             local_selection=None,
-            active_route="cloud_litellm",
-            displayed_route="cloud_litellm",
+            active_route="cloud_bifrost",
+            displayed_route="cloud_bifrost",
             downloaded_local_models=[],
             vector_dimensions=1536,
             error="",
             message="",
             pending_change={
                 "document_count": 12_345,
-                "route_type": "cloud_litellm",
+                "route_type": "cloud_bifrost",
                 "cloud_model_id": "cloud-model-2",
                 "cloud_vector_dimensions": 1536,
             },

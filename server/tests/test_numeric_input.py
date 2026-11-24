@@ -27,7 +27,7 @@ def test_count_syntax(text, expected):
         assert parse_count(text) == expected
 
 
-@pytest.mark.parametrize('route', ['cloud_litellm', 'local_fastembed'])
+@pytest.mark.parametrize('route', ['cloud_bifrost', 'local_fastembed'])
 @pytest.mark.parametrize('target,batch', [('8.193k', '64'), ('400', '1k'), ('400', '0.2k'), ('400', '0.064K'), ('oops', '64'), ('400', '')])
 def test_invalid_counts_preserve_text_without_saving(route, target, batch):
     """

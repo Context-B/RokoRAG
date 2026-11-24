@@ -1,4 +1,8 @@
-"""Database lifecycle tests; run only against the dedicated disposable database."""
+"""Test index lifecycle and profile migrations against a disposable PostgreSQL database.
+
+The database fixture rebuilds schemas in the dedicated test database.
+Failure policy tests run without database access.
+"""
 import pytest
 import json
 import os
@@ -15,7 +19,7 @@ from app.services.index_version_service import IndexVersionService, write_chunk,
 
 
 def profile(name='A'):
-    return dict(route_type='cloud_litellm', model_reference=name, vector_dimensions=2,
+    return dict(route_type='cloud_bifrost', model_reference=name, vector_dimensions=2,
         embedding_batch_size=64, chunk_target_tokens=400, generation_preparation_id=name,
         preparation={'max_tokens':8192,'preparation_id':name,'model':name}, document_format='plain')
 
@@ -84,8 +88,8 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         cls.create_schema()
 
     @classmethod
-    def create_schema(cls):
-        """Rebuild the disposable PostgreSQL schemas using all migrations."""
+    def create_schema(cls, *, before=None):
+        """Rebuild the disposable schemas, optionally stopping before one migration."""
         with psycopg.connect(cls.url) as c:
             if c.execute('SELECT current_database()').fetchone()[0]!='rokorag_index_test':
                 raise RuntimeError('Refusing to reset a non-test database')
@@ -94,6 +98,8 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             c.execute(Path('deployment/sql/migrations/crawl/001_app_schema.sql').read_text().split('-- migrate:down')[0])
             for folder in ('ai','indexing'):
                 for path in sorted(Path('deployment/sql/migrations',folder).glob('*.sql')):
+                    if path.name == before:
+                        return
                     c.execute(path.read_text().split('-- migrate:down')[0])
 
     def setUp(self):
@@ -122,6 +128,53 @@ class IndexVersionDatabaseTests(unittest.TestCase):
                           (doc,self.folder,f'/fixture/{doc}',str(doc),gen))
                 write_chunk(c,self.active,doc,gen,0,'original',[1.,0.]);finish_document(c,self.active,doc,gen)
         return ids
+
+    def test_bifrost_upgrade_preserves_model_references_and_existing_vectors(self):
+        """GIVEN legacy cloud profiles, index snapshots, and a paused rebuild.
+        WHEN the BiFrost naming migration runs.
+        THEN saved routes change and the same vector and rebuild IDs remain usable.
+        """
+        migration = Path('deployment/sql/migrations/indexing/039_bifrost_profile_names.sql')
+        self.addCleanup(self.create_schema)
+        self.create_schema(before=migration.name)
+        legacy = {**profile(), 'route_type': 'cloud_litellm'}
+        with psycopg.connect(self.url) as connection:
+            self.folder = connection.execute(
+                "INSERT INTO crawl.folders(folder_path) VALUES ('/fixture') RETURNING id").fetchone()[0]
+            self.active = connection.execute(
+                "INSERT INTO indexing.index_versions(role,profile) VALUES ('active',%s::jsonb) RETURNING id",
+                (json.dumps(legacy),)).fetchone()[0]
+            connection.execute(
+                "INSERT INTO indexing.index_versions(role,profile) VALUES ('prior',%s::jsonb)",
+                (json.dumps(legacy),))
+            building = connection.execute(
+                "INSERT INTO indexing.index_versions(role,profile) VALUES ('building',%s::jsonb) RETURNING id",
+                (json.dumps(legacy),)).fetchone()[0]
+            connection.execute(
+                "INSERT INTO ai.embedding_profiles(profile_name,route_type,litellm_model_id,"
+                "vector_dimensions,embedding_batch_size,is_default) "
+                "VALUES ('default-cloud-litellm','cloud_litellm','A',2,64,true)")
+            job_id = connection.execute(
+                "INSERT INTO indexing.embedding_rebuild_jobs(index_id,target_profile,target_space,status,operation) "
+                "VALUES (%s,%s::jsonb,'fixture-space','paused','reindex') RETURNING id",
+                (building, json.dumps(legacy))).fetchone()[0]
+        self.seed()
+        with psycopg.connect(self.url) as connection:
+            vector_query = "SELECT id, index_id, document_id, embedding::text, embedding_space FROM indexing.index_vectors"
+            original_vectors = connection.execute(vector_query).fetchall()
+            connection.execute(migration.read_text().split('-- migrate:down')[0])
+            self.assertTrue(original_vectors)
+            self.assertEqual(connection.execute(vector_query).fetchall(), original_vectors)
+            self.assertEqual(connection.execute(
+                "SELECT profile_name,route_type,bifrost_model_id FROM ai.embedding_profiles WHERE is_default"
+            ).fetchone(), ('default-cloud-bifrost', 'cloud_bifrost', 'A'))
+            snapshots = connection.execute("SELECT role, profile FROM indexing.index_versions").fetchall()
+            self.assertEqual(dict(snapshots), dict.fromkeys(('active', 'prior', 'building'), profile()))
+            self.assertEqual(connection.execute(
+                "SELECT target_profile,target_space,status FROM indexing.embedding_rebuild_jobs WHERE id=%s",
+                (job_id,)).fetchone(), (profile(), 'fixture-space', 'paused'))
+        resumed = self.service.resume(job_id)
+        self.assertEqual((resumed['id'], resumed['status']), (str(job_id), 'running'))
 
     def complete(self,job,fail=0):
         if job['operation']=='full': self.freeze_full_inventory(job)

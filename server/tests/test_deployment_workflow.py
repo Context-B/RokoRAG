@@ -185,7 +185,7 @@ class DeploymentPaths(unittest.TestCase):
                 self.assertLess(names.index('verify_native'), names.index('cleanup_replaced_containers'))
                 groups = [args[3] for name, args in self.events if name == 'deploy_subset']
                 self.assertEqual(groups[0], ['postgres'])
-                self.assertLess(groups.index(['rabbitmq', 'keycloak', 'fastembed', 'docling', 'docling-model-worker']), groups.index(['litellm', 'oauth2-proxy', 'signoz-authz']))
+                self.assertLess(groups.index(['rabbitmq', 'keycloak', 'fastembed', 'docling', 'docling-model-worker']), groups.index(['bifrost', 'oauth2-proxy', 'signoz-authz']))
 
     def test_unchanged_deployment_still_verifies_without_restarting_services(self):
         """

@@ -17,7 +17,7 @@ class EmbeddingProfileView:
 
 
 @dataclass(slots=True)
-class LiteLlmModelView:
+class BifrostModelView:
     model_id: str
     model_name: str
     provider: str
@@ -30,4 +30,4 @@ class LiteLlmModelView:
 @dataclass(slots=True)
 class AiConfigurationView:
     embedding_profiles: list[EmbeddingProfileView] = field(default_factory=list)
-    litellm_models: list[LiteLlmModelView] = field(default_factory=list)
+    bifrost_models: list[BifrostModelView] = field(default_factory=list)

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from console.services.embedding_profile_service import EmbeddingProfileService, EmbeddingProfileError
 from shared.model_sources import ModelSource, ModelSourceStore, ModelSourceError
-from console.services.litellm_model_service import LiteLlmModelService, LiteLlmModelInput, LiteLlmModelError
+from console.services.bifrost_model_service import BifrostModelService, BifrostModelInput, BifrostModelError
 
 
 @pytest.mark.postgres
@@ -44,7 +44,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.addCleanup(count.stop)
         for name in ('shared.cloud_embedding_policy.cloud_preparation',
                      'console.services.fastembed_model_service.FastEmbedModelService.resolve_preparation',
-                     'console.services.litellm_model_service.LiteLlmModelService.from_environment'):
+                     'console.services.bifrost_model_service.BifrostModelService.from_environment'):
             dependency = patch(name)
             dependency.start()
             self.addCleanup(dependency.stop)
@@ -96,7 +96,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
 
         profiles = EmbeddingProfileService(self.store.database_url)
-        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', litellm_params={'model':'openai/text-embedding-3-small'})
+        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', bifrost_params={'model':'openai/text-embedding-3-small'})
         profiles.set_cloud_selection(cloud, 1536)
         self.assertEqual(profiles.get_cloud_selection().embedding_batch_size, 64)
         profiles.set_cloud_selection(cloud, 768, 32)
@@ -111,8 +111,8 @@ class ModelSourceStoreTests(unittest.TestCase):
             self.assertEqual(profile.fastembed_model_name, 'local-model')
             self.assertEqual(profile.vector_dimensions, 768)
             self.assertEqual(profile.embedding_batch_size, 96)
-            profiles.set_active_route('cloud_litellm')
-            self.assertEqual(Reader().get_active_profile().litellm_model_id, cloud.model_id)
+            profiles.set_active_route('cloud_bifrost')
+            self.assertEqual(Reader().get_active_profile().bifrost_model_id, cloud.model_id)
 
     def test_clear_missing_cloud_model_preserves_local_selection(self):
         """
@@ -121,7 +121,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         THEN clear missing cloud model preserves local selection.
         """
         profiles = EmbeddingProfileService(self.store.database_url)
-        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='missing', litellm_params={'model':'openai/text-embedding-3-small'})
+        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='missing', bifrost_params={'model':'openai/text-embedding-3-small'})
         profiles.set_cloud_selection(cloud, 1536)
         profiles.set_local_selection('local-model', 384)
         self.assertTrue(profiles.get_model_usage(cloud.model_id))
@@ -139,7 +139,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         """
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
         profiles = EmbeddingProfileService(self.store.database_url)
-        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='unknown', litellm_params={'model': 'provider/unknown'})
+        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='unknown', bifrost_params={'model': 'provider/unknown'})
         prepared = SimpleNamespace(policy=SimpleNamespace(model='provider/unknown', tokenizer='unicode-characters', max_tokens=1200))
         with patch('shared.cloud_embedding_policy.cloud_preparation', return_value=prepared):
             profiles.set_cloud_selection(cloud, 384, 32, 1200)
@@ -156,7 +156,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         """
         from app.dataservices.embedding_profile_service import EmbeddingProfileService as Reader
         profiles = EmbeddingProfileService(self.store.database_url)
-        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', litellm_params={'model':'openai/text-embedding-3-small'})
+        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', bifrost_params={'model':'openai/text-embedding-3-small'})
         with patch('app.dataservices.embedding_profile_service.settings', SimpleNamespace(database_url=self.store.database_url)):
             profiles.set_cloud_selection(cloud, 1536, chunk_target_tokens=800)
             self.assertEqual(profiles.get_cloud_selection().chunk_target_tokens, 800)
@@ -164,7 +164,7 @@ class ModelSourceStoreTests(unittest.TestCase):
             profiles.set_local_selection('local-model', 384, chunk_target_tokens=200)
             self.assertEqual(profiles.get_local_selection().chunk_target_tokens, 200)
             self.assertEqual(Reader().get_active_profile().chunk_target_tokens, 200)
-            profiles.set_active_route('cloud_litellm')
+            profiles.set_active_route('cloud_bifrost')
             self.assertEqual(Reader().get_active_profile().chunk_target_tokens, 800)
 
     def test_clear_active_cloud_does_not_choose_fallback_or_clear_new_selection(self):
@@ -175,7 +175,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         """
         profiles = EmbeddingProfileService(self.store.database_url)
         profiles.set_local_selection('local-model', 384)
-        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', litellm_params={'model':'openai/text-embedding-3-small'})
+        cloud = SimpleNamespace(model_id=str(uuid4()), model_name='embedding', bifrost_params={'model':'openai/text-embedding-3-small'})
         profiles.set_cloud_selection(cloud, 1536)
         with self.assertRaises(EmbeddingProfileError):
             profiles.clear_cloud_selection(str(uuid4()))
@@ -194,7 +194,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         self.source.endpoint = 'http://llm:9000/v1'
         self.store.save(self.source)
         self.assertEqual(self.store.source(self.source.id).endpoint, self.source.endpoint)
-        model = LiteLlmModelInput('fixture', self.source.id, 'model')
+        model = BifrostModelInput('fixture', self.source.id, 'model')
         self.store.save_deployment(str(uuid4()), model)
         with self.assertRaises(ModelSourceError):
             self.store.delete(self.source.id)
@@ -216,21 +216,21 @@ class ModelSourceStoreTests(unittest.TestCase):
         WHEN str() runs.
         THEN failed application is retryable and key free.
         """
-        class Service(LiteLlmModelService):
+        class Service(BifrostModelService):
             failed = True
             payloads = []
 
             def _request(self, method, path, payload=None):
                 if path == '/v2/model/info': return {'data': []}
                 self.payloads.append(payload)
-                if self.failed: raise LiteLlmModelError('fixture failure')
+                if self.failed: raise BifrostModelError('fixture failure')
                 return {}
 
         # Inject the isolated registry without requiring a deployment environment.
         service = Service.__new__(Service); service.store = self.store
         model_id = str(uuid4())
-        with self.assertRaises(LiteLlmModelError):
-            service.update_model(model_id, LiteLlmModelInput('fixture', self.source.id, 'model'))
+        with self.assertRaises(BifrostModelError):
+            service.update_model(model_id, BifrostModelInput('fixture', self.source.id, 'model'))
         self.assertEqual(self.store.deployment(model_id)['sync_state'], 'failed')
         service.failed = False; service.synchronize(model_id)
         self.assertEqual(self.store.deployment(model_id)['sync_state'], 'applied')
@@ -267,7 +267,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         THEN used provider removal reports count and retains models.
         """
         model_id = str(uuid4())
-        self.store.save_deployment(model_id, LiteLlmModelInput('test-model', self.source.id, 'model'))
+        self.store.save_deployment(model_id, BifrostModelInput('test-model', self.source.id, 'model'))
         self.assertEqual(self.store.usage_counts()[self.source.id], 1)
         with self.assertRaisesRegex(ModelSourceError, 'in use by 1 model'):
             self.store.delete(self.source.id)
@@ -284,7 +284,7 @@ class ModelSourceStoreTests(unittest.TestCase):
         THEN stale synchronization cannot report new edit applied.
         """
         model_id = str(uuid4())
-        model = LiteLlmModelInput('fixture', self.source.id, 'model')
+        model = BifrostModelInput('fixture', self.source.id, 'model')
         self.store.save_deployment(model_id, model)
         revision = self.store.deployment(model_id)['revision']
         model.provider_model_name = 'new-model'

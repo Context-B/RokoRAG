@@ -8,7 +8,7 @@ database_url = "postgresql://rokorag:rokorag@localhost:15432/rokorag"
 docling_url = "http://localhost:5001"
 signoz_url = "http://localhost:18040"
 traefik_url = "http://localhost:80"
-litellm_url = "http://localhost:11400"
+bifrost_url = "http://localhost:11400"
 
 [docling]
 convert_endpoint = "/v1/chunk/hierarchical/file"

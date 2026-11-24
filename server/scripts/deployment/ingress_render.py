@@ -85,7 +85,7 @@ def configure(config, stack, assets):
             edge['environment']['CF_DNS_API_TOKEN_FILE'] = '/run/rokorag-dns/token'
             edge['volumes'].append(dict(type='bind', source=str(base / 'dns'), target='/run/rokorag-dns', read_only=True))
     # One public router per interface; internal ports are never published.
-    for name in ('console', 'keycloak', 'oauth2-proxy', 'signoz', 'litellm', 'rokorag'):
+    for name in ('console', 'keycloak', 'oauth2-proxy', 'signoz', 'bifrost', 'rokorag'):
         if name in services:
             services[name].pop('ports', None)
     routes = {

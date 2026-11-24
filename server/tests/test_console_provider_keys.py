@@ -97,7 +97,7 @@ class ConsoleProviderKeyTests(unittest.IsolatedAsyncioTestCase):
                                     mode=mode, model_id='selected-deployment', model_name='shared-name')
             service = Mock()
             service.list_models.return_value = [model]
-            with patch.object(model_sources.LiteLlmModelService, 'from_environment', return_value=service), \
+            with patch.object(model_sources.BifrostModelService, 'from_environment', return_value=service), \
                  patch.object(model_sources, 'page'):
                 model_sources.action(Mock(), self.source.id, 'test')
             self.assertEqual(service._request.call_args.args[2]['model'], 'selected-deployment')

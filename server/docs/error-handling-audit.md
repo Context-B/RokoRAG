@@ -32,7 +32,7 @@ sanitized, and CI includes focused tests for the corrected boundaries.
 ## Audit result
 
 The initial audit was completed on 2026-09-24. Corrected boundaries cover
-FastEmbed model download and inference, LiteLLM deployment, Native storage,
+FastEmbed model download and inference, BiFrost deployment, Native storage,
 search API failures, sync-run credential validation, MCP search transport,
 MCP token verification, OAuth metadata forwarding, and tunnel lifecycle
 management.

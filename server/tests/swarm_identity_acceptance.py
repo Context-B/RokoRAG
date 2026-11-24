@@ -152,7 +152,7 @@ def console_service():
         '-e', 'KEYCLOAK_URL=' + gateway, '-e', 'KEYCLOAK_PUBLIC_URL=' + gateway,
         '-e', 'CONSOLE_PUBLIC_URL=http://console.invalid',
         '-e', 'OAUTH2_PROXY_PUBLIC_URL=http://gateway.invalid',
-        '-e', 'LITELLM_PUBLIC_URL=http://litellm.invalid',
+        '-e', 'BIFROST_PUBLIC_URL=http://bifrost.invalid',
         '-e', 'ROKORAG_SECRET_ENV=' + json.dumps(console_map),
         '--label', 'rokorag.acceptance=idp', '--entrypoint', '/bin/sleep', APP_IMAGE, '3600')
     for _ in range(90):

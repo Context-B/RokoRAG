@@ -3,9 +3,8 @@
 RokoRAG owns non-secret model sources and deployments in PostgreSQL. Native owns
 provider API keys in Windows Credential Manager. The Bifrost model gateway's
 RokoRAG adapter obtains keys through the shared Native gateway. The deployed
-service retains the compatibility name `litellm`; that name does not denote a
-separate Native identity. Provider keys are not model database fields or
-deployment settings.
+`bifrost` service uses the shared application identity. Provider keys stay in
+Windows Credential Manager.
 
 ## Setup
 
@@ -78,9 +77,8 @@ require another lookup. Each Bifrost replica has its own cache and initial looku
 The cache survives a Native outage for an already loaded, still-valid run; a new
 lookup or unavailable database validation fails closed. Python/SDK request strings
 cannot be reliably zeroed; buffer overwriting is not a secure-memory guarantee.
-Credential caching belongs to the RokoRAG adapter. Do not infer SDK/client-cache
-behavior from the retained `litellm` service name. See the
-[Bifrost runtime](../deployment/bifrost/README.md) for adapter architecture.
+The RokoRAG adapter owns credential caching.
+[BiFrost runtime](../deployment/bifrost/README.md)
 
 
 Apply AI migration `004_credential_cache_epochs.sql` and indexing migration

@@ -8,17 +8,17 @@ from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
 from jinja2 import Environment, FileSystemLoader
-from console.services.litellm_model_service import LiteLlmModelService, LiteLlmModelError
+from console.services.bifrost_model_service import BifrostModelService, BifrostModelError
 
 
 class ModelInventoryTests(unittest.TestCase):
     def setUp(self):
-        self.service = LiteLlmModelService.__new__(LiteLlmModelService)
+        self.service = BifrostModelService.__new__(BifrostModelService)
         self.service.store = Mock()
         self.service.store.deployments.return_value = []
         self.service.store.query.return_value = []
         self.remote = {'model_name': 'duplicate-name', 'model_info': {'id': 'obsolete-id', 'mode': 'embedding'},
-                       'litellm_params': {'model': 'openai/embedding'}}
+                       'bifrost_params': {'model': 'openai/embedding'}}
         self.service._request = Mock(return_value={'data': [self.remote]})
 
     def test_remote_only_model_is_visible_and_deletable_but_not_assignable(self):
@@ -59,15 +59,15 @@ class ModelInventoryTests(unittest.TestCase):
         WHEN self.service.list_models() runs.
         THEN inventory failure is not silently hidden.
         """
-        self.service._request.side_effect = LiteLlmModelError('offline')
-        with self.assertRaisesRegex(LiteLlmModelError, 'cannot be verified.*offline'):
+        self.service._request.side_effect = BifrostModelError('offline')
+        with self.assertRaisesRegex(BifrostModelError, 'cannot be verified.*offline'):
             self.service.list_models()
 
-    def test_synchronization_failure_preserves_litellm_detail(self):
+    def test_synchronization_failure_preserves_bifrost_detail(self):
         """
         GIVEN the model inventory case configured with row.
         WHEN self.service.synchronize() runs.
-        THEN synchronization failure preserves LiteLLM detail.
+        THEN synchronization failure preserves BiFrost detail.
         """
         from shared.model_sources import ModelSource
         row = {'id': 'deployment', 'source_id': 'connection', 'model_name': 'name',
@@ -76,26 +76,26 @@ class ModelInventoryTests(unittest.TestCase):
         self.service.store.source.return_value = ModelSource(
             'connection', 'openai', 'https://api.openai.com/v1'
         )
-        self.service._request.side_effect = LiteLlmModelError('provider rejected the model')
-        with self.assertRaisesRegex(LiteLlmModelError, 'provider rejected the model') as raised:
+        self.service._request.side_effect = BifrostModelError('provider rejected the model')
+        with self.assertRaisesRegex(BifrostModelError, 'provider rejected the model') as raised:
             self.service.synchronize('deployment')
-        self.assertIsInstance(raised.exception.__cause__, LiteLlmModelError)
+        self.assertIsInstance(raised.exception.__cause__, BifrostModelError)
         self.service.store.mark.assert_called_once_with('deployment', 'failed', 3)
 
     def test_http_error_detail_is_bounded_and_master_key_is_redacted(self):
         """
         GIVEN the model inventory fixtures used by this case.
-        WHEN LiteLlmModelService._request.__get__() runs.
+        WHEN BifrostModelService._request.__get__() runs.
         THEN HTTP error detail is bounded and master key is redacted.
         """
-        self.service.base_url = 'http://litellm:4000'
+        self.service.base_url = 'http://bifrost:4000'
         self.service.timeout_seconds = 10
         self.service.master_key = 'private-master-key'
-        self.service._request = LiteLlmModelService._request.__get__(self.service)
+        self.service._request = BifrostModelService._request.__get__(self.service)
         body = b'{"error":{"message":"provider failed with private-master-key"}}'
-        error = HTTPError('http://litellm/model', 400, 'Bad Request', {}, BytesIO(body))
-        with patch('console.services.litellm_model_service.urlopen', side_effect=error), \
-                self.assertRaises(LiteLlmModelError) as raised:
+        error = HTTPError('http://bifrost/model', 400, 'Bad Request', {}, BytesIO(body))
+        with patch('console.services.bifrost_model_service.urlopen', side_effect=error), \
+                self.assertRaises(BifrostModelError) as raised:
             self.service._request('GET', '/model')
         self.assertIn('provider failed with [redacted]', str(raised.exception))
         self.assertNotIn('private-master-key', str(raised.exception))
@@ -119,6 +119,6 @@ class ModelInventoryTests(unittest.TestCase):
         THEN referenced model delete retains registry.
         """
         self.service.store.query.return_value = [{'exists': 1}]
-        with self.assertRaisesRegex(LiteLlmModelError, 'different embedding model'):
+        with self.assertRaisesRegex(BifrostModelError, 'different embedding model'):
             self.service.delete_model('obsolete-id')
         self.assertFalse(any('DELETE' in call.args[0] for call in self.service.store.query.call_args_list))

@@ -168,7 +168,7 @@ class RequiredFormatAcceptanceTests(unittest.TestCase):
                     SELECT profile_name, route_type, vector_dimensions
                     FROM ai.embedding_profiles
                     WHERE is_active
-                      AND route_type IN ('local_fastembed', 'cloud_litellm')
+                      AND route_type IN ('local_fastembed', 'cloud_bifrost')
                     ORDER BY route_type
                     """
                 )
@@ -180,7 +180,7 @@ class RequiredFormatAcceptanceTests(unittest.TestCase):
             }
             for name, route, dimensions in rows
         }
-        missing = {"local_fastembed", "cloud_litellm"} - profiles.keys()
+        missing = {"local_fastembed", "cloud_bifrost"} - profiles.keys()
         if missing:
             raise unittest.SkipTest(
                 f"Configure both embedding routes before running FIND-004; missing {sorted(missing)}"

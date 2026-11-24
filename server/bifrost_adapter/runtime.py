@@ -20,8 +20,8 @@ from shared.run_credentials import RunCredentialCache
 from shared.model_providers import PROVIDERS, CUSTOM_BASES, bedrock_region, validate_bedrock_model
 
 FORBIDDEN = {'api_key', 'api_base', 'api_version', 'base_url', 'api_base_url',
-             'custom_llm_provider', 'model_info', 'litellm_params', 'client',
-             'extra_headers', 'headers', 'organization', 'litellm_credential_name',
+             'custom_llm_provider', 'model_info', 'bifrost_params', 'litellm_params', 'client',
+             'extra_headers', 'headers', 'organization', 'bifrost_credential_name', 'litellm_credential_name',
              'fallbacks', 'provider', 'extra_fields', 'extra_params'}
 
 
@@ -149,12 +149,14 @@ class Gateway:
         return name
 
     def model_view(self, row):
+        """Render one stored deployment with canonical and legacy metadata keys."""
         source = self.store.source(row['source_id'])
         model = row['provider_model_name']
-        info = dict(self.catalog.get(model) or self.catalog.get(f'{source.litellm_provider}/{model}') or {})
+        info = dict(self.catalog.get(model) or self.catalog.get(f'{source.bifrost_provider}/{model}') or {})
         info.update(id=str(row['id']), blocked=not row['is_active'])
+        params = {'model': f'{source.bifrost_provider}/{model}', 'api_base': source.endpoint}
         return {'model_name': row['model_name'], 'model_info': info,
-                'litellm_params': {'model': f'{source.litellm_provider}/{model}', 'api_base': source.endpoint}}
+                'bifrost_params': params, 'litellm_params': params}
 
 
 def create_app(gateway, master_key):
@@ -181,9 +183,11 @@ def create_app(gateway, master_key):
         return {'status': 'ok', 'gateway': 'bifrost'}
 
     @app.get('/v2/model/info')
-    async def models(litellm_model_id: str | None = None):
+    async def models(bifrost_model_id: str | None = None, litellm_model_id: str | None = None):
+        """List deployments or filter by ID, preferring the canonical query key."""
+        model_id = bifrost_model_id if bifrost_model_id is not None else litellm_model_id
         def read():
-            rows = [gateway.store.deployment(litellm_model_id)] if litellm_model_id else gateway.store.deployments()
+            rows = [gateway.store.deployment(model_id)] if model_id else gateway.store.deployments()
             return {'data': [gateway.model_view(row) for row in rows]}
         return await run_in_threadpool(read)
 

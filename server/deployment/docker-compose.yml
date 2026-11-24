@@ -39,8 +39,8 @@ services:
         through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
       DOCLING_URL: http://docling:5001
       DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
-      LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      BIFROST_URL: http://bifrost:4000
+      BIFROST_MASTER_KEY: ${BIFROST_MASTER_KEY-${LITELLM_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}}
       FASTEMBED_URL: http://fastembed:8020
       NATIVE_AGENT_CLIENT_MODE: ${NATIVE_AGENT_CLIENT_MODE:-logging}
       NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
@@ -66,8 +66,8 @@ services:
         through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable
       DOCLING_URL: http://docling:5001
       DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
-      LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      BIFROST_URL: http://bifrost:4000
+      BIFROST_MASTER_KEY: ${BIFROST_MASTER_KEY-${LITELLM_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}}
       FASTEMBED_URL: http://fastembed:8020
       NATIVE_AGENT_CLIENT_MODE: ${NATIVE_AGENT_CLIENT_MODE:-logging}
       NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
@@ -113,7 +113,7 @@ services:
     environment:
       CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}
       SIGNOZ_PUBLIC_URL: ${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}
-      LITELLM_PUBLIC_URL: ${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}
+      BIFROST_PUBLIC_URL: ${BIFROST_PUBLIC_URL-${LITELLM_PUBLIC_URL:?set BIFROST_PUBLIC_URL}}
       KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}
       TRAEFIK_DASHBOARD_PUBLIC_URL: ${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}
       TRAEFIK_DASHBOARD_ENABLED: ${TRAEFIK_DASHBOARD_ENABLED:-false}
@@ -332,15 +332,14 @@ services:
     networks:
       - rokorag
 
-  litellm:
-    # Stable internal service alias; this image contains Bifrost, not LiteLLM.
+  bifrost:
     build:
       context: ..
       dockerfile: deployment/Dockerfile.bifrost
     image: rokorag-bifrost:${APP_VERSION:-dev}
     restart: always
     environment:
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      BIFROST_MASTER_KEY: ${BIFROST_MASTER_KEY-${LITELLM_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}}
       ROKORAG_DATABASE_URL: postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}
       NATIVE_AGENT_GRPC_ADDRESS: unix:/run/rokorag-agent/agent.sock
     labels:
@@ -355,9 +354,10 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - litellm_agent_socket:/run/rokorag-agent:ro
+      - bifrost_agent_socket:/run/rokorag-agent:ro
     networks:
-      - rokorag
+      rokorag:
+        aliases: [litellm]
 
   console:
     # The CONSOLE_HOST_PORT binding is loopback-only until the
@@ -391,13 +391,13 @@ services:
       # Swarm production stack deliberately omits these two entries.
       KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}
       KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}
-      LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
-      LITELLM_OIDC_CLIENT_SECRET: ${LITELLM_OIDC_CLIENT_SECRET:?set LITELLM_OIDC_CLIENT_SECRET}
+      BIFROST_URL: http://bifrost:4000
+      BIFROST_MASTER_KEY: ${BIFROST_MASTER_KEY-${LITELLM_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}}
+      BIFROST_OIDC_CLIENT_SECRET: ${BIFROST_OIDC_CLIENT_SECRET-${LITELLM_OIDC_CLIENT_SECRET:?set BIFROST_OIDC_CLIENT_SECRET}}
       ROKORAG_URL: http://rokorag:8000
       FASTEMBED_URL: http://fastembed:8020
       SIGNOZ_PUBLIC_URL: ${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}
-      LITELLM_PUBLIC_URL: ${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}
+      BIFROST_PUBLIC_URL: ${BIFROST_PUBLIC_URL-${LITELLM_PUBLIC_URL:?set BIFROST_PUBLIC_URL}}
       TRAEFIK_DASHBOARD_PUBLIC_URL: ${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}
     labels:
       traefik.enable: "true"
@@ -416,7 +416,7 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-      litellm:
+      bifrost:
         condition: service_healthy
       rokorag:
         condition: service_healthy
@@ -441,8 +441,8 @@ services:
       DOCLING_URL: http://docling:5001
       DOCLING_TIMEOUT_SECONDS: ${DOCLING_TIMEOUT_SECONDS:-300}
       SIGNOZ_URL: http://signoz:8080
-      LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}
+      BIFROST_URL: http://bifrost:4000
+      BIFROST_MASTER_KEY: ${BIFROST_MASTER_KEY-${LITELLM_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}}
       OAUTH2_PROXY_AUTH_URL: http://console:8010/internal/tool-auth/shared
       SIGNOZ_AUTH_PROXY_URL: http://console:8010/internal/tool-auth/administrator
     healthcheck:
@@ -454,7 +454,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      litellm:
+      bifrost:
         condition: service_healthy
     networks:
       - rokorag
@@ -502,7 +502,7 @@ services:
   # expose the right boundaries already, and text-only semantic splitting can
   # discard useful cues.
   # Embedding is a separate downstream concern with two compatible paths:
-  # cloud embeddings via LiteLLM, or local embeddings via FastEmbed.
+  # cloud embeddings via BiFrost, or local embeddings via FastEmbed.
   docling:
     # The optional Docling host binding is a required deployment parameter.
     profiles:
@@ -528,7 +528,7 @@ networks:
     driver: bridge
 
 volumes:
-  litellm_agent_socket:
+  bifrost_agent_socket:
   indexer_agent_socket:
   rabbitmq-data:
   postgres_data:

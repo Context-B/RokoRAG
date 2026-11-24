@@ -42,7 +42,7 @@ def query_vector(query, profile):
         if len(vectors) != 1:
             raise SearchNotReady('Invalid query embedding response')
         vector = vectors[0]
-    elif profile['route_type'] == 'cloud_litellm':
+    elif profile['route_type'] == 'cloud_bifrost':
         vector = EmbeddingService().embed_cloud(query, profile['model_reference'], profile['vector_dimensions'],
                                                input_type='query', chunk_chars=profile.get('chunk_chars'), chunk_target_tokens=profile.get('chunk_target_tokens', 400))
     else:

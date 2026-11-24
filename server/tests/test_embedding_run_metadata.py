@@ -8,7 +8,7 @@ from unittest.mock import patch
 from io import BytesIO
 from urllib.error import HTTPError
 
-from app.dataservices.litellm_model_service import LiteLlmModelService, LiteLlmCredentialError
+from app.dataservices.bifrost_model_service import BifrostModelService, BifrostCredentialError
 from app.services.embedding_service import EmbeddingService
 
 
@@ -20,10 +20,10 @@ class EmbeddingRunMetadataTests(unittest.TestCase):
         THEN model.model_name equals 'openai/text-embedding-3-large' and
           client._request.call_args.args[2]['model'] equals 'deployment'.
         """
-        client = LiteLlmModelService()
+        client = BifrostModelService()
         client._request = Mock(return_value={'data': [{'model_name': 'old-display-name',
             'model_info': {'id': 'deployment', 'mode': 'embedding'},
-            'litellm_params': {'model': 'openai/text-embedding-3-large'}}]})
+            'bifrost_params': {'model': 'openai/text-embedding-3-large'}}]})
         model = client.get_model('deployment')
         self.assertEqual(model.model_name, 'openai/text-embedding-3-large')
         client._request.return_value = {'data': []}
@@ -37,25 +37,25 @@ class EmbeddingRunMetadataTests(unittest.TestCase):
         WHEN client._request() runs.
         THEN credential failure is distinguished from generic provider failure.
         """
-        client = LiteLlmModelService()
+        client = BifrostModelService()
         for headers in ({'X-ROKORAG-Failure': 'credential_unavailable'}, {}):
-            error = HTTPError('http://litellm', 503, 'Unavailable', headers,
+            error = HTTPError('http://bifrost', 503, 'Unavailable', headers,
                               BytesIO(b'{"error":{"message":"ROKORAG_CREDENTIAL_UNAVAILABLE: Native timed out"}}'))
-            with patch('app.dataservices.litellm_model_service.urlopen', side_effect=error):
-                with self.assertRaises(LiteLlmCredentialError):
+            with patch('app.dataservices.bifrost_model_service.urlopen', side_effect=error):
+                with self.assertRaises(BifrostCredentialError):
                     client._request('POST', '/embeddings', {})
 
-    def test_embedding_run_reaches_litellm_request_without_credentials(self):
+    def test_embedding_run_reaches_bifrost_request_without_credentials(self):
         """
         GIVEN the embedding run metadata case configured with client and run.
         WHEN service.embed_cloud() runs.
         THEN service.embed_cloud() equals [0.1, 0.2] and
           client._request.call_args.args[2] equals the expected value.
         """
-        client = LiteLlmModelService()
+        client = BifrostModelService()
         client._request = Mock(return_value={'data': [{'index': 0, 'embedding': [.1, .2]}]})
         client.get_model = Mock(return_value=SimpleNamespace(is_active=True, mode='embedding', model_name='openai/text-embedding-3-small', model_id='deployment'))
-        service = EmbeddingService(litellm_model_service=client)
+        service = EmbeddingService(bifrost_model_service=client)
         run = {'job_id': 'fixture-job', 'run_number': 2}
         self.assertEqual(service.embed_cloud('text', 'deployment', 2, sync_run=run), [.1, .2])
         self.assertEqual(client._request.call_args.args[2], {

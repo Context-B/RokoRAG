@@ -22,7 +22,8 @@ def console_access_allowed(principal, method: str, path: str) -> bool:
                          ('POST', '/admin/native-agent/test')}:
         return True
     for roots, role in (
-        (('/admin/ai', '/admin/chat-clients', '/admin/https', '/services/backups', '/services/litellm'), PIPELINE_ADMIN_ROLE),
+        (('/admin/ai', '/admin/chat-clients', '/admin/https', '/services/backups', '/services/bifrost',
+          '/services/litellm'), PIPELINE_ADMIN_ROLE),
         (('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-checker'), INDEXING_ADMIN_ROLE),
     ):
         if any(path == root or path.startswith(root + '/') for root in roots):

@@ -1,3 +1,4 @@
+"""Exercise the gateway API with in-memory model data and a simulated upstream."""
 # SPDX-License-Identifier: GPL-3.0-only
 import json
 import unittest
@@ -40,6 +41,34 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.gateway.cache.close()
         await self.client.aclose()
         await self.upstream.aclose()
+
+    async def test_model_metadata_supports_both_query_names(self):
+        """GIVEN a model deployment and old and new metadata clients.
+        WHEN either client requests the model by ID.
+        THEN both receive the same model with their expected metadata key.
+        """
+        url = '/v2/model/info'
+        legacy = await self.client.get(url, params={'litellm_model_id': self.row['id']})
+        canonical = await self.client.get(url, params={
+            'bifrost_model_id': self.row['id'], 'litellm_model_id': 'ignored'})
+        self.assertEqual((legacy.status_code, canonical.status_code), (200, 200))
+        self.assertEqual(legacy.json(), canonical.json())
+        model, = canonical.json()['data']
+        self.assertEqual(model['model_info']['id'], self.row['id'])
+        self.assertEqual(model['bifrost_params'], model['litellm_params'])
+        self.store.deployment.assert_called_with(self.row['id'])
+
+    async def test_health_reports_bifrost_only_when_runtime_is_ready(self):
+        """GIVEN an adapter with a loopback runtime.
+        WHEN the installer probes liveness before and after runtime readiness.
+        THEN it observes a failure followed by a healthy BiFrost status.
+        """
+        self.status = 503
+        pending = await self.client.get('/health/liveliness', headers={'Authorization': ''})
+        self.status = 200
+        ready = await self.client.get('/health/liveliness', headers={'Authorization': ''})
+        self.assertEqual(pending.status_code, 503)
+        self.assertEqual(ready.json(), {'status': 'ok', 'gateway': 'bifrost'})
 
     async def test_registered_model_routes_with_native_key_only_on_inference(self):
         """

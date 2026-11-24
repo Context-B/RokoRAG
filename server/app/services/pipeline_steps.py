@@ -116,7 +116,7 @@ def _resolve_embedding_profile() -> dict[str, Any]:
     model_reference = (
         profile.fastembed_model_name
         if profile.route_type == "local_fastembed"
-        else profile.litellm_model_id
+        else profile.bifrost_model_id
     )
     if not model_reference:
         raise RuntimeError(f"Embedding profile {profile.profile_name} has no model assigned.")

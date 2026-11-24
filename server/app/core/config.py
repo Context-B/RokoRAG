@@ -1,3 +1,4 @@
+"""Load application Settings from local TOML, environment, and parser overrides."""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -7,6 +8,7 @@ from dataclasses import dataclass, field, replace
 import tomllib
 
 from app.core.parsers import validate_parser_name
+from shared.bifrost_settings import environment_value
 from shared.docling_config import load_docling_overrides
 
 
@@ -29,9 +31,9 @@ class Settings:
     database_url: str = "postgresql://rokorag:rokorag@localhost:5433/rokorag"
     docling_url: str = "http://localhost:8085"
     signoz_url: str = "http://localhost:3301"
-    litellm_url: str = "http://localhost:11400"
+    bifrost_url: str = "http://localhost:11400"
     fastembed_url: str = "http://localhost:18020"
-    litellm_master_key: str = "change-me"
+    bifrost_master_key: str = "change-me"
     docling_enabled: bool = True
 
 
@@ -80,9 +82,9 @@ def load_settings(config_path: str | os.PathLike[str] = "rokorag.local.toml") ->
             database_url=service_config.get("database_url", settings.database_url),
             docling_url=service_config.get("docling_url", settings.docling_url),
             signoz_url=service_config.get("signoz_url", settings.signoz_url),
-            litellm_url=service_config.get("litellm_url", settings.litellm_url),
+            bifrost_url=service_config.get("bifrost_url", service_config.get("litellm_url", settings.bifrost_url)),
             fastembed_url=service_config.get("fastembed_url", settings.fastembed_url),
-            litellm_master_key=settings.litellm_master_key,
+            bifrost_master_key=settings.bifrost_master_key,
             docling_enabled=True,
         )
 
@@ -102,9 +104,9 @@ def load_settings(config_path: str | os.PathLike[str] = "rokorag.local.toml") ->
         database_url=os.getenv("DATABASE_URL", settings.database_url),
         docling_url=os.getenv("DOCLING_URL", settings.docling_url),
         signoz_url=os.getenv("SIGNOZ_URL", settings.signoz_url),
-        litellm_url=os.getenv("LITELLM_URL", settings.litellm_url),
+        bifrost_url=environment_value("BIFROST_URL", settings.bifrost_url),
         fastembed_url=os.getenv("FASTEMBED_URL", settings.fastembed_url),
-        litellm_master_key=os.getenv("LITELLM_MASTER_KEY", settings.litellm_master_key),
+        bifrost_master_key=environment_value("BIFROST_MASTER_KEY", settings.bifrost_master_key),
         docling_enabled=os.getenv("DOCLING_ENABLED", str(settings.docling_enabled)).lower() == "true",
     )
 

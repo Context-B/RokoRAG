@@ -17,8 +17,8 @@ own terms. Review actual artifacts and applicable terms before publication.
 | Console desktop bundles | Go proxy binaries and their module dependencies, including SSPI | `clients/claude-desktop/go.mod`, binary build metadata and bundle manifests |
 | Downloaded models | FastEmbed and Docling model artifacts, separately from software licenses | Exact model revisions, downloaded files and publisher terms |
 
-The compatibility service name `litellm` does not indicate a shipped LiteLLM binary
-or an enabled LiteLLM Admin UI. Bifrost routing is the current model gateway.
+The `bifrost` service provides model routing through the BiFrost binary and
+RokoRAG adapter.
 Published images distribute their installed dependencies even when upstream images
 are pulled separately. Optional image archives add further distributed artifacts.
 

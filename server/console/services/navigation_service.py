@@ -44,8 +44,8 @@ class NavigationService:
                 authentication_ready=True,
             ),
             ServiceLink(
-                key="litellm",
-                name="Bifrost models",
+                key="bifrost",
+                name="BiFrost models",
                 description="Administer cloud model deployments and providers.",
                 url="/admin/ai?tab=models",
                 authentication="RokoRAG Console session",
@@ -78,4 +78,4 @@ class NavigationService:
         )
         return tuple(link for link in links
                      if (link.key not in {'keycloak', 'keycloak-advanced'} or identity_administrator)
-                     and (link.key not in {'backups', 'litellm'} or pipeline_administrator))
+                     and (link.key not in {'backups', 'bifrost'} or pipeline_administrator))

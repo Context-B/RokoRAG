@@ -27,7 +27,7 @@ receipt identities. Legacy dispatcher and replay-compatibility tests are removed
 ## Integration tests
 
 Integration tests will exercise real service boundaries such as PostgreSQL and
-pgvector migrations, RabbitMQ delivery and runner execution, Docling conversion, LiteLLM,
+pgvector migrations, RabbitMQ delivery and runner execution, Docling conversion, BiFrost,
 and FastEmbed. They must isolate their database state and use explicit test
 fixtures. Coverage beyond the PostgreSQL scan tests below remains part of FIND-006.
 

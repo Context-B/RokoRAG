@@ -22,7 +22,7 @@ import psycopg
 
 from app.core.config import settings
 from app.dataservices.docling_api_client import NoExtractableText
-from app.dataservices.litellm_model_service import LiteLlmModelResolutionError, LiteLlmCredentialError
+from app.dataservices.bifrost_model_service import BifrostModelResolutionError, BifrostCredentialError
 from app.core.parsers import UnsupportedFileFormatError, UnsupportedParserError
 from app.services.activity_progress_service import ActivityProgress
 from app.services.bulk_index_job_service import BulkIndexJobService
@@ -126,7 +126,7 @@ def cloud_rate_limit(error):
     cloud, seen = False, set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
-        cloud = cloud or isinstance(error, LiteLlmModelResolutionError)
+        cloud = cloud or isinstance(error, BifrostModelResolutionError)
         if isinstance(error, HTTPError):
             return error if cloud and error.code == 429 else None
         error = error.__cause__ or error.__context__
@@ -182,7 +182,7 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                     if stop.wait(random.uniform(.1, .5)):
                         raise DeliveryLost('Broker delivery ended')
                     continue
-                if isinstance(error, LiteLlmCredentialError) and event.get('bulk_job_id'):
+                if isinstance(error, BifrostCredentialError) and event.get('bulk_job_id'):
                     jobs.pause_provider(UUID(event['bulk_job_id']), event['bulk_run_number'],
                         'Native provider credential unavailable. Batch paused; restore Native connectivity '
                         'or update the provider key, then Resume. ' + str(error), retry_budget.resume_epoch)
@@ -305,7 +305,7 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                         budget = int(os.environ.get('PIPELINE_BUFFER_BYTES', str(4 * 1024 * 1024)))
                         prepared_chunks = prepare_chunks(chunks, profile, check, retry)
                         batch_size = profile.get('embedding_batch_size', default_embedding_batch_size(profile['route_type']))
-                        if profile['route_type'] == 'cloud_litellm':
+                        if profile['route_type'] == 'cloud_bifrost':
                             batch_size = min(batch_size, 300000 // profile['preparation']['max_tokens'])
                         for texts in embedding_batches(prepared_chunks, batch_size,
                                                        profile['vector_dimensions'], budget, clean=False):

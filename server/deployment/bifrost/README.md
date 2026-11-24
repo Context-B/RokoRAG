@@ -10,10 +10,11 @@ Bifrost listens only on loopback 8080. Neither the Bifrost API nor its dashboard
 is published by Traefik. Model management uses Console's existing authorization.
 
 `ai.model_sources` and `ai.model_deployments` remain authoritative. Existing IDs,
-embedding selections and indexed data survive the change. The internal service
-alias `litellm`, `LITELLM_URL`, `LITELLM_MASTER_KEY` and historical database field
-names remain compatibility names; they do not select the LiteLLM implementation.
-Old LiteLLM tables and unused saved settings are preserved but not consumed.
+embedding selections and indexed data survive the change. Use
+`http://bifrost:4000`, `BIFROST_URL`, and `BIFROST_MASTER_KEY` for new
+configuration. Existing settings and Swarm secret references map to their
+BiFrost names on upgrade. Migration 039 updates embedding profile identifiers
+and index snapshots. The retired LiteLLM tables remain available as historical data.
 
 Provider credentials are resolved from Native, retaining the run-scoped cache
 and its invalidation checks. Bifrost receives them only on inference requests.

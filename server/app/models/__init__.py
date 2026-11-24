@@ -9,7 +9,7 @@ from app.models.entities import (
     EmbeddingProfile,
     FilePattern,
     FolderScope,
-    LiteLLMModelConfig,
+    BifrostModelConfig,
     ModelConfig,
     ParserConfig,
     ProcessingEvent,

@@ -18,12 +18,13 @@ from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
+from shared.bifrost_settings import environment_value
 
 
 REALM_NAME = "rokorag"
 CONSOLE_CLIENT_ID = "rokorag-console"
 GATEWAY_CLIENT_ID = "rokorag-gateway"
-LITELLM_CLIENT_ID = "rokorag-litellm"
+BIFROST_CLIENT_ID = "rokorag-bifrost"
 ADMIN_GROUP = "rokorag-administrators"
 from shared.permissions import (IDENTITY_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE,
                                 APPLICATION_ROLES, API_AUDIENCE)
@@ -274,8 +275,8 @@ class KeycloakAdminClient:
         console_client_secret: str,
         gateway_public_url: str = "",
         gateway_client_secret: str = "",
-        litellm_public_url: str = "",
-        litellm_client_secret: str = "",
+        bifrost_public_url: str = "",
+        bifrost_client_secret: str = "",
     ) -> None:
         if not console_client_secret:
             raise IdentityBootstrapError("The Console OIDC client secret is not configured.")
@@ -882,14 +883,14 @@ class KeycloakAdminClient:
             else:
                 self._request("POST", path, representation, expected={201})
 
-    def _ensure_litellm_client(self, litellm_public_url: str, client_secret: str) -> None:
-        origin = litellm_public_url.rstrip("/")
+    def _ensure_bifrost_client(self, bifrost_public_url: str, client_secret: str) -> None:
+        origin = bifrost_public_url.rstrip("/")
         path = f"/admin/realms/{REALM_NAME}/clients"
-        query = urlencode({"clientId": LITELLM_CLIENT_ID})
+        query = urlencode({"clientId": BIFROST_CLIENT_ID})
         _, clients = self._request("GET", f"{path}?{query}", expected={200})
         representation = {
-            "clientId": LITELLM_CLIENT_ID,
-            "name": "RokoRAG LiteLLM",
+            "clientId": BIFROST_CLIENT_ID,
+            "name": "RokoRAG BiFrost",
             "enabled": True,
             "protocol": "openid-connect",
             "publicClient": False,
@@ -921,19 +922,19 @@ class KeycloakAdminClient:
             _, clients = self._request("GET", f"{path}?{query}", expected={200})
             if not clients:
                 raise IdentityBootstrapError(
-                    "Keycloak did not identify the created LiteLLM client."
+                    "Keycloak did not identify the created BiFrost client."
                 )
             client_id = quote(str(clients[0]["id"]), safe="")
-        self._ensure_litellm_role_mapper(client_id)
+        self._ensure_bifrost_role_mapper(client_id)
 
-    def _ensure_litellm_role_mapper(self, client_id: str) -> None:
+    def _ensure_bifrost_role_mapper(self, client_id: str) -> None:
         path = (
             f"/admin/realms/{REALM_NAME}/clients/{client_id}"
             "/protocol-mappers/models"
         )
         _, mappers = self._request("GET", path, expected={200})
         representation = {
-            "name": "RokoRAG LiteLLM realm roles",
+            "name": "RokoRAG BiFrost realm roles",
             "protocol": "openid-connect",
             "protocolMapper": "oidc-usermodel-realm-role-mapper",
             "consentRequired": False,
@@ -1075,8 +1076,8 @@ class IdentityBootstrapService:
         console_client_secret: str,
         gateway_public_url: str = "",
         gateway_client_secret: str = "",
-        litellm_public_url: str = "",
-        litellm_client_secret: str = "",
+        bifrost_public_url: str = "",
+        bifrost_client_secret: str = "",
     ) -> None:
         self.repository = repository
         self.keycloak = keycloak
@@ -1085,8 +1086,8 @@ class IdentityBootstrapService:
         self.console_client_secret = console_client_secret
         self.gateway_public_url = gateway_public_url
         self.gateway_client_secret = gateway_client_secret
-        self.litellm_public_url = litellm_public_url
-        self.litellm_client_secret = litellm_client_secret
+        self.bifrost_public_url = bifrost_public_url
+        self.bifrost_client_secret = bifrost_client_secret
 
     @classmethod
     def from_environment(cls) -> IdentityBootstrapService:
@@ -1105,8 +1106,8 @@ class IdentityBootstrapService:
             console_client_secret=os.environ.get("CONSOLE_OIDC_CLIENT_SECRET", ""),
             gateway_public_url=from_environment("OAUTH2_PROXY_PUBLIC_URL"),
             gateway_client_secret=os.environ.get("OAUTH2_PROXY_CLIENT_SECRET", ""),
-            litellm_public_url=from_environment("LITELLM_PUBLIC_URL"),
-            litellm_client_secret=os.environ.get("LITELLM_OIDC_CLIENT_SECRET", ""),
+            bifrost_public_url=from_environment("BIFROST_PUBLIC_URL"),
+            bifrost_client_secret=environment_value("BIFROST_OIDC_CLIENT_SECRET"),
         )
 
     def get_state(self) -> IdentityBootstrapState:
@@ -1150,8 +1151,8 @@ class IdentityBootstrapService:
                     self.console_client_secret,
                     self.gateway_public_url,
                     self.gateway_client_secret,
-                    self.litellm_public_url,
-                    self.litellm_client_secret,
+                    self.bifrost_public_url,
+                    self.bifrost_client_secret,
                 )
                 subject = self.keycloak.provision_local_administrator(values)
                 self.repository.grant_initial_identity_administrator(self.keycloak, subject)
@@ -1183,8 +1184,8 @@ class IdentityBootstrapService:
                     self.console_client_secret,
                     self.gateway_public_url,
                     self.gateway_client_secret,
-                    self.litellm_public_url,
-                    self.litellm_client_secret,
+                    self.bifrost_public_url,
+                    self.bifrost_client_secret,
                 )
                 issuer = self.keycloak.provision_enterprise_oidc(normalized)
             except IdentityBootstrapError as error:

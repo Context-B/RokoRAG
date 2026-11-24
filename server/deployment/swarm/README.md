@@ -277,7 +277,7 @@ installations now require Keycloak sign-in; see [identity setup](../../docs/IDEN
 Validated on the existing Docker Desktop development installation on 2026-09-07:
 
 Model administration uses Console Pipeline Config. The Bifrost dashboard is not
-published. Console requires sign-in; the former LiteLLM auto-login path is retired.
+published. Console requires sign-in for model administration.
 
 Run `uv run python scripts/deploy.py engine` to select and save the Docker connection
 without deploying services. It uses the same settings JSON selected by install/update

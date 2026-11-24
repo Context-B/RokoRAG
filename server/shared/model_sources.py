@@ -74,7 +74,8 @@ class ModelSource:
         return f'{self.local_name or provider} - {self.endpoint}'
 
     @property
-    def litellm_provider(self):
+    def bifrost_provider(self):
+        """Return the gateway provider name for this stored source."""
         return 'openai' if self.provider == 'local' else self.provider
 
 

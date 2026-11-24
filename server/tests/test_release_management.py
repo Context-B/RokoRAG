@@ -159,6 +159,8 @@ class ReleaseManagementTests(unittest.TestCase):
         WHEN m.managed_package() runs.
         THEN bifrost package uses implementation name not compatibility alias.
         """
+        self.assertEqual(m.managed_package('bifrost', {'build': {'dockerfile': 'deployment/Dockerfile.bifrost'}}),
+                         'rokorag-bifrost')
         self.assertEqual(m.managed_package('litellm', {'build': {'dockerfile': 'deployment/Dockerfile.bifrost'}}),
                          'rokorag-bifrost')
         self.assertEqual(m.managed_package('litellm', {'build': None}), 'rokorag-litellm')

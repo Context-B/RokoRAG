@@ -4,7 +4,7 @@ import pytest
 
 from console.main import local_embedding_limit
 from console.services.fastembed_model_service import FastEmbedModelService, FastEmbedModelError
-from console.services.litellm_model_service import LiteLlmModel
+from console.services.bifrost_model_service import BifrostModel
 from tests.test_embedding_config_display import render_config
 
 
@@ -14,8 +14,8 @@ def test_only_verified_cloud_limits_are_exposed():
     WHEN render_config() runs.
     THEN only verified cloud limits are exposed.
     """
-    models = [LiteLlmModel('known', 'Cohere', 'cohere', 'embed-english-light-v3.0'),
-              LiteLlmModel('unknown', 'Other', 'cohere', 'unknown')]
+    models = [BifrostModel('known', 'Cohere', 'cohere', 'embed-english-light-v3.0'),
+              BifrostModel('unknown', 'Other', 'cohere', 'unknown')]
     context, html = render_config(models)
     assert context['model_token_limits'] == {'known': 508}
     assert 'data-token-limit="508"' in html

@@ -114,7 +114,7 @@ def test_document_target_400_and_native_limits(name):
     THEN document target 400 and native limits.
     """
     native = cloud_preparation(name)
-    profile = {'route_type': 'cloud_litellm', 'preparation': native.policy.public()}
+    profile = {'route_type': 'cloud_bifrost', 'preparation': native.policy.public()}
     source = 'English sentence. 日本語 résumé 😀.\n\n' * 500
     chunks = list(prepare_chunks([source], profile, lambda: None, lambda fn: fn()))
     assert len(chunks) > 1

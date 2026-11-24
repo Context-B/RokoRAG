@@ -196,11 +196,11 @@ administrator password; Console uses both for setup verification.
 
 | Credential | Current consumers |
 | --- | --- |
-| PostgreSQL password | PostgreSQL, Keycloak, Console, application, indexing/scan/model/configuration/audit workers, tunnel manager, LiteLLM and migrations |
+| PostgreSQL password | PostgreSQL, Keycloak, Console, application, indexing/scan/model/configuration/audit workers, tunnel manager, BiFrost and migrations |
 | Same password used for RabbitMQ | RabbitMQ, application, indexing and scan workers |
 | Keycloak bootstrap administrator password | Keycloak and Console |
 | OIDC client/cookie secrets | Console, oauth2-proxy and signoz-authz according to their roles |
-| LiteLLM master key | Console, application, indexing/scan workers and LiteLLM |
+| BiFrost master key | Console, application, indexing/scan workers and BiFrost |
 | SigNoz tokenizer/root credentials | SigNoz |
 
 Recommended follow-up, separate from this verification fix:

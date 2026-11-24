@@ -71,7 +71,7 @@ class PreparationTests(unittest.TestCase):
         from types import SimpleNamespace
         from console.services.embedding_profile_service import EmbeddingProfileService, EmbeddingProfileError
         model = SimpleNamespace(model_id='fixture', model_name='Cohere Light', provider='cohere',
-            provider_model_name='embed-english-light-v3.0', litellm_params={'model': 'cohere/embed-english-light-v3.0'})
+            provider_model_name='embed-english-light-v3.0', bifrost_params={'model': 'cohere/embed-english-light-v3.0'})
         service = EmbeddingProfileService(database_url='postgresql://unused')
         with patch.object(service, '_stage_change', return_value=True):
             selection = service.set_cloud_selection(model, 384)
@@ -218,7 +218,7 @@ class PreparationTests(unittest.TestCase):
         """
         from types import SimpleNamespace
         from console.services.embedding_profile_service import EmbeddingProfileService, EmbeddingProfileError
-        model = SimpleNamespace(model_id='unknown-id', model_name='Unknown', litellm_params={'model':'unknown/model'})
+        model = SimpleNamespace(model_id='unknown-id', model_name='Unknown', bifrost_params={'model':'unknown/model'})
         with patch.object(EmbeddingProfileService, '_stage_change', return_value=True):
             selection = EmbeddingProfileService('unused').set_cloud_selection(model, 1024)
         self.assertIsNone(selection.chunk_chars)

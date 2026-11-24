@@ -17,7 +17,7 @@ from console.main import index, watched_folders
 
 PUBLIC_URLS = {
     "SIGNOZ_PUBLIC_URL": "http://localhost:18040",
-    "LITELLM_PUBLIC_URL": "http://localhost:11400",
+    "BIFROST_PUBLIC_URL": "http://localhost:11400",
     "KEYCLOAK_PUBLIC_URL": "http://localhost:18050",
     "TRAEFIK_DASHBOARD_PUBLIC_URL": "http://localhost:18081/dashboard/",
 }
@@ -51,7 +51,7 @@ class NavigationServiceTests(unittest.TestCase):
         """
         with patch.dict('os.environ', PUBLIC_URLS, clear=True):
             links = {link.key:link for link in NavigationService().links(no_auth=True, pipeline_administrator=True)}
-        self.assertEqual(links['litellm'].url, '/admin/ai?tab=models')
+        self.assertEqual(links['bifrost'].url, '/admin/ai?tab=models')
         self.assertNotIn('Keycloak', links['traefik'].authentication)
 
     def test_builds_all_human_facing_service_links_from_public_urls(self) -> None:
@@ -65,7 +65,7 @@ class NavigationServiceTests(unittest.TestCase):
             "os.environ",
             {
                 "SIGNOZ_PUBLIC_URL": "https://signoz.example.test",
-                "LITELLM_PUBLIC_URL": "https://litellm.example.test",
+                "BIFROST_PUBLIC_URL": "https://bifrost.example.test",
                 "KEYCLOAK_PUBLIC_URL": "https://identity.example.test",
                 "TRAEFIK_DASHBOARD_PUBLIC_URL": "https://edge.example.test/dashboard/",
             },
@@ -75,7 +75,7 @@ class NavigationServiceTests(unittest.TestCase):
 
         by_key = {link.key: link for link in links}
         self.assertEqual(
-            set(by_key), {"backups", "signoz", "litellm", "keycloak", "keycloak-advanced", "traefik"}
+            set(by_key), {"backups", "signoz", "bifrost", "keycloak", "keycloak-advanced", "traefik"}
         )
         self.assertEqual(
             by_key["keycloak"].url,
@@ -93,7 +93,7 @@ class NavigationServiceTests(unittest.TestCase):
             by_key["signoz"].authentication,
             "Shared sign-in; read-only logs and telemetry",
         )
-        self.assertTrue(by_key["litellm"].authentication_ready)
+        self.assertTrue(by_key["bifrost"].authentication_ready)
         self.assertTrue(by_key["traefik"].authentication_ready)
         self.assertEqual(by_key['backups'].url, '/services/backups')
 
@@ -104,18 +104,18 @@ class NavigationServiceTests(unittest.TestCase):
         THEN ValueError is raised.
         """
         for variable in PUBLIC_URLS:
-            if variable == 'LITELLM_PUBLIC_URL':
+            if variable == 'BIFROST_PUBLIC_URL':
                 continue  # Retired gateway UI; models use the Console origin.
             with self.subTest(variable=variable), patch.dict(
                 'os.environ', {**PUBLIC_URLS, variable: 'javascript:alert(1)'}, clear=True
             ), self.assertRaises(ValueError):
                 NavigationService().links(pipeline_administrator=True)
 
-    def test_litellm_links_to_the_administrative_ui(self) -> None:
+    def test_bifrost_links_to_the_administrative_ui(self) -> None:
         """
         GIVEN the console navigation fixtures used by this case.
         WHEN NavigationService.from_environment().links() runs.
-        THEN by_key['litellm'].url equals '/admin/ai?tab=models'.
+        THEN by_key['bifrost'].url equals '/admin/ai?tab=models'.
         """
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
             by_key = {
@@ -123,7 +123,7 @@ class NavigationServiceTests(unittest.TestCase):
             }
 
         self.assertEqual(
-            by_key["litellm"].url,
+            by_key["bifrost"].url,
             "/admin/ai?tab=models",
         )
 
@@ -358,12 +358,12 @@ class DashboardTemplateTests(unittest.TestCase):
         import json
         root = Path(__file__).parents[1]
         stack = json.loads((root / 'deployment/swarm/stack.template.json').read_text())
-        gateway = stack['services']['litellm']
+        gateway = stack['services']['bifrost']
         self.assertEqual(gateway['deploy']['labels']['traefik.enable'], 'false')
         self.assertNotIn('ports', gateway)
         self.assertNotIn('GENERIC_CLIENT_ID', gateway['environment'])
         self.assertNotIn('DATABASE_SCHEMA', gateway['environment'])
-        self.assertIn('LITELLM_MASTER_KEY', gateway['environment'])
+        self.assertIn('BIFROST_MASTER_KEY', gateway['environment'])
         self.assertFalse(any(':4000' in port for port in stack['services']['traefik']['ports']))
 
     def test_console_base_defers_navigation_to_gateway_toolbar(self) -> None:

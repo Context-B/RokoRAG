@@ -10,10 +10,10 @@ http:
           X-RokoRAG-Console-Session: ""
           X-RokoRAG-Console-CSRF: ""
 
-    litellm-docs-redirect:
+    bifrost-docs-redirect:
       redirectRegex:
         regex: "^https?://[^/]+/.*$"
-        replacement: '{{ env "CONSOLE_PUBLIC_URL" }}/services/litellm'
+        replacement: '{{ env "CONSOLE_PUBLIC_URL" }}/services/bifrost'
         permanent: false
 
     rokorag-signoz-light-theme:

@@ -4,14 +4,14 @@ import pytest
 
 from console.main import embedding_config, embedding_config_response, templates
 from console.services.embedding_profile_service import CloudEmbeddingSelection
-from console.services.litellm_model_service import LiteLlmModel
+from console.services.bifrost_model_service import BifrostModel
 
 
 def render_config(models, saved_selection=None, job=None, *, via_page=False, **edits):
     profiles = Mock()
     profiles.get_cloud_selection.return_value = saved_selection
     profiles.get_local_selection.return_value = None
-    profiles.get_active_route.return_value = 'cloud_litellm'
+    profiles.get_active_route.return_value = 'cloud_bifrost'
     with (
         patch('console.main.index_lifecycle_context', return_value={}),
         patch('console.main.embedding_models', return_value=models),
@@ -38,7 +38,7 @@ def test_cohere_defaults_to_verified_dimensions(reported_dimensions):
     WHEN render_config() runs.
     THEN cohere defaults to verified dimensions.
     """
-    model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0',
+    model = BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0',
                          output_vector_size=reported_dimensions)
     context, html = render_config([model])
     assert context['vector_dimensions'] == 384
@@ -53,7 +53,7 @@ def test_unknown_dimensions_are_blank_instead_of_openai_default():
     WHEN render_config() runs.
     THEN unknown dimensions are blank instead of openai default.
     """
-    model = LiteLlmModel('unknown-id', 'Unknown', 'cohere', 'unknown')
+    model = BifrostModel('unknown-id', 'Unknown', 'cohere', 'unknown')
     context, html = render_config([model])
     assert context['vector_dimensions'] == ''
     assert 'data-dimensions=""' in html
@@ -69,11 +69,11 @@ def test_pending_cohere_rebuild_distinguished_from_active_openai(status, via_pag
     THEN context['selection'].model_id equals 'cohere-id' and
       context['saved_selection'].model_id equals 'openai-id'.
     """
-    models = [LiteLlmModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536),
-              LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')]
+    models = [BifrostModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536),
+              BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')]
     selection = CloudEmbeddingSelection('openai-id', 'OpenAI', 1536)
     job = dict(id='job', status=status, completed_count=7, total_count=10, error=None,
-               target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id', vector_dimensions=384))
+               target_profile=dict(route_type='cloud_bifrost', model_reference='cohere-id', vector_dimensions=384))
     context, html = render_config(models, selection, job, via_page=via_page)
     assert context['selection'].model_id == 'cohere-id'
     assert context['saved_selection'].model_id == 'openai-id'
@@ -100,7 +100,7 @@ def test_source_wait_shows_removal_count_and_blocks_partial_switch():
     """
     job = dict(id='job',status='review',completed_count=99,total_count=105,
                deleted_count=5,waiting_count=1,failed_count=0,pending_count=0,error=None,
-               target_profile=dict(route_type='cloud_litellm',model_reference='model',vector_dimensions=384))
+               target_profile=dict(route_type='cloud_bifrost',model_reference='model',vector_dimensions=384))
     _, html = render_config([],job=job)
     assert 'Deleted files removed:</strong> 5' in html
     assert '99 ready / 105 documents' in html
@@ -115,7 +115,7 @@ def test_cancelled_rebuild_returns_to_active_selection():
     WHEN render_config() runs.
     THEN cancelled rebuild returns to active selection.
     """
-    model = LiteLlmModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536)
+    model = BifrostModel('openai-id', 'OpenAI', 'openai', 'text-embedding-3-small', output_vector_size=1536)
     context, _ = render_config([model], CloudEmbeddingSelection('openai-id', 'OpenAI', 1536),
                                dict(status='cancelled'))
     assert context['selection'].model_id == 'openai-id'
@@ -129,9 +129,9 @@ def test_submitted_edit_takes_precedence_over_pending_rebuild():
     THEN context['embedding_batch_size'] equals 16 and
       context['chosen_selection'].embedding_batch_size equals 32.
     """
-    model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
+    model = BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status='failed', completed_count=7, total_count=10, error=None,
-               target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id',
+               target_profile=dict(route_type='cloud_bifrost', model_reference='cohere-id',
                                    vector_dimensions=384, embedding_batch_size=32))
     edit = CloudEmbeddingSelection('cohere-id', 'Cohere', 384, 16)
     context, _ = render_config([model], job=job, selection=edit)
@@ -146,7 +146,7 @@ def test_completed_rebuild_displays_saved_cohere_as_active():
     THEN context['selection'].model_id equals 'cohere-id' and 'Rebuild target:' is
       absent from html.
     """
-    model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
+    model = BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     selection = CloudEmbeddingSelection('cohere-id', 'Cohere', 384)
     context, html = render_config([model], selection, dict(status='completed'))
     assert context['selection'].model_id == 'cohere-id'
@@ -162,9 +162,9 @@ def test_completed_operation_has_no_pending_controls(activated):
     WHEN render_config() runs.
     THEN completed operation has no pending controls.
     """
-    model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
+    model = BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status='completed', completed_count=10, total_count=10,
-               target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id', vector_dimensions=384))
+               target_profile=dict(route_type='cloud_bifrost', model_reference='cohere-id', vector_dimensions=384))
     if activated is not None:
         job['activated'] = activated
     context, html = render_config([model], CloudEmbeddingSelection('cohere-id', 'Cohere', 384), job)
@@ -190,9 +190,9 @@ def test_replacement_prompt_describes_actual_operation_state(status, wording):
     THEN the expected value appears in html and f'data-rebuild-state="{wording}"'
       appears in html.
     """
-    model = LiteLlmModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
+    model = BifrostModel('cohere-id', 'Cohere', 'cohere', 'embed-english-light-v3.0')
     job = dict(id='job', status=status, completed_count=7, total_count=10,
-               target_profile=dict(route_type='cloud_litellm', model_reference='cohere-id', vector_dimensions=384))
+               target_profile=dict(route_type='cloud_bifrost', model_reference='cohere-id', vector_dimensions=384))
     _, html = render_config([model], job=job)
     assert f'A re-index is {wording}. Stop it and restart with this model and chunk settings when I click Apply.' in html
     assert f'data-rebuild-state="{wording}"' in html

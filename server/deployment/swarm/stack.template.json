@@ -68,7 +68,7 @@
       "environment": {
         "CONSOLE_PUBLIC_URL": "${CONSOLE_PUBLIC_URL:?set CONSOLE_PUBLIC_URL}",
         "SIGNOZ_PUBLIC_URL": "${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}",
-        "LITELLM_PUBLIC_URL": "${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}",
+        "BIFROST_PUBLIC_URL": "${BIFROST_PUBLIC_URL:?set BIFROST_PUBLIC_URL}",
         "KEYCLOAK_PUBLIC_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}",
         "TRAEFIK_DASHBOARD_PUBLIC_URL": "${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}",
         "TRAEFIK_DASHBOARD_ENABLED": "${TRAEFIK_DASHBOARD_ENABLED:-false}"
@@ -433,11 +433,11 @@
         }
       ]
     },
-    "litellm": {
+    "bifrost": {
       "image": "rokorag-bifrost:${APP_VERSION:-dev}",
-      "x-rokorag-secret-wrapper": "The secret launcher supplies LITELLM_MASTER_KEY and the URL-escaped ROKORAG_DATABASE_URL. These compatibility names are consumed by the Bifrost adapter; no provider API keys are stored in deployment settings.",
+      "x-rokorag-secret-wrapper": "The BiFrost adapter reads BIFROST_MASTER_KEY and the URL-escaped ROKORAG_DATABASE_URL from the secret launcher.",
       "environment": {
-        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "BIFROST_MASTER_KEY": "${BIFROST_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}",
         "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
         "ROKORAG_DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}",
         "ROKORAG_NATIVE_GATEWAY_URL": "http://native-gateway:7445"
@@ -454,10 +454,10 @@
         "retries": 20,
         "start_period": "75s"
       },
-      "networks": [
-        "rokorag",
-        "native-access"
-      ],
+      "networks": {
+        "rokorag": {"aliases": ["litellm"]},
+        "native-access": {}
+      },
       "deploy": {
         "replicas": 1,
         "placement": {
@@ -506,13 +506,13 @@
         "KEYCLOAK_PUBLIC_URL": "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}",
         "KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME": "${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:?set KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME}",
         "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD": "${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD}",
-        "LITELLM_URL": "http://litellm:4000",
-        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
-        "LITELLM_OIDC_CLIENT_SECRET": "${LITELLM_OIDC_CLIENT_SECRET:?set LITELLM_OIDC_CLIENT_SECRET}",
+        "BIFROST_URL": "http://bifrost:4000",
+        "BIFROST_MASTER_KEY": "${BIFROST_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}",
+        "BIFROST_OIDC_CLIENT_SECRET": "${BIFROST_OIDC_CLIENT_SECRET:?set BIFROST_OIDC_CLIENT_SECRET}",
         "ROKORAG_URL": "http://rokorag:8000",
         "FASTEMBED_URL": "http://fastembed:8020",
         "SIGNOZ_PUBLIC_URL": "${SIGNOZ_PUBLIC_URL:?set SIGNOZ_PUBLIC_URL}",
-        "LITELLM_PUBLIC_URL": "${LITELLM_PUBLIC_URL:?set LITELLM_PUBLIC_URL}",
+        "BIFROST_PUBLIC_URL": "${BIFROST_PUBLIC_URL:?set BIFROST_PUBLIC_URL}",
         "TRAEFIK_DASHBOARD_PUBLIC_URL": "${TRAEFIK_DASHBOARD_PUBLIC_URL:?set TRAEFIK_DASHBOARD_PUBLIC_URL}",
         "PYCHARM_DEBUG_HOST": "host.docker.internal",
         "PYCHARM_DEBUG_PORT": "${CONSOLE_DEBUG_PORT:-5679}",
@@ -590,8 +590,8 @@
         "DOCLING_URL": "http://docling:5001",
         "FASTEMBED_URL": "http://fastembed:8020",
         "SIGNOZ_URL": "http://signoz:8080",
-        "LITELLM_URL": "http://litellm:4000",
-        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "BIFROST_URL": "http://bifrost:4000",
+        "BIFROST_MASTER_KEY": "${BIFROST_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}",
         "OAUTH2_PROXY_AUTH_URL": "http://console:8010/internal/tool-auth/shared",
         "SIGNOZ_AUTH_PROXY_URL": "http://console:8010/internal/tool-auth/administrator",
         "PYCHARM_DEBUG_HOST": "host.docker.internal",
@@ -1105,8 +1105,8 @@
       "environment": {
         "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
         "DOCLING_URL": "http://docling:5001",
-        "LITELLM_URL": "http://litellm:4000",
-        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "BIFROST_URL": "http://bifrost:4000",
+        "BIFROST_MASTER_KEY": "${BIFROST_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}",
         "FASTEMBED_URL": "http://fastembed:8020",
         "NATIVE_AGENT_CLIENT_MODE": "${NATIVE_AGENT_CLIENT_MODE:-logging}",
         "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",
@@ -1161,8 +1161,8 @@
       "environment": {
         "DATABASE_URL": "postgresql://${POSTGRES_USER:-rokorag}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD through deploy.py}@postgres:5432/${POSTGRES_DB:-rokorag}?sslmode=disable",
         "DOCLING_URL": "http://docling:5001",
-        "LITELLM_URL": "http://litellm:4000",
-        "LITELLM_MASTER_KEY": "${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY through deploy.py}",
+        "BIFROST_URL": "http://bifrost:4000",
+        "BIFROST_MASTER_KEY": "${BIFROST_MASTER_KEY:?set BIFROST_MASTER_KEY through deploy.py}",
         "FASTEMBED_URL": "http://fastembed:8020",
         "NATIVE_AGENT_CLIENT_MODE": "${NATIVE_AGENT_CLIENT_MODE:-logging}",
         "NATIVE_AGENT_GRPC_ADDRESS": "native-gateway:7445",

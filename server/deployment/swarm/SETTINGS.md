@@ -145,8 +145,8 @@ Values are literal strings. This table follows `development.schema.json`; use
 | `KEYCLOAK_IMAGE` | Optional upstream image override for Keycloak. Usually omit it to use the tested pinned image. If pulling fails, check registry access and the exact image reference; do not substitute an arbitrary latest version. |
 | `KEYCLOAK_MEMORY_LIMIT` | Keycloak container memory limit, such as 1g. If Keycloak is killed for lack of memory, check Docker Desktop memory availability before increasing this limit. |
 | `KEYCLOAK_PUBLIC_URL` | Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Keycloak address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser. |
-| `LITELLM_HOST_PORT` | TCP listener port for Litellm. Use a number from 1 to 65535. If the port is busy, identify its owner or choose a free port and update the corresponding public URL/client setting. Swarm publishes development ports on the selected node; these are not loopback-only bindings. |
-| `LITELLM_PUBLIC_URL` | Generated from saved HTTPS settings for managed installations; change it through HTTPS and certificates. Existing duplicate values are ignored and removed when settings are saved. Explicit URLs remain supported for development without managed ingress. Browser-facing Litellm address, including scheme and port. If a link or login redirect fails, verify the published port, hostname, and any identity-provider redirect URI together. localhost refers to the computer running the browser. |
+| `BIFROST_HOST_PORT` | Port value retained for development settings compatibility. The BiFrost gateway listens on the internal Docker network. |
+| `BIFROST_PUBLIC_URL` | Origin retained for gateway compatibility. Managed deployments derive it from HTTPS settings. Model administration opens in Console. |
 | `MCP_AUTH_MODE` | Authorization is required. Native single-user is implemented; local_ad and entra are To Be Implemented and rejected by deployment. |
 | `MCP_CLAUDE_ENABLED` | Legacy setting. Claude enablement is now managed by its saved Chat clients connection; MCP_ENABLED remains the global gate. |
 | `MCP_DOCUMENT_AUTHZ_STUB` | Must remain false. Every deployment requires Native authentication and file-permission checks; the former allow-all development bypass has been removed. |
@@ -417,7 +417,7 @@ does not permit deletion reconciliation. Previously accepted file tasks remain d
 The attempt budget restarts on broker redelivery; a database outage retains the
 scan delivery until its terminal state can be recorded safely.
 
-Provider API keys, endpoints, and model associations are configured at runtime. See [model sources](../../docs/MODEL_SOURCES.md). LiteLLM uses the RokoRAG adapter image; provider keys are not imported as Swarm secrets.
+Provider API keys, endpoints, and model associations are configured at runtime. See [model sources](../../docs/MODEL_SOURCES.md). BiFrost uses the RokoRAG adapter image; provider keys are not imported as Swarm secrets.
 # MCP document authorization test override
 
 `settings.MCP_DOCUMENT_AUTHZ_STUB` only accepts `"false"` (default). Every deployment

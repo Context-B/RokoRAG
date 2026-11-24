@@ -28,10 +28,10 @@ def resolve_preparation(profile):
         policy = local_request('/preparation/' + quote(profile['model_reference'], safe=''))
     else:
         from app.services.embedding_service import EmbeddingService
-        model = EmbeddingService().litellm_model_service.get_model(profile['model_reference'])
+        model = EmbeddingService().bifrost_model_service.get_model(profile['model_reference'])
         policy = cloud_preparation(model.model_name, profile.get('chunk_chars'), target).policy.public()
     resolved = {**profile, 'chunk_target_tokens': target, 'preparation': policy, 'document_format': policy['document_format']}
-    if profile['route_type'] == 'cloud_litellm':
+    if profile['route_type'] == 'cloud_bifrost':
         # A Bifrost deployment ID can be edited to route to a different model.
         # The deployment UUID alone is not an embedding-space identity.
         resolved['provider_model'] = policy['model']

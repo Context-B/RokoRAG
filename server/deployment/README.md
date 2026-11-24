@@ -573,7 +573,7 @@ The application project remains separate and provides the Python/FastAPI service
 ## RabbitMQ indexing pipeline
 
 The installer deploys `rabbitmq`, `scan-worker`, and `indexing-worker` alongside
-Docling, FastEmbed, LiteLLM, and PostgreSQL. RabbitMQ is the durable filename
+Docling, FastEmbed, BiFrost, and PostgreSQL. RabbitMQ is the durable filename
 backlog. Each runner consumes one file, parses bounded chunks, embeds and saves
 those chunks, commits its result receipt, then acknowledges the delivery.
 

@@ -31,15 +31,15 @@ from console.services.embedding_profile_service import (
 )
 from console.services.fastembed_model_service import FastEmbedModelError, FastEmbedModelService
 from console.services.index_checker_service import IndexCheckerError, IndexCheckerService
-from console.services.litellm_model_service import (
-    LiteLlmModel,
-    LiteLlmModelError,
-    LiteLlmModelInput,
-    LiteLlmModelService,
+from console.services.bifrost_model_service import (
+    BifrostModel,
+    BifrostModelError,
+    BifrostModelInput,
+    BifrostModelService,
 )
 from console.services.navigation_service import NavigationService
 from console.services.setup_checklist_service import SetupChecklistError, SetupChecklistService
-from console.services.litellm_navigation_service import open_litellm
+from console.services.bifrost_navigation_service import open_bifrost
 from console.services.native_agent_diagnostics_service import (
     NativeAgentDiagnosticsService,
 )
@@ -100,8 +100,8 @@ class ConsoleStaticFiles(StaticFiles):
 app.mount("/static", ConsoleStaticFiles(directory="console/static"), name="static")
 
 
-def model_service() -> LiteLlmModelService:
-    return LiteLlmModelService.from_environment()
+def model_service() -> BifrostModelService:
+    return BifrostModelService.from_environment()
 
 
 def embedding_profile_service(request=None) -> EmbeddingProfileService:
@@ -178,7 +178,7 @@ def setup_response(
     )
 
 
-def embedding_models() -> list[LiteLlmModel]:
+def embedding_models() -> list[BifrostModel]:
     return [
         model
         for model in model_service().list_models()
@@ -186,8 +186,8 @@ def embedding_models() -> list[LiteLlmModel]:
     ]
 
 
-def model_input(form: Mapping[str, Any]) -> LiteLlmModelInput:
-    return LiteLlmModelInput(
+def model_input(form: Mapping[str, Any]) -> BifrostModelInput:
+    return BifrostModelInput(
         model_name=str(form.get("provider_model_name") or "").strip(),
         source_id=str(form.get("source_id") or ""),
         provider_model_name=str(form.get("provider_model_name") or ""),
@@ -328,7 +328,7 @@ def watched_folder_guidance(selected_source_id: str = "") -> dict[str, object]:
 def model_form_response(
     request: Request,
     *,
-    model: LiteLlmModel | LiteLlmModelInput | None = None,
+    model: BifrostModel | BifrostModelInput | None = None,
     model_id: str = "",
     errors: dict[str, str] | None = None,
     message: str = "",
@@ -374,7 +374,7 @@ def embedding_config_response(
         rebuild_job = None
     try:
         models = embedding_models()
-    except LiteLlmModelError as exc:
+    except BifrostModelError as exc:
         models = []
         error = error or str(exc)
 
@@ -416,7 +416,7 @@ def embedding_config_response(
         target = rebuild_job['target_profile']
         chosen_route = target['route_type']
         batch_size = target.get('embedding_batch_size', default_embedding_batch_size(chosen_route))
-        if chosen_route == 'cloud_litellm':
+        if chosen_route == 'cloud_bifrost':
             chosen_selection = CloudEmbeddingSelection(
                 target['model_reference'], '', target['vector_dimensions'], batch_size, target.get('chunk_chars'), target.get('chunk_target_tokens', 400))
         else:
@@ -436,15 +436,15 @@ def embedding_config_response(
             cloud_selection_warning = "The saved cloud selection is unavailable or is not an active embedding model. Select a different cloud model or clear the saved selection below."
 
     displayed_route = (displayed_route or chosen_route
-                       or ("cloud_litellm" if models else "local_fastembed"))
-    displayed_selection = selection if displayed_route == "cloud_litellm" else local_selection
+                       or ("cloud_bifrost" if models else "local_fastembed"))
+    displayed_selection = selection if displayed_route == "cloud_bifrost" else local_selection
     from shared.cloud_embedding_policy import cloud_preparation, fixed_embedding_dimensions
     from shared.embedding_policy import EmbeddingPolicyError
     automatic_chunking = {}
     model_token_limits = {}
     model_dimensions = {}
     for model in models:
-        model_reference = str(model.litellm_params.get('model') or f'{model.provider}/{model.provider_model_name}')
+        model_reference = str(model.bifrost_params.get('model') or f'{model.provider}/{model.provider_model_name}')
         model_dimensions[model.model_id] = fixed_embedding_dimensions(model_reference) or model.output_vector_size
         try:
             preparation = cloud_preparation(model_reference)
@@ -457,7 +457,7 @@ def embedding_config_response(
         model_dimensions.get(models[0].model_id) if models else None)
 
     def profile_label(route, reference, dimensions):
-        if route == 'cloud_litellm':
+        if route == 'cloud_bifrost':
             model = next((model for model in models if model.model_id == reference), None)
             name = f'{model.provider}/{model.provider_model_name}' if model else reference
         else:
@@ -496,7 +496,7 @@ def embedding_config_response(
             "vector_dimensions": default_dimensions or '',
             "chunk_target_tokens": getattr(displayed_selection, 'chunk_target_tokens', 400),
             "local_batch_default": default_embedding_batch_size("local_fastembed"),
-            "cloud_batch_default": default_embedding_batch_size("cloud_litellm"),
+            "cloud_batch_default": default_embedding_batch_size("cloud_bifrost"),
             "embedding_batch_size": (getattr(displayed_selection, 'embedding_batch_size',
                                               default_embedding_batch_size(displayed_route))
                                      if displayed_selection else default_embedding_batch_size(displayed_route)),
@@ -522,7 +522,7 @@ def embedding_selection_changed(
 ) -> bool:
     if profiles.get_active_route() != route_type:
         return True
-    if route_type == "cloud_litellm":
+    if route_type == "cloud_bifrost":
         current = profiles.get_cloud_selection()
         return current is None or (
             current.model_id != model_reference
@@ -827,9 +827,16 @@ def index(request: Request) -> HTMLResponse:
     )
 
 
-@app.get("/services/litellm")
-def litellm_ui() -> Any:
-    return open_litellm(identity_bootstrap_service().get_state())
+@app.get("/services/bifrost")
+def bifrost_ui() -> Any:
+    """Open model management through the existing identity setup gate."""
+    return open_bifrost(identity_bootstrap_service().get_state())
+
+
+@app.get("/services/litellm", include_in_schema=False)
+def legacy_model_gateway_link() -> RedirectResponse:
+    """Redirect bookmarks to the canonical model gateway route."""
+    return RedirectResponse("/services/bifrost", status_code=303)
 
 
 @app.get("/services/signoz")
@@ -1354,7 +1361,7 @@ def list_models(request: Request) -> HTMLResponse:
         models = model_service().list_models()
         used_model_ids = embedding_profile_service(request).get_used_model_ids()
         error = ""
-    except (LiteLlmModelError, EmbeddingProfileError) as exc:
+    except (BifrostModelError, EmbeddingProfileError) as exc:
         models = []
         used_model_ids = set()
         error = str(exc)
@@ -1640,7 +1647,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
     except ValueError as exc:
         count_errors.append(f'Target chunk size: {exc}')
         chunk_target_tokens = 0
-    if route_type == "cloud_litellm":
+    if route_type == "cloud_bifrost":
         model_id = str(form.get("cloud_model_id") or "")
         try:
             chunk_chars = int(str(form['chunk_chars'])) if form.get('chunk_chars') else None
@@ -1664,7 +1671,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
             from shared.cloud_embedding_policy import cloud_preparation
             from shared.embedding_policy import EmbeddingPolicyError
             try:
-                prepared = cloud_preparation(str(model.litellm_params.get('model') or f'{model.provider}/{model.provider_model_name}'), chunk_chars, chunk_target_tokens)
+                prepared = cloud_preparation(str(model.bifrost_params.get('model') or f'{model.provider}/{model.provider_model_name}'), chunk_chars, chunk_target_tokens)
                 chunk_chars = prepared.policy.max_tokens if prepared.policy.tokenizer == 'unicode-characters' else None
             except EmbeddingPolicyError as error:
                 raise EmbeddingProfileError(str(error)) from None
@@ -1687,7 +1694,7 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
                     return embedding_config_response(
                         request,
                         selection=selection,
-                        displayed_route="cloud_litellm",
+                        displayed_route="cloud_bifrost",
                         pending_change={
                             "document_count": document_count,
                             "replace_pending": form.get('replace_pending') == 'yes',
@@ -1708,11 +1715,11 @@ async def apply_embedding_config(request: Request) -> HTMLResponse:
                      if pending_embedding_rebuild()
                      else f"Cloud · Bifrost is now active with {selection.model_name}.")
                 ),
-                displayed_route="cloud_litellm",
+                displayed_route="cloud_bifrost",
             )
-        except (LiteLlmModelError, EmbeddingProfileError) as exc:
+        except (BifrostModelError, EmbeddingProfileError) as exc:
             return embedding_config_response(
-                request, error=str(exc), displayed_route="cloud_litellm", count_inputs=count_inputs,
+                request, error=str(exc), displayed_route="cloud_bifrost", count_inputs=count_inputs,
                 selection=CloudEmbeddingSelection(model_id, '', vector_dimensions, embedding_batch_size, chunk_chars, chunk_target_tokens)
             )
 
@@ -1834,7 +1841,7 @@ async def start_index_operation(request: Request):
             raise EmbeddingRebuildError('Configure an embedding model first.')
         target = dict(active['profile'])
         profiles = embedding_profile_service(request)
-        selection = (profiles.get_cloud_selection() if target['route_type']=='cloud_litellm'
+        selection = (profiles.get_cloud_selection() if target['route_type']=='cloud_bifrost'
                      else profiles.get_local_selection())
         if selection:
             target['embedding_batch_size'] = selection.embedding_batch_size
@@ -1923,11 +1930,11 @@ async def save_embedding_config(request: Request) -> HTMLResponse:
             selection=selection,
             message=(f"Re-embedding queued for {selection.model_name}." if pending_embedding_rebuild()
                      else f"{selection.model_name} is now the cloud embedding model."),
-            displayed_route="cloud_litellm",
+            displayed_route="cloud_bifrost",
         )
-    except (LiteLlmModelError, EmbeddingProfileError) as exc:
+    except (BifrostModelError, EmbeddingProfileError) as exc:
         return embedding_config_response(
-            request, error=str(exc), displayed_route="cloud_litellm"
+            request, error=str(exc), displayed_route="cloud_bifrost"
         )
 
 
@@ -2014,7 +2021,7 @@ async def delete_fastembed_model(request: Request) -> HTMLResponse:
 def new_model(request: Request) -> HTMLResponse:
     return model_form_response(
         request,
-        model=LiteLlmModelInput(model_name="", source_id="", provider_model_name=""),
+        model=BifrostModelInput(model_name="", source_id="", provider_model_name=""),
     )
 
 
@@ -2029,7 +2036,7 @@ def edit_model(request: Request, model_id: str) -> HTMLResponse:
             model_id=model_id,
             errors={"usage": ", ".join(usage)} if usage else None,
         )
-    except (LiteLlmModelError, EmbeddingProfileError) as exc:
+    except (BifrostModelError, EmbeddingProfileError) as exc:
         return model_form_response(request, model_id=model_id, errors={"form": str(exc)})
 
 
@@ -2041,7 +2048,7 @@ async def create_model(request: Request) -> HTMLResponse:
         return model_form_response(request, model=values, errors=errors)
     try:
         saved = audit_call(request.state.audit_context, 'configuration.change', 'create_model', lambda: model_service().create_model(values))
-    except LiteLlmModelError as exc:
+    except BifrostModelError as exc:
         return model_form_response(request, model=values, errors={"form": str(exc)})
 
     response = model_form_response(
@@ -2065,18 +2072,18 @@ async def update_model(request: Request, model_id: str) -> HTMLResponse:
         profiles = embedding_profile_service(request)
         selected = profiles.get_cloud_selection()
         rebuild = EmbeddingRebuildService(os.environ.get('DATABASE_URL'), audit_context=request.state.audit_context).latest()
-        in_use = ((profiles.get_active_route() == 'cloud_litellm'
+        in_use = ((profiles.get_active_route() == 'cloud_bifrost'
                    and selected is not None and selected.model_id == model_id
                    and profiles.count_indexed_documents() > 0)
                   or (rebuild is not None and rebuild['status'] in {'queued', 'running', 'failed', 'paused', 'review'}
-                      and rebuild['target_profile']['route_type'] == 'cloud_litellm'
+                      and rebuild['target_profile']['route_type'] == 'cloud_bifrost'
                       and rebuild['target_profile']['model_reference'] == model_id))
         if in_use and (values.source_id != original.source_id
                        or values.provider_model_name != original.provider_model_name
                        or not values.is_active):
             raise EmbeddingProfileError('This embedding model is in use. Create a new model deployment and apply it to start re-embedding.')
         saved = audit_call(request.state.audit_context, 'configuration.change', 'update_model', lambda: model_service().update_model(model_id, values))
-    except (LiteLlmModelError, EmbeddingProfileError) as exc:
+    except (BifrostModelError, EmbeddingProfileError) as exc:
         return model_form_response(request, model=values, model_id=model_id, errors={"form": str(exc)})
 
     response = model_form_response(
@@ -2103,7 +2110,7 @@ def delete_model(request: Request, model_id: str) -> HTMLResponse:
                 errors={"form": f"Cannot delete this model because it is used by: {profiles}."},
             )
         audit_call(request.state.audit_context, 'configuration.change', 'delete_model', lambda: model_service().delete_model(model_id))
-    except (LiteLlmModelError, EmbeddingProfileError) as exc:
+    except (BifrostModelError, EmbeddingProfileError) as exc:
         return model_form_response(request, model_id=model_id, errors={"form": str(exc)})
 
     response = model_form_response(

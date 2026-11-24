@@ -61,7 +61,7 @@ class SetupHttpsTests(unittest.TestCase):
         self.assertFalse((key.parent / 'ca-key.pem').exists())
         self.assertTrue((manager.root / 'local-ca' / revision / 'key.pem').exists())
         stack = ops.render(saved)[0]
-        for name in ('console', 'keycloak', 'rokorag', 'oauth2-proxy', 'litellm'):
+        for name in ('console', 'keycloak', 'rokorag', 'oauth2-proxy', 'bifrost'):
             self.assertNotIn('ports', stack['services'][name])
         self.assertEqual([p['published'] for p in stack['services']['traefik']['ports']], [443])
 

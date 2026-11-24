@@ -35,9 +35,9 @@ EDITABLE_FIELDS = ('version','stack','docker_context','observability','native_ag
 STATE_FIELDS = ('secrets','images','image_inputs','completed_jobs','volumes','service_fingerprints','native_pairing','tde')
 SECRET_KEYS = {
     'POSTGRES_PASSWORD', 'KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD',
-    'LITELLM_MASTER_KEY', 'LITELLM_SALT_KEY', 'CONSOLE_OIDC_CLIENT_SECRET',
+    'BIFROST_MASTER_KEY', 'BIFROST_SALT_KEY', 'CONSOLE_OIDC_CLIENT_SECRET',
     'OAUTH2_PROXY_CLIENT_SECRET', 'OAUTH2_PROXY_COOKIE_SECRET',
-    'LITELLM_OIDC_CLIENT_SECRET', 'LITELLM_OIDC_STATE_SECRET',
+    'BIFROST_OIDC_CLIENT_SECRET', 'BIFROST_OIDC_STATE_SECRET',
     'SIGNOZ_TOKENIZER_JWT_SECRET', 'SIGNOZ_USER_ROOT_PASSWORD',
 }
 VARIABLE = re.compile(r'\$\{([A-Z][A-Z0-9_]*)(?:(:-|:\?)([^}]*))?\}')
@@ -184,6 +184,9 @@ def load_configuration(path: Path, *, identity_mode: str | None = None) -> dict:
     else:
         state = {}
     config.update({key:state.get(key,{}) for key in STATE_FIELDS})
+    from shared.bifrost_settings import canonical_settings
+    # Reuse the original Docker secret name and fingerprint without rotating it.
+    config['secrets'] = canonical_settings(config['secrets'])
     if state.get('engine_id'):
         config['_engine_id'] = state['engine_id']
     return config
@@ -578,7 +581,11 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
             stack['secrets'][key] = {'external': True, 'name': secret_name}
         if not config['native_agent']:
             env.pop('ROKORAG_NATIVE_GATEWAY_URL', None)
-            service['networks'] = [n for n in service.get('networks', []) if n != 'native-access']
+            networks = service.get('networks', [])
+            if isinstance(networks, dict):
+                networks.pop('native-access', None)
+            else:
+                service['networks'] = [name for name in networks if name != 'native-access']
         service['environment'] = {k: str(v).lower() if isinstance(v, bool) else str(v) for k,v in env.items()}
         volumes, configs = [], []
         if name in {'rokorag', 'indexing-worker', 'scan-worker'}:

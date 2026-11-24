@@ -25,7 +25,7 @@
         <input type="hidden" name="confirm_change" value="yes">
         {% if pending_change.replace_pending %}<input type="hidden" name="replace_pending" value="yes">{% endif %}
         <input type="hidden" name="route_type" value="{{ pending_change.route_type }}">
-        {% if pending_change.route_type == 'cloud_litellm' %}
+        {% if pending_change.route_type == 'cloud_bifrost' %}
         <input type="hidden" name="cloud_model_id" value="{{ pending_change.cloud_model_id }}">
         <input type="hidden" name="cloud_vector_dimensions" value="{{ pending_change.cloud_vector_dimensions }}">
         <input type="hidden" name="chunk_chars" value="{{ pending_change.chunk_chars or '' }}">
@@ -149,9 +149,9 @@
           <select
             id="embedding_route"
             name="route_type"
-            onchange="const cloud = document.getElementById('cloud-embedding-settings'); const local = document.getElementById('local-embedding-settings'); const useCloud = this.value === 'cloud_litellm'; cloud.classList.toggle('hidden', !useCloud); local.classList.toggle('hidden', useCloud); cloud.querySelectorAll('select,input').forEach(control => control.disabled = !useCloud); local.querySelectorAll('select,input').forEach(control => control.disabled = useCloud); const form = this.form; document.getElementById('embedding_batch_size').value = useCloud ? (form.dataset.savedCloudBatchSize || form.dataset.defaultCloudBatchSize) : (form.dataset.savedLocalBatchSize || form.dataset.defaultLocalBatchSize); updateEmbeddingApplyState()"
+            onchange="const cloud = document.getElementById('cloud-embedding-settings'); const local = document.getElementById('local-embedding-settings'); const useCloud = this.value === 'cloud_bifrost'; cloud.classList.toggle('hidden', !useCloud); local.classList.toggle('hidden', useCloud); cloud.querySelectorAll('select,input').forEach(control => control.disabled = !useCloud); local.querySelectorAll('select,input').forEach(control => control.disabled = useCloud); const form = this.form; document.getElementById('embedding_batch_size').value = useCloud ? (form.dataset.savedCloudBatchSize || form.dataset.defaultCloudBatchSize) : (form.dataset.savedLocalBatchSize || form.dataset.defaultLocalBatchSize); updateEmbeddingApplyState()"
             class="mt-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
-            <option value="cloud_litellm" {% if displayed_route == 'cloud_litellm' %}selected{% endif %}>Cloud · Bifrost</option>
+            <option value="cloud_bifrost" {% if displayed_route == 'cloud_bifrost' %}selected{% endif %}>Cloud · BiFrost</option>
             <option value="local_fastembed" {% if displayed_route == 'local_fastembed' %}selected{% endif %}>Local · FastEmbed</option>
           </select>
         </div>
@@ -171,14 +171,14 @@
         </div>
       </div>
 
-      <div id="cloud-embedding-settings" data-available="{{ 'true' if models else 'false' }}" class="border-t border-slate-200 p-4 {% if displayed_route != 'cloud_litellm' %}hidden{% endif %}">
+      <div id="cloud-embedding-settings" data-available="{{ 'true' if models else 'false' }}" class="border-t border-slate-200 p-4 {% if displayed_route != 'cloud_bifrost' %}hidden{% endif %}">
         <h4 class="font-medium">Cloud embedding model</h4>
         <p class="mt-1 text-sm text-slate-500">Active embedding deployments from the Bifrost catalog.</p>
         {% if models %}
         <div class="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_12rem]">
           <div>
             <label for="embedding_model_id" class="block text-sm font-medium">Model</label>
-            <select id="embedding_model_id" name="cloud_model_id" required {% if displayed_route != 'cloud_litellm' %}disabled{% endif %} onchange="document.getElementById('vector_dimensions').value = this.selectedOptions[0]?.dataset.dimensions || ''; updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+            <select id="embedding_model_id" name="cloud_model_id" required {% if displayed_route != 'cloud_bifrost' %}disabled{% endif %} onchange="document.getElementById('vector_dimensions').value = this.selectedOptions[0]?.dataset.dimensions || ''; updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
               {% for model in models %}
               {% set dimensions = model_dimensions.get(model.model_id) if model_dimensions is defined else model.output_vector_size %}
               <option value="{{ model.model_id }}" data-token-limit="{{ model_token_limits.get(model.model_id, '') if model_token_limits is defined else '' }}" data-automatic-chunking="{{ 'true' if automatic_chunking.get(model.model_id, false) else 'false' }}" data-dimensions="{{ dimensions or '' }}" {% if selection and selection.model_id == model.model_id %}selected{% endif %}>{{ model.model_name }} - {{ dimensions or 'unknown' }} dimensions</option>
@@ -187,7 +187,7 @@
           </div>
           <div>
             <label for="vector_dimensions" class="block text-sm font-medium">Vector dimensions</label>
-            <input id="vector_dimensions" name="cloud_vector_dimensions" type="number" min="1" required {% if displayed_route != 'cloud_litellm' %}disabled{% endif %} value="{{ vector_dimensions }}" oninput="updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+            <input id="vector_dimensions" name="cloud_vector_dimensions" type="number" min="1" required {% if displayed_route != 'cloud_bifrost' %}disabled{% endif %} value="{{ vector_dimensions }}" oninput="updateEmbeddingApplyState()" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
           </div>
           <div id="manual-chunk-settings" class="sm:col-span-2">
             <label for="chunk_chars" class="block text-sm font-medium">Maximum characters per chunk (optional)</label>
@@ -228,7 +228,7 @@
       {% if has_pending_rebuild %}<label class="block px-4 py-3 text-sm text-amber-800"><input type="checkbox" name="replace_pending" value="yes"> A {{ 'full rebuild' if rebuild_job.operation == 'full' else 're-index' }} is {{ rebuild_state_description }}. Stop it and restart with this model and chunk settings when I click Apply.</label>{% endif %}
       <div class="flex items-center justify-between gap-4 border-t border-slate-200 bg-slate-50 px-4 py-3">
         <div>
-          <p id="saved-embedding-configuration" class="text-sm text-slate-600">Saved configuration: <span class="font-medium text-slate-900">{% if active_route == 'local_fastembed' %}Local · FastEmbed{% elif active_route == 'cloud_litellm' %}Cloud · Bifrost{% else %}Not configured{% endif %}</span></p>
+          <p id="saved-embedding-configuration" class="text-sm text-slate-600">Saved configuration: <span class="font-medium text-slate-900">{% if active_route == 'local_fastembed' %}Local · FastEmbed{% elif active_route == 'cloud_bifrost' %}Cloud · Bifrost{% else %}Not configured{% endif %}</span></p>
           <p id="embedding-apply-progress" class="htmx-indicator mt-1 text-xs text-blue-700">Downloading if needed, validating, and applying…</p>
         </div>
         <button id="apply-embedding-configuration" type="submit" disabled class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none">Apply configuration</button>
@@ -296,7 +296,7 @@
     const route = document.getElementById('embedding_route').value;
     const target = document.getElementById('chunk_target_tokens');
     if (target.dataset.route && target.dataset.route !== route) {
-      target.value = route === 'cloud_litellm' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
+      target.value = route === 'cloud_bifrost' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
     }
     target.dataset.route = route;
     const targetCount = validateEmbeddingCount(target, 32, 8192);
@@ -304,13 +304,13 @@
     const batchSize = validateEmbeddingCount(batch, 1, 256, false);
     const cloud = document.getElementById('cloud-embedding-settings');
     const local = document.getElementById('local-embedding-settings');
-    const available = route === 'cloud_litellm'
+    const available = route === 'cloud_bifrost'
       ? cloud.dataset.available === 'true'
       : local.dataset.available === 'true';
     let changed = route !== form.dataset.savedRoute;
-    const savedTarget = route === 'cloud_litellm' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
+    const savedTarget = route === 'cloud_bifrost' ? form.dataset.savedCloudChunkTarget : form.dataset.savedLocalChunkTarget;
     changed = changed || targetCount !== Number(savedTarget);
-    if (route === 'cloud_litellm') {
+    if (route === 'cloud_bifrost') {
       const model = document.getElementById('embedding_model_id');
       const dimensions = document.getElementById('vector_dimensions');
       const size = document.getElementById('chunk_chars');
@@ -347,7 +347,7 @@
       status.textContent = 'Selection not yet applied';
       status.className = 'text-sm font-medium text-amber-700';
     } else {
-      const label = route === 'cloud_litellm' ? 'Cloud · Bifrost' : 'Local · FastEmbed';
+      const label = route === 'cloud_bifrost' ? 'Cloud · BiFrost' : 'Local · FastEmbed';
       status.textContent = form.dataset.pendingRebuild === 'true'
         ? `Chosen configuration: ${label} - ${form.dataset.rebuildOperation} ${form.dataset.rebuildState}`
         : `Saved configuration: ${label}`;

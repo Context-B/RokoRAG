@@ -122,7 +122,7 @@ def verify_recovery_container(live, image):
                    '-e', 'KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=test-admin',
                    '-e', 'CONSOLE_PUBLIC_URL=http://localhost:9999',
                    '-e', 'OAUTH2_PROXY_PUBLIC_URL=http://localhost:9998',
-                   '-e', 'LITELLM_PUBLIC_URL=http://localhost:9997', image, '600')
+                   '-e', 'BIFROST_PUBLIC_URL=http://localhost:9997', image, '600')
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode='w') as tar:
             for key, value in {'POSTGRES_PASSWORD': b'isolated-test-only',
@@ -601,7 +601,7 @@ def retirement_setup(live_keycloak, monkeypatch, operational_username):
                         ('KEYCLOAK_PUBLIC_URL', 'http://localhost:9999/identity'),
                         ('CONSOLE_PUBLIC_URL', 'http://localhost:9999'),
                         ('OAUTH2_PROXY_PUBLIC_URL', 'http://localhost:9998'),
-                        ('LITELLM_PUBLIC_URL', 'http://localhost:9997'),
+                        ('BIFROST_PUBLIC_URL', 'http://localhost:9997'),
                         ('CONSOLE_OIDC_CLIENT_SECRET', 'isolated-client-secret'),
                         ('ROKORAG_MAINTENANCE_CLIENT_ID', credential['client_id']),
                         ('ROKORAG_MAINTENANCE_CLIENT_SECRET', credential['client_secret'])):

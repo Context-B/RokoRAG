@@ -110,14 +110,14 @@ class ModelConfig:
 
 
 @dataclass(slots=True)
-class LiteLLMModelConfig:
+class BifrostModelConfig:
     id: UUID | None
     model_name: str
     provider: str
     provider_model_name: str
     api_base_url: str | None = None
     auth_key_encrypted: str | None = None
-    litellm_params: dict | None = None
+    bifrost_params: dict | None = None
     model_info: dict | None = None
     is_active: bool = True
     synced_at: datetime | None = None
@@ -132,7 +132,7 @@ class EmbeddingProfile:
     route_type: str
     vector_dimensions: int
     embedding_batch_size: int | None = None
-    litellm_model_id: str | None = None
+    bifrost_model_id: str | None = None
     fastembed_model_name: str | None = None
     is_default: bool = False
     is_active: bool = True

@@ -1,3 +1,4 @@
+"""Test Swarm rendering and deployment workflows with temporary settings and fake Docker."""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -40,6 +41,33 @@ class SwarmTests(unittest.TestCase):
         model_patch = patch('shared.docling_models.prepare')
         model_patch.start()
         self.addCleanup(model_patch.stop)
+
+    def test_upgrade_reuses_original_gateway_secret_and_canonical_service(self):
+        """GIVEN legacy settings and saved Docker secret metadata.
+        WHEN the installer loads and renders the upgraded stack.
+        THEN it uses the BiFrost service and preserves the credential reference.
+        """
+        settings = json.loads((swarm.ROOT / 'deployment/swarm/development.json').read_text(encoding='utf-8'))
+        settings['native_agent'] = False
+        settings['settings']['NATIVE_AGENT_CLIENT_MODE'] = 'logging'
+        settings['settings']['MCP_ENABLED'] = 'false'
+        old_reference = {'name': settings['stack'] + '_litellm_master_key_v1', 'fingerprint': 'saved'}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'settings.json'
+            settings['settings']['LITELLM_HOST_PORT'] = settings['settings'].pop('BIFROST_HOST_PORT')
+            settings['settings']['LITELLM_PUBLIC_URL'] = settings['settings'].pop('BIFROST_PUBLIC_URL')
+            path.write_text(json.dumps(settings))
+            state_path = path.with_name('legacy-state.json')
+            swarm.save_state(state_path, {**settings, 'secrets': {'LITELLM_MASTER_KEY': old_reference}})
+            with patch.object(swarm, 'state_path', return_value=state_path):
+                upgraded = swarm.load_configuration(path)
+        stack, _, _ = swarm.render(upgraded)
+        self.assertNotIn('litellm', stack['services'])
+        self.assertIn('bifrost', stack['services'])
+        self.assertIn('litellm', stack['services']['bifrost']['networks']['rokorag']['aliases'])
+        self.assertEqual(stack['services']['rokorag']['environment']['BIFROST_URL'], 'http://bifrost:4000')
+        self.assertEqual(stack['secrets']['BIFROST_MASTER_KEY']['name'], old_reference['name'])
+        self.assertEqual(upgraded['secrets']['BIFROST_MASTER_KEY'], old_reference)
 
     def test_search_traces_enabled_by_default_and_can_be_disabled(self):
         """
@@ -91,17 +119,17 @@ class SwarmTests(unittest.TestCase):
         self.assertNotIn('native-access', template['services']['docling']['networks'])
         self.assertNotIn('native-access', template['services']['fastembed']['networks'])
 
-    def test_provider_keys_are_runtime_only_and_litellm_builds_adapter(self):
+    def test_provider_keys_are_runtime_only_and_bifrost_builds_adapter(self):
         """
         GIVEN the swarm deploy fixtures used by this case.
         WHEN swarm.render() runs.
-        THEN provider keys are runtime only and LiteLLM builds adapter.
+        THEN provider keys are runtime only and BiFrost builds adapter.
         """
         config = configuration()
         stack, builds, _ = swarm.render(config)
-        self.assertEqual(builds['litellm']['dockerfile'], 'deployment/Dockerfile.bifrost')
+        self.assertEqual(builds['bifrost']['dockerfile'], 'deployment/Dockerfile.bifrost')
         self.assertNotIn('OPENAI_API_KEY', swarm.SECRET_KEYS)
-        self.assertNotIn('OPENAI_API_KEY', stack['services']['litellm']['environment'])
+        self.assertNotIn('OPENAI_API_KEY', stack['services']['bifrost']['environment'])
         config['settings']['OPENAI_API_KEY'] = 'fixture-not-a-real-key'
         with self.assertRaisesRegex(swarm.DeploymentError, 'must not contain credentials'):
             swarm.validate_config(config)
@@ -290,22 +318,22 @@ class SwarmTests(unittest.TestCase):
         self.assertIn(unittest.mock.call('service', 'rm', 'test_old-worker'), docker.run.call_args_list)
 
     def test_schema_change_quiesces_console_and_indexing_before_removal(self):
-        """
-        GIVEN the swarm deploy case configured with docker and calls.
-        WHEN calls.index() runs.
-        THEN calls.index() is less than calls.index().
+        """GIVEN an existing stack running under the legacy gateway name.
+        WHEN the upgraded stack changes the migration and gateway service name.
+        THEN the installer quiesces database consumers and removes the old gateway.
         """
         docker = Mock()
         def run(*args, **kwargs):
             if args[:2] == ('service','ls'):
-                return 'test_console\ntest_indexing-worker\ntest_postgres'
+                return 'test_console\ntest_indexing-worker\ntest_postgres\ntest_litellm'
             return ''
         docker.run.side_effect = run
         swarm.remove_replaced_services(docker, {'stack':'test'}, {'services':{
-            'console':{}, 'indexing-worker':{}, 'postgres':{}, 'one-time-db-migrate':{'image':'new'}}})
+            'console':{}, 'indexing-worker':{}, 'postgres':{}, 'bifrost':{},
+            'one-time-db-migrate':{'image':'new'}}})
         calls = docker.run.call_args_list
-        scale = unittest.mock.call('service','scale','test_console=0','test_indexing-worker=0')
-        remove = unittest.mock.call('service','rm','test_console','test_indexing-worker')
+        scale = unittest.mock.call('service','scale','test_console=0','test_indexing-worker=0','test_litellm=0')
+        remove = unittest.mock.call('service','rm','test_console','test_indexing-worker','test_litellm')
         self.assertLess(calls.index(scale), calls.index(remove))
 
 
@@ -1196,7 +1224,7 @@ class SwarmTests(unittest.TestCase):
         docker.inspect.return_value = None
         docker.inspect.side_effect=[None,{'Spec':{'Labels':{'rokorag.fingerprint':'different'}}}]
         with self.assertRaisesRegex(swarm.DeploymentError,'SECRET_SEED_MISMATCH'):
-            swarm.provision_secrets(docker,configuration(),{'POSTGRES_PASSWORD':'one','LITELLM_SALT_KEY':'two'})
+            swarm.provision_secrets(docker,configuration(),{'POSTGRES_PASSWORD':'one','BIFROST_SALT_KEY':'two'})
         docker.run.assert_not_called()
 
     def test_secrets_pass_through_stdin_and_matching_secrets_reuse(self):

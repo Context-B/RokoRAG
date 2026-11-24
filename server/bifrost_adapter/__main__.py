@@ -13,10 +13,12 @@ import httpx
 import uvicorn
 
 from bifrost_adapter.runtime import Gateway, create_app
+from shared.bifrost_settings import environment_value
 
 
 async def run():
-    master_key = os.environ.get('LITELLM_MASTER_KEY', '')
+    """Start the loopback runtime and HTTP adapter using the configured master key."""
+    master_key = environment_value('BIFROST_MASTER_KEY')
     if not master_key:
         raise RuntimeError('The model gateway authentication secret is missing.')
     token = secrets.token_urlsafe(32)

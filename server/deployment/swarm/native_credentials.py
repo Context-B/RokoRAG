@@ -13,7 +13,7 @@ from scripts.deployment.installation_paths import installation_directory
 
 
 CONSUMERS = {'application': ('native-gateway',)}
-APPLICATION_CLIENTS = {'console', 'rokorag', 'indexing-worker', 'scan-worker', 'litellm',
+APPLICATION_CLIENTS = {'console', 'rokorag', 'indexing-worker', 'scan-worker', 'bifrost',
                        'mcp-tunnel-manager', 'native-configuration-worker', 'keycloak-audit-worker'}
 
 

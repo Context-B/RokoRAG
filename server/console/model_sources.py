@@ -12,7 +12,7 @@ from shared.model_sources import ModelSource, ModelSourceStore, ModelSourceError
 from shared.provider_credentials import ProviderCredentialClient, ProviderCredentialError
 from shared.model_providers import PROVIDERS, provider_label
 from shared.audit_operations import operation
-from console.services.litellm_model_service import LiteLlmModelService, LiteLlmModelError
+from console.services.bifrost_model_service import BifrostModelService, BifrostModelError
 
 router = APIRouter()
 templates = Jinja2Templates(directory='console/templates')
@@ -147,12 +147,12 @@ def action(request: Request, source_id: str, action: str):
             return page(request, message=('Credential available. New requests use the current key.' if result.available
                                           else 'No key is stored for this endpoint. Edit the source to enter a key.'))
         if action == 'test':
-            models = [m for m in LiteLlmModelService.from_environment().list_models()
+            models = [m for m in BifrostModelService.from_environment().list_models()
                       if m.source_id == source_id and m.is_active and m.sync_state == 'applied']
             if not models:
                 raise ModelSourceError('Add and apply an active model for this source before testing.')
             model = models[0]
-            service = LiteLlmModelService.from_environment()
+            service = BifrostModelService.from_environment()
             if model.mode == 'embedding':
                 service._request('POST', '/embeddings', {'model': model.model_id, 'input': 'connection test'})
             else:
@@ -160,14 +160,14 @@ def action(request: Request, source_id: str, action: str):
                     'messages': [{'role': 'user', 'content': 'Reply OK.'}], 'max_tokens': 16})
             return page(request, message='Provider request succeeded.')
         raise ModelSourceError('Unknown source action.')
-    except (ModelSourceError, ProviderCredentialError, LiteLlmModelError, ValueError) as exc:
+    except (ModelSourceError, ProviderCredentialError, BifrostModelError, ValueError) as exc:
         return page(request, error=str(exc))
 
 
 @router.post('/admin/ai/models/{model_id}/retry', response_class=HTMLResponse)
 def retry(request: Request, model_id: str):
     try:
-        audit_call(request.state.audit_context, 'configuration.change', 'retry', lambda: LiteLlmModelService.from_environment().synchronize(model_id))
+        audit_call(request.state.audit_context, 'configuration.change', 'retry', lambda: BifrostModelService.from_environment().synchronize(model_id))
         return page(request, message='Model configuration applied.')
-    except (ModelSourceError, LiteLlmModelError, ValueError) as exc:
+    except (ModelSourceError, BifrostModelError, ValueError) as exc:
         return page(request, error=str(exc))

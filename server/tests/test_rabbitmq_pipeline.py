@@ -197,7 +197,7 @@ class RetryLimitTests(unittest.TestCase):
                 identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
                 identity.evaluate.return_value = {'status': 'changed', 'event': event}
                 stack.enter_context(patch.object(runner, '_resolve_embedding_profile', return_value={
-                    'route_type': 'cloud_litellm', 'model_reference': 'new-model', 'vector_dimensions': 3, 'embedding_batch_size': 1}))
+                    'route_type': 'cloud_bifrost', 'model_reference': 'new-model', 'vector_dimensions': 3, 'embedding_batch_size': 1}))
                 parse = stack.enter_context(patch.object(runner, '_iter_parsed_chunks', side_effect=lambda *args: (t for t in ['new source text'])))
                 embed = stack.enter_context(patch.object(runner, 'EmbeddingService')).return_value.embed_cloud_batch
                 embed.return_value = [[.1, .2, .3]]
@@ -321,19 +321,19 @@ class RetryLimitTests(unittest.TestCase):
                 identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
                 identity.evaluate.return_value = {'status': 'changed', 'event': event}
                 stack.enter_context(patch.object(runner, '_resolve_embedding_profile', return_value={
-                    'route_type': 'cloud_litellm', 'model_reference': 'test-model',
+                    'route_type': 'cloud_bifrost', 'model_reference': 'test-model',
                     'vector_dimensions': 3, 'embedding_batch_size': 1}))
                 stack.enter_context(patch.object(runner, '_iter_parsed_chunks', return_value=(text for text in ['', ' \t\n', '\x00\t\n', ' \tsame\x00chunk\n\x00'])))
                 stack.enter_context(patch.object(runner, 'embedding_space', return_value='test-space'))
                 embed = stack.enter_context(patch.object(runner, 'EmbeddingService')).return_value.embed_cloud_batch
-                error = runner.LiteLlmModelResolutionError('Provider rate limit (429)')
+                error = runner.BifrostModelResolutionError('Provider rate limit (429)')
                 error.__cause__ = HTTPError('http://test', 429, 'Rate limit',
                     {'Retry-After': '180' if recovers == 'retry_after' else '5'}, None)
                 embed.side_effect = [error] * 4 + [[[.1, .2, .3]] if recovers else error]
                 if recovers == 'resume':
                     embed.side_effect = [error] * 5 + [[ [.1, .2, .3] ]]
                 if recovers == 'credential':
-                    embed.side_effect = [runner.LiteLlmCredentialError('Native lookup exhausted'), [[.1, .2, .3]]]
+                    embed.side_effect = [runner.BifrostCredentialError('Native lookup exhausted'), [[.1, .2, .3]]]
                 stack.enter_context(patch.object(runner.logger, 'error'))
                 stack.enter_context(patch.object(runner.random, 'uniform', side_effect=lambda low, high: high))
                 result = runner.run_file(event, stop)

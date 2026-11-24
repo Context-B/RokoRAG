@@ -64,7 +64,7 @@ class LocalRebuildRequestTests(unittest.TestCase):
 
 
 class EmbeddingRebuildSelectionTests(unittest.TestCase):
-    target = {'route_type': 'cloud_litellm', 'model_reference': 'new-model',
+    target = {'route_type': 'cloud_bifrost', 'model_reference': 'new-model',
               'vector_dimensions': 768, 'embedding_batch_size': 32}
 
     def test_changed_model_stages_corpus_and_preserves_active_selection(self):
@@ -75,7 +75,7 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
         """
         connection = MagicMock()
         connection.execute.side_effect = [
-            MagicMock(fetchone=lambda: ('cloud_litellm', 'old-model', None, 768, None, 400)),
+            MagicMock(fetchone=lambda: ('cloud_bifrost', 'old-model', None, 768, None, 400)),
             MagicMock(fetchone=lambda: (False,)),
         ]
         with patch.object(EmbeddingProfileService, 'count_indexed_documents', return_value=2), \
@@ -98,7 +98,7 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
         """
         connection = MagicMock()
         connection.execute.side_effect = [
-            MagicMock(fetchone=lambda: ('cloud_litellm', 'new-model', None, 768, None, 400)),
+            MagicMock(fetchone=lambda: ('cloud_bifrost', 'new-model', None, 768, None, 400)),
             MagicMock(fetchone=lambda: (False,)),
         ]
         with patch.object(EmbeddingProfileService, 'count_indexed_documents', return_value=2), \
@@ -119,7 +119,7 @@ class EmbeddingRebuildSelectionTests(unittest.TestCase):
         """
         connection = MagicMock()
         connection.execute.side_effect = [
-            MagicMock(fetchone=lambda: ('cloud_litellm', 'new-model', None, 768, None, 400)),
+            MagicMock(fetchone=lambda: ('cloud_bifrost', 'new-model', None, 768, None, 400)),
             MagicMock(fetchone=lambda: (True,)),
         ]
         with patch.object(EmbeddingProfileService, 'count_indexed_documents', return_value=2), \

@@ -28,17 +28,17 @@ def validate_profile(profile):
 
 
 def save_active_profile(conn, profile):
-    name = 'default-local-fastembed' if profile['route_type'] == 'local_fastembed' else 'default-cloud-litellm'
+    name = 'default-local-fastembed' if profile['route_type'] == 'local_fastembed' else 'default-cloud-bifrost'
     conn.execute('UPDATE ai.embedding_profiles SET is_default=false,updated_at=now() WHERE is_default')
     conn.execute('INSERT INTO ai.embedding_profiles '
-        '(profile_name,route_type,litellm_model_id,fastembed_model_name,vector_dimensions,'
+        '(profile_name,route_type,bifrost_model_id,fastembed_model_name,vector_dimensions,'
         'embedding_batch_size,chunk_chars,chunk_target_tokens,is_default,is_active) '
         'VALUES (%s,%s,%s,%s,%s,%s,%s,%s,true,true) ON CONFLICT (profile_name) DO UPDATE SET '
-        'route_type=EXCLUDED.route_type,litellm_model_id=EXCLUDED.litellm_model_id,'
+        'route_type=EXCLUDED.route_type,bifrost_model_id=EXCLUDED.bifrost_model_id,'
         'fastembed_model_name=EXCLUDED.fastembed_model_name,vector_dimensions=EXCLUDED.vector_dimensions,'
         'embedding_batch_size=EXCLUDED.embedding_batch_size,chunk_chars=EXCLUDED.chunk_chars,'
         'chunk_target_tokens=EXCLUDED.chunk_target_tokens,is_default=true,is_active=true,updated_at=now()',
-        (name,profile['route_type'],profile['model_reference'] if profile['route_type']=='cloud_litellm' else None,
+        (name,profile['route_type'],profile['model_reference'] if profile['route_type']=='cloud_bifrost' else None,
          profile['model_reference'] if profile['route_type']=='local_fastembed' else None,
          profile['vector_dimensions'],profile['embedding_batch_size'],profile.get('chunk_chars'),profile.get('chunk_target_tokens',400)))
 

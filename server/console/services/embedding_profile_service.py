@@ -8,13 +8,13 @@ from dataclasses import dataclass
 
 import psycopg
 
-from console.services.litellm_model_service import LiteLlmModel
+from console.services.bifrost_model_service import BifrostModel
 from shared.embedding_defaults import (
     DEFAULT_LOCAL_EMBEDDING_BATCH_SIZE, DEFAULT_CLOUD_EMBEDDING_BATCH_SIZE,
 )
 
 
-DEFAULT_CLOUD_PROFILE = "default-cloud-litellm"
+DEFAULT_CLOUD_PROFILE = "default-cloud-bifrost"
 DEFAULT_LOCAL_PROFILE = "default-local-fastembed"
 MAX_EMBEDDING_BATCH_SIZE = 256
 
@@ -52,10 +52,10 @@ class EmbeddingProfileService:
 
     def get_cloud_selection(self) -> CloudEmbeddingSelection | None:
         query = """
-            SELECT litellm_model_id, vector_dimensions, embedding_batch_size, chunk_chars, chunk_target_tokens
+            SELECT bifrost_model_id, vector_dimensions, embedding_batch_size, chunk_chars, chunk_target_tokens
             FROM ai.embedding_profiles
             WHERE profile_name = %s
-              AND route_type = 'cloud_litellm'
+              AND route_type = 'cloud_bifrost'
               AND is_active
             LIMIT 1
         """
@@ -130,7 +130,7 @@ class EmbeddingProfileService:
         query = """
             SELECT profile_name
             FROM ai.embedding_profiles
-            WHERE litellm_model_id = %s
+            WHERE bifrost_model_id = %s
             ORDER BY profile_name
         """
         try:
@@ -142,7 +142,7 @@ class EmbeddingProfileService:
                     if cursor.fetchone()[0] is not None:
                         cursor.execute("SELECT 1 FROM indexing.embedding_rebuild_jobs WHERE "
                             "status IN ('queued','running','failed','paused','review') AND "
-                            "target_profile->>'route_type'='cloud_litellm' AND "
+                            "target_profile->>'route_type'='cloud_bifrost' AND "
                             "target_profile->>'model_reference'=%s LIMIT 1", (model_id,))
                         if cursor.fetchone():
                             usage.append('pending embedding rebuild')
@@ -152,9 +152,9 @@ class EmbeddingProfileService:
 
     def get_used_model_ids(self) -> set[str]:
         query = """
-            SELECT DISTINCT litellm_model_id
+            SELECT DISTINCT bifrost_model_id
             FROM ai.embedding_profiles
-            WHERE litellm_model_id IS NOT NULL
+            WHERE bifrost_model_id IS NOT NULL
         """
         try:
             with psycopg.connect(self.database_url) as connection:
@@ -216,7 +216,7 @@ class EmbeddingProfileService:
             resolved = resolve_preparation(target)
             with psycopg.connect(self.database_url) as connection:
                 current = connection.execute(
-                    'SELECT route_type,litellm_model_id,fastembed_model_name,vector_dimensions,chunk_chars,chunk_target_tokens '
+                    'SELECT route_type,bifrost_model_id,fastembed_model_name,vector_dimensions,chunk_chars,chunk_target_tokens '
                     'FROM ai.embedding_profiles WHERE is_default AND is_active LIMIT 1'
                 ).fetchone()
                 stale = connection.execute(
@@ -225,7 +225,7 @@ class EmbeddingProfileService:
                     (resolved['generation_preparation_id'],),
                 ).fetchone()[0]
             identity = (target['route_type'],
-                        target['model_reference'] if target['route_type'] == 'cloud_litellm' else None,
+                        target['model_reference'] if target['route_type'] == 'cloud_bifrost' else None,
                         target['model_reference'] if target['route_type'] == 'local_fastembed' else None,
                         target['vector_dimensions'], target.get('chunk_chars'), target.get('chunk_target_tokens', 400))
             if current != identity or stale or getattr(self, 'replace_pending', False):
@@ -253,24 +253,24 @@ class EmbeddingProfileService:
         cursor.execute("SELECT EXISTS(SELECT 1 FROM indexing.index_documents m JOIN indexing.index_versions v ON v.id=m.index_id WHERE v.role='active')")
         if not cursor.fetchone()[0]:
             return
-        cursor.execute('SELECT route_type,litellm_model_id,fastembed_model_name,vector_dimensions,chunk_chars,chunk_target_tokens '
+        cursor.execute('SELECT route_type,bifrost_model_id,fastembed_model_name,vector_dimensions,chunk_chars,chunk_target_tokens '
                        'FROM ai.embedding_profiles WHERE is_default AND is_active LIMIT 1')
         current = cursor.fetchone()
         intended = (target['route_type'],
-                    target['model_reference'] if target['route_type'] == 'cloud_litellm' else None,
+                    target['model_reference'] if target['route_type'] == 'cloud_bifrost' else None,
                     target['model_reference'] if target['route_type'] == 'local_fastembed' else None,
                     target['vector_dimensions'], target.get('chunk_chars'), target.get('chunk_target_tokens', 400))
         if current != intended:
             raise EmbeddingProfileError('The corpus changed while applying this selection. Apply it again to start re-embedding.')
 
-    def set_cloud_selection(self, model: LiteLlmModel, vector_dimensions: int,
+    def set_cloud_selection(self, model: BifrostModel, vector_dimensions: int,
                             embedding_batch_size: int = DEFAULT_CLOUD_EMBEDDING_BATCH_SIZE,
                             chunk_chars: int | None = None, chunk_target_tokens: int = 400) -> CloudEmbeddingSelection:
         self.validate_chunk_target(chunk_target_tokens)
         from shared.cloud_embedding_policy import cloud_preparation, fixed_embedding_dimensions
         from shared.embedding_policy import EmbeddingPolicyError
         try:
-            preparation = cloud_preparation(str(model.litellm_params.get('model') or
+            preparation = cloud_preparation(str(model.bifrost_params.get('model') or
                                                 f'{model.provider}/{model.provider_model_name}'), chunk_chars, chunk_target_tokens)
         except EmbeddingPolicyError as error:
             raise EmbeddingProfileError(str(error)) from error
@@ -282,7 +282,7 @@ class EmbeddingProfileService:
         self.validate_batch_size(embedding_batch_size)
         chunk_chars = preparation.policy.max_tokens if preparation.policy.tokenizer == 'unicode-characters' else None
 
-        if self._stage_change({'route_type': 'cloud_litellm', 'model_reference': model.model_id,
+        if self._stage_change({'route_type': 'cloud_bifrost', 'model_reference': model.model_id,
                                'vector_dimensions': vector_dimensions,
                                'embedding_batch_size': embedding_batch_size, 'chunk_chars': chunk_chars, 'chunk_target_tokens': chunk_target_tokens}):
             return CloudEmbeddingSelection(model.model_id, model.model_name, vector_dimensions,
@@ -292,7 +292,7 @@ class EmbeddingProfileService:
             INSERT INTO ai.embedding_profiles (
                 profile_name,
                 route_type,
-                litellm_model_id,
+                bifrost_model_id,
                 vector_dimensions,
                 embedding_batch_size,
                 chunk_chars,
@@ -300,10 +300,10 @@ class EmbeddingProfileService:
                 is_default,
                 is_active
             )
-            VALUES (%s, 'cloud_litellm', %s, %s, %s, %s, %s, true, true)
+            VALUES (%s, 'cloud_bifrost', %s, %s, %s, %s, %s, true, true)
             ON CONFLICT (profile_name) DO UPDATE SET
-                route_type = 'cloud_litellm',
-                litellm_model_id = EXCLUDED.litellm_model_id,
+                route_type = 'cloud_bifrost',
+                bifrost_model_id = EXCLUDED.bifrost_model_id,
                 fastembed_model_name = NULL,
                 vector_dimensions = EXCLUDED.vector_dimensions,
                 embedding_batch_size = EXCLUDED.embedding_batch_size,
@@ -317,7 +317,7 @@ class EmbeddingProfileService:
         try:
             with psycopg.connect(self.database_url) as connection:
                 with connection.cursor() as cursor:
-                    self._guard_direct_change(cursor, {'route_type': 'cloud_litellm',
+                    self._guard_direct_change(cursor, {'route_type': 'cloud_bifrost',
                         'model_reference': model.model_id, 'vector_dimensions': vector_dimensions, 'chunk_chars': chunk_chars, 'chunk_target_tokens': chunk_target_tokens})
                     cursor.execute(
                         "UPDATE ai.embedding_profiles SET is_default = false, updated_at = now() "
@@ -363,7 +363,7 @@ class EmbeddingProfileService:
             VALUES (%s, 'local_fastembed', %s, %s, %s, %s, true, true)
             ON CONFLICT (profile_name) DO UPDATE SET
                 route_type = 'local_fastembed',
-                litellm_model_id = NULL,
+                bifrost_model_id = NULL,
                 chunk_chars = NULL,
                 chunk_target_tokens = EXCLUDED.chunk_target_tokens,
                 fastembed_model_name = EXCLUDED.fastembed_model_name,
@@ -400,19 +400,19 @@ class EmbeddingProfileService:
                     FastEmbedModelService.from_environment().resolve_preparation(selection.model_name)
                 except FastEmbedModelError as error:
                     raise EmbeddingProfileError(str(error)) from error
-        elif route_type == 'cloud_litellm':
-            from console.services.litellm_model_service import LiteLlmModelService, LiteLlmModelError
+        elif route_type == 'cloud_bifrost':
+            from console.services.bifrost_model_service import BifrostModelService, BifrostModelError
             from shared.cloud_embedding_policy import cloud_preparation
             from shared.embedding_policy import EmbeddingPolicyError
             selection = self.get_cloud_selection()
             if selection:
                 try:
-                    model = LiteLlmModelService.from_environment().get_model(selection.model_id)
-                    cloud_preparation(str(model.litellm_params.get('model') or f'{model.provider}/{model.provider_model_name}'), selection.chunk_chars, selection.chunk_target_tokens)
-                except (EmbeddingPolicyError, LiteLlmModelError) as error:
+                    model = BifrostModelService.from_environment().get_model(selection.model_id)
+                    cloud_preparation(str(model.bifrost_params.get('model') or f'{model.provider}/{model.provider_model_name}'), selection.chunk_chars, selection.chunk_target_tokens)
+                except (EmbeddingPolicyError, BifrostModelError) as error:
                     raise EmbeddingProfileError(str(error)) from error
         profile_name = {
-            "cloud_litellm": DEFAULT_CLOUD_PROFILE,
+            "cloud_bifrost": DEFAULT_CLOUD_PROFILE,
             "local_fastembed": DEFAULT_LOCAL_PROFILE,
         }.get(route_type)
         if profile_name is None:
@@ -462,14 +462,14 @@ class EmbeddingProfileService:
         pending = EmbeddingRebuildService(self.database_url).latest()
         if pending and not pending.get('activated') and pending['status'] in {'queued', 'running', 'failed', 'paused', 'review'}:
             raise EmbeddingProfileError('Finish or cancel the pending embedding rebuild first.')
-        if self.get_active_route() == 'cloud_litellm' and self.count_indexed_documents():
+        if self.get_active_route() == 'cloud_bifrost' and self.count_indexed_documents():
             raise EmbeddingProfileError('Choose another embedding model and complete re-embedding before clearing the active model.')
         try:
             with psycopg.connect(self.database_url) as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "DELETE FROM ai.embedding_profiles WHERE profile_name=%s "
-                        "AND route_type='cloud_litellm' AND litellm_model_id=%s RETURNING id",
+                        "AND route_type='cloud_bifrost' AND bifrost_model_id=%s RETURNING id",
                         (DEFAULT_CLOUD_PROFILE, model_id),
                     )
                     if cursor.fetchone() is None:

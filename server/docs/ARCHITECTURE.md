@@ -776,7 +776,7 @@ lifetime and 30-minute idle timeout. See [Identity setup](IDENTITY_SETUP.md).
 - `indexing-worker`: file-queue consumers running the shared file pipeline.
 - Docling: separately configured parsing/OCR replicas with optional GPU execution.
 - FastEmbed: separately configured CPU/GPU inference replicas and model cache.
-- Bifrost (`litellm` compatibility service name): model routing; PostgreSQL owns the application catalog.
+- BiFrost (`bifrost` service): model routing. PostgreSQL owns the application catalog.
 - `native-configuration-worker`: reapplies saved folder and chat configuration through the shared gateway after either application restarts and retries after connectivity returns.
 - Console: configuration, job reporting, and administrative UI.
 
@@ -817,7 +817,7 @@ The step-by-step implementation order is tracked separately so this document can
 - Use one RokoRAG application database with service-owned schemas. Identity and model-management services retain their own persistence. RabbitMQ stores its own durable queue state; no current Temporal persistence is required.
 - The active application schemas are `admin`, `crawl`, `indexing`, `ai`, and `ops`. The legacy `queue` schema remains temporarily for migration compatibility but is no longer used at runtime.
 - Keep one application database connection pool; use schema-qualified SQL for ownership boundaries.
-- The `litellm` schema is retained historical state. Bifrost uses container-local SQLite routing state; PostgreSQL `ai` records remain authoritative.
+- The retired `litellm` schema is retained for historical data. BiFrost uses container-local SQLite routing state backed by the authoritative PostgreSQL `ai` records.
 - Create indexes as part of the schema file when we know them; if we defer any, call that out explicitly so they are not forgotten.
 - If circular references show up, create foreign key constraints separately from table creation instead of forcing inline references.
 

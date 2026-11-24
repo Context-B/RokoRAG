@@ -86,8 +86,8 @@ class _Keycloak:
         client_secret: str,
         _gateway_public_url: str = "",
         _gateway_client_secret: str = "",
-        _litellm_public_url: str = "",
-        _litellm_client_secret: str = "",
+        _bifrost_public_url: str = "",
+        _bifrost_client_secret: str = "",
     ) -> None:
         self.base_calls.append((public_url, client_secret))
         if self.failure:
@@ -400,28 +400,28 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
             "rokorag-gateway",
         )
 
-    def test_litellm_client_uses_its_native_sso_callback(self) -> None:
+    def test_bifrost_client_uses_its_native_sso_callback(self) -> None:
         """
         GIVEN the identity bootstrap service case configured with client.
-        WHEN client._ensure_litellm_client() runs.
-        THEN LiteLLM client uses its native sso callback.
+        WHEN client._ensure_bifrost_client() runs.
+        THEN BiFrost client uses its native sso callback.
         """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
             side_effect=[
                 (200, []),
                 (201, None),
-                (200, [{"id": "litellm-client-id"}]),
+                (200, [{"id": "bifrost-client-id"}]),
                 (200, []),
                 (201, None),
             ]
         )
 
-        client._ensure_litellm_client("https://models.example.test/", "secret")
+        client._ensure_bifrost_client("https://models.example.test/", "secret")
 
         create = client._request.call_args_list[1]
         representation = create.args[2]
-        self.assertEqual(representation["clientId"], "rokorag-litellm")
+        self.assertEqual(representation["clientId"], "rokorag-bifrost")
         self.assertEqual(
             representation["redirectUris"],
             ["https://models.example.test/sso/callback"],
@@ -435,11 +435,11 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
         self.assertEqual(mapper["config"]["claim.name"], "realm_access.roles")
         self.assertEqual(mapper["config"]["userinfo.token.claim"], "true")
 
-    def test_existing_litellm_role_mapper_preserves_its_id_on_update(self) -> None:
+    def test_existing_bifrost_role_mapper_preserves_its_id_on_update(self) -> None:
         """
         GIVEN the identity bootstrap service case configured with client.
-        WHEN client._ensure_litellm_role_mapper() runs.
-        THEN existing LiteLLM role mapper preserves its ID on update.
+        WHEN client._ensure_bifrost_role_mapper() runs.
+        THEN existing BiFrost role mapper preserves its ID on update.
         """
         client = KeycloakAdminClient("http://keycloak:8080", "admin", "password")
         client._request = Mock(  # type: ignore[method-assign]
@@ -449,7 +449,7 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
                     [
                         {
                             "id": "existing-mapper",
-                            "name": "RokoRAG LiteLLM realm roles",
+                            "name": "RokoRAG BiFrost realm roles",
                         }
                     ],
                 ),
@@ -457,7 +457,7 @@ class IdentityBootstrapServiceTests(unittest.TestCase):
             ]
         )
 
-        client._ensure_litellm_role_mapper("litellm-client-id")
+        client._ensure_bifrost_role_mapper("bifrost-client-id")
 
         update = client._request.call_args_list[-1]
         self.assertEqual(update.args[0], "PUT")

@@ -414,7 +414,7 @@ class DeploymentWorkflow:
         self.ops.save_state(self.saved, self.choices.config)
 
     def consumers(self):
-        self.ops.deploy_subset(self.docker, self.choices.config, self.stack, ['litellm', 'oauth2-proxy', 'signoz-authz'], self.request.timeout)
+        self.ops.deploy_subset(self.docker, self.choices.config, self.stack, ['bifrost', 'oauth2-proxy', 'signoz-authz'], self.request.timeout)
         if self.choices.config['native_agent']:
             self.ops.deploy_subset(self.docker, self.choices.config, self.stack, sorted(self.ops.NATIVE & self.stack['services'].keys()), self.request.timeout)
         self.ops.save_state(self.saved, self.choices.config)

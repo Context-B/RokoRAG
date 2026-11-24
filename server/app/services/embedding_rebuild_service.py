@@ -35,7 +35,7 @@ class WaitingForSource(OSError):
 def failure_policy(error, attempts):
     """Return item state, job pause, retry delay, classification. Never guess by prose."""
     from app.services.file_runner import transient, retry_after
-    from app.dataservices.litellm_model_service import LiteLlmModelResolutionError
+    from app.dataservices.bifrost_model_service import BifrostModelResolutionError
     from app.services.pipeline_steps import EmbeddingCapacityBusy
     if isinstance(error, MissingStoredText):
         return 'failed', False, None, 'missing_text'
@@ -55,7 +55,7 @@ def failure_policy(error, attempts):
         if status in (401,403,404) or (isinstance(status,int) and status >= 500):
             return 'pending', True, None, 'provider'
         cause = cause.__cause__ or cause.__context__
-    if isinstance(error,(psycopg.Error, IndexVersionError, LiteLlmModelResolutionError)) or transient(error):
+    if isinstance(error,(psycopg.Error, IndexVersionError, BifrostModelResolutionError)) or transient(error):
         return 'pending', True, None, 'service'
     if isinstance(error,(ValueError,TypeError)):
         return 'failed', False, None, 'document'
@@ -302,7 +302,7 @@ class EmbeddingRebuildService:
         from app.services.pipeline_steps import _embed_local_batch
         from app.services.embedding_service import EmbeddingService
         size=profile['embedding_batch_size']
-        if profile['route_type']=='cloud_litellm':
+        if profile['route_type']=='cloud_bifrost':
             size=min(size,max(1,300000//profile['preparation']['max_tokens']))
         position=0
         def embed(parts):

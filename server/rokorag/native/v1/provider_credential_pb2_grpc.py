@@ -26,7 +26,7 @@ if _version_not_supported:
 
 
 class ProviderCredentialStub:
-    """Console may store keys and inspect status; only LiteLLM may resolve secret bytes.
+    """The shared application identity authorizes credential storage, status, and resolution.
     """
 
     def __init__(self, channel):
@@ -53,7 +53,7 @@ class ProviderCredentialStub:
 
 
 class ProviderCredentialServicer:
-    """Console may store keys and inspect status; only LiteLLM may resolve secret bytes.
+    """The shared application identity authorizes credential storage, status, and resolution.
     """
 
     def Store(self, request, context):
@@ -101,7 +101,7 @@ def add_ProviderCredentialServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class ProviderCredential:
-    """Console may store keys and inspect status; only LiteLLM may resolve secret bytes.
+    """The shared application identity authorizes credential storage, status, and resolution.
     """
 
     @staticmethod

@@ -116,7 +116,7 @@ class IngressTests(unittest.TestCase):
         edge = stack['services']['traefik']
         self.assertEqual([p['published'] for p in edge['ports']], [443])
         self.assertFalse(any('redirect' in c for c in edge['command']))
-        for name in ('console', 'keycloak', 'oauth2-proxy', 'signoz', 'litellm'):
+        for name in ('console', 'keycloak', 'oauth2-proxy', 'signoz', 'bifrost'):
             self.assertNotIn('ports', stack['services'][name])
         console = stack['services']['console']
         self.assertEqual(console['environment']['KEYCLOAK_PUBLIC_URL'], 'https://rokorag.example.com/identity')

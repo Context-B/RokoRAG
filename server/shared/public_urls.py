@@ -2,13 +2,15 @@
 import os
 from urllib.parse import urlsplit, urlunsplit
 
+from shared.bifrost_settings import canonical_settings, environment_value
+
 URL_PATHS = {
     'CONSOLE_PUBLIC_URL': '',
     'KEYCLOAK_PUBLIC_URL': '/identity',
     'OAUTH2_PROXY_PUBLIC_URL': '',
     'SIGNOZ_PUBLIC_URL': '/logs/',
     'TRAEFIK_DASHBOARD_PUBLIC_URL': '/gateway/dashboard/',
-    'LITELLM_PUBLIC_URL': '',
+    'BIFROST_PUBLIC_URL': '',
 }
 URL_LABELS = {
     'CONSOLE_PUBLIC_URL': 'Console and models',
@@ -49,7 +51,10 @@ def child_url(base, path):
 
 
 def from_environment(name, environment=None):
+    """Normalize a public address from a supplied environment or the process."""
     environment = os.environ if environment is None else environment
+    if name == 'BIFROST_PUBLIC_URL':
+        return normalize(name, environment_value(name, environment=environment))
     return normalize(name, environment.get(name, ''))
 
 
@@ -63,7 +68,7 @@ def public_urls(profile):
 
 
 def settings_for(config):
-    settings = dict(config['settings'])
+    settings = canonical_settings(config['settings'])
     if config.get('ingress'):
         settings.update(public_urls(config['ingress']))
         settings['OAUTH2_PROXY_COOKIE_SECURE'] = 'true'
@@ -76,11 +81,14 @@ def settings_for(config):
 
 def persistent_configuration(config):
     """Store the managed origin once; retain explicit development addresses."""
-    if not isinstance(config, dict) or not config.get('ingress') or 'settings' not in config:
+    if not isinstance(config, dict) or 'settings' not in config or not isinstance(config['settings'], dict):
         return config
+    settings = canonical_settings(config['settings'])
+    if not config.get('ingress'):
+        return dict(config, settings=settings)
     from shared.ingress import validate
     return dict(config, ingress=validate(config['ingress']),
-                settings={k: v for k, v in config['settings'].items() if k not in URL_PATHS})
+                settings={k: v for k, v in settings.items() if k not in URL_PATHS})
 
 
 def route_path(name):

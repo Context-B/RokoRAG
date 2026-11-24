@@ -16,7 +16,7 @@ class EmbeddingDefaultsTests(unittest.TestCase):
         WHEN the test evaluates the prepared state.
         THEN profile defaults and explicit overrides.
         """
-        for route, expected in [('local_fastembed', 8), ('cloud_litellm', 64)]:
+        for route, expected in [('local_fastembed', 8), ('cloud_bifrost', 64)]:
             with self.subTest(route=route):
                 self.assertEqual(EmbeddingProfile(None, 'test', route, 384).embedding_batch_size, expected)
                 self.assertEqual(EmbeddingProfile(None, 'test', route, 384, 32).embedding_batch_size, 32)
@@ -29,7 +29,7 @@ class EmbeddingDefaultsTests(unittest.TestCase):
         WHEN embedding_config_response() runs.
         THEN display uses selected routes saved value or default.
         """
-        for route, expected_default in [('local_fastembed', 8), ('cloud_litellm', 64)]:
+        for route, expected_default in [('local_fastembed', 8), ('cloud_bifrost', 64)]:
             for custom in [None, 32]:
                 with self.subTest(route=route, custom=custom):
                     profiles = MagicMock()

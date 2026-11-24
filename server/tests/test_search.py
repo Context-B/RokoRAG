@@ -148,7 +148,7 @@ class SearchTests(unittest.TestCase):
         """
         profile={'model_reference':'a','vector_dimensions':3}
         expected=embedding_space(profile)
-        for route in ('local_fastembed','cloud_litellm'):
+        for route in ('local_fastembed','cloud_bifrost'):
             self.assertEqual(expected,embedding_space({**profile,'route_type':route}))
         self.assertNotEqual(expected,embedding_space({**profile,'vector_dimensions':4}))
 
