@@ -1187,6 +1187,12 @@ class ReleaseBundleTests(unittest.TestCase):
                     self.assertEqual(commit, 'a'*40)
                     (destination / 'VERSION').write_text('0.5.0')
                     return
+                if destination.name == 'docs':
+                    self.assertEqual(commit, 'a'*40)
+                    (destination / 'reference').mkdir()
+                    for name in ('START-HERE.md', 'how-can-i.md', 'reference/terms.md'):
+                        (destination / name).write_text('# ' + name)
+                    return
                 if destination.name != 'app':
                     (destination / 'Directory.Build.props').write_text('<Project><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>')
                     (destination / 'scripts').mkdir()
@@ -1231,6 +1237,7 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertNotIn('native/win-x64/coreclr.dll', bundle.namelist())
                 self.assertNotIn('setup.ps1', bundle.namelist())
                 self.assertEqual(manifest['artifact'], 'docker')
+                self.assertIn(b'from commit ' + b'a' * 12, bundle.read('docs/rokorag-docs.md'))
             with zipfile.ZipFile(root / 'build/dist/rokorag-native-v1-win-x64.zip') as bundle:
                 native_manifest = json.loads(bundle.read('release-manifest.json'))
                 self.assertIs(native_manifest['native']['selfContained'], False)

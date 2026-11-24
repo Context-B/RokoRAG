@@ -9,7 +9,7 @@ def release_notes(args):
     tag = args.tag
     native = f'rokorag-native-{tag}-win-x64.zip'
     docker = f'rokorag-docker-{tag}-linux-amd64.tar'
-    docs = f'https://github.com/{args.repository}/blob/{tag}/server/docs/PLATFORM_SETUP.md'
+    docs = f'https://github.com/{args.repository}/blob/{tag}/docs/install/platform-setup.md'
     status = ('**Private testing draft.** The build and upload process verifies the artifacts; '
               'this is not a public release or a claim of completed installation testing. '
               'Container images may still be private. The Linux Docker host needs its own '

@@ -1,15 +1,15 @@
 # Swarm development deployment
 
 > Current Native trust model: protocol 3 pairs one Docker application through one
-> shared gateway. Use [Getting started](../../GettingStarted.md) and
-> [Native pairing](../../docs/NATIVE_PAIRING.md) for supported installation and
+> shared gateway. Use [Getting started](../../../docs/install/install.md) and
+> [Native pairing](../../../docs/operate/native-pairing.md) for supported installation and
 > recovery. Historical WSL and migration evidence below is not current setup guidance.
 
 For WSL2 Docker prerequisites, first-run Console identity, and ChatGPT setup,
-see [GettingStarted.md](../../GettingStarted.md).
+see [install.md](../../../docs/install/install.md).
 
 Edit [development.json](development.json) for non-secret deployment settings.
-For each value's purpose and recovery guidance, see [SETTINGS.md](SETTINGS.md)
+For each value's purpose and recovery guidance, see [settings.md](../../../docs/reference/settings.md)
 or run `uv run python scripts/deploy.py explain SETTING_NAME`. JSON-aware editors can
 also show descriptions from the adjacent schema. Run `scripts/deploy.py plan` to
 validate an edit before applying it with `scripts/deploy.py update`.
@@ -113,7 +113,7 @@ For unattended stopping, pass `--mode scale` or `--mode remove` with `--yes`.
 
 The optional MCP service participates in the same build, update, status, and
 health workflow. Set `settings.MCP_ENABLED` to `"true"` and select the authentication
-mode described in [SETTINGS.md](SETTINGS.md#mcp-search-service). Native single-user
+mode described in [settings.md](../../../docs/reference/settings.md#mcp-search-service). Native single-user
 mode searches active indexed folders with Native permission checks.
 Unauthenticated development search is removed. Missing
 or invalid values fail before deployment. Defaults leave MCP disabled. Enabled
@@ -261,7 +261,7 @@ HTTP/gRPC on the private native-access network. Setup/update checks Native healt
 Agent information and source listing through the shared application path.
 
 There are no per-service Native credentials or method permissions. See
-[Native pairing](../../docs/NATIVE_PAIRING.md) for the trust boundary and recovery.
+[Native pairing](../../../docs/operate/native-pairing.md) for the trust boundary and recovery.
 
 The canonical development topology is `stack.template.json`. Runtime updates
 do not invoke Compose or load dotenv files. This template starts from the
@@ -272,7 +272,7 @@ and Traefik's [Swarm provider documentation](https://doc.traefik.io/traefik/refe
 ## Migration validation
 
 The no-auth behavior in this historical validation record has been removed. All
-installations now require Keycloak sign-in; see [identity setup](../../docs/IDENTITY_SETUP.md).
+installations now require Keycloak sign-in; see [identity setup](../../../docs/configure/administrator-sign-in.md).
 
 Validated on the existing Docker Desktop development installation on 2026-09-07:
 

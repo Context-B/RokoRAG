@@ -113,7 +113,7 @@ accounts. This lab does not implement that production path or channel binding;
 TLS termination, relay resistance, account mapping, and Native's SID/group handling
 remain production design requirements.
 
-See [RESULTS.md](RESULTS.md) for measured results and untested environments.
+See [RESULTS.md](../../../docs/records/validation/negotiate-lab.md) for measured results and untested environments.
 
 ## Production token protocol integration test
 

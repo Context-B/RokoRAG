@@ -3,11 +3,11 @@
 Standalone Go stdio-to-Streamable-HTTP bridge. Packaged bundles use browser OAuth
 by default (`--oauth --client claude`). Personal sign-in grants access using the
 configured Native service-account permissions, not the desktop user's Windows
-identity. See [authentication](../../server/docs/WINDOWS_MCP_AUTHENTICATION.md).
+identity. See [authentication](../../docs/configure/chat-clients/windows-mcp-authentication.md).
 
 For installation, use **Chat clients → + Add chat client → Claude → Local MCP
 extension (Windows)**. The Console offers x64 and ARM64 packages already configured
-for the server. See [the local setup walkthrough](../../server/docs/CLAUDE_LOCAL_SETUP.md).
+for the server. See [the local setup walkthrough](../../docs/configure/chat-clients/claude-local.md).
 The commands below are for developers building standalone or diagnostic packages.
 
 From the repository root, with Python 3.10+ and Go 1.26+ installed on the build machine:

@@ -69,6 +69,15 @@ uv run python build/scripts/docs_bundle.py
 ```
 
 It writes `server/.local/docs-bundle/rokorag-docs.md`, containing START-HERE,
-How can I…, Terms and every guide they link to. Test each changed task twice:
+How can I…, Terms and every guide they link to. Release builds generate the same
+file from the release's commit and ship it in the Linux release as
+`docs/rokorag-docs.md`.
+
+After moving or renaming any documentation, run the link check, which also
+catches links whose letter case differs from the file name:
+
+```powershell
+uv run python build/scripts/docs_bundle.py --check
+``` Test each changed task twice:
 once by following the guide yourself, and once by attaching the bundle to a chat
 assistant and asking the task's question.

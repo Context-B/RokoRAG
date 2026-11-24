@@ -3,7 +3,7 @@
   "_instructions": [
     "Edit actual non-secret values in this file, then run: uv run python scripts/deploy.py plan",
     "Apply validated changes with: uv run python scripts/deploy.py update",
-    "For help: uv run python scripts/deploy.py explain SETTING_NAME, or open SETTINGS.md beside this file.",
+    "For help: uv run python scripts/deploy.py explain SETTING_NAME, or see docs/reference/settings.md in the RokoRAG documentation.",
     "Do not put passwords, API keys, secret references, or deployment hashes here."
   ],
   "docker_context": "default",

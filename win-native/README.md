@@ -24,14 +24,14 @@ Use `--trust-status`, `--revoke-controller <id>`, and
 `--create-pairing-code --replace-controller <id>` on the installed executable for
 administrator-managed replacement. Revocation is per controller and cancels its
 active requests. It does not remove Docker data. See [the protocol and recovery
-instructions](docs/registration.md). WSL/macOS evaluation installation is deferred;
+instructions](../docs/reference/native-protocol/enrollment.md). WSL/macOS evaluation installation is deferred;
 the current topology is Windows Native plus a separate Linux Docker host.
 
 ## Projects
 
 Native security events use the dedicated Windows `RokoRAG/Audit` channel. Sensitive
 operations require confirmed recording; revocation remains available during an
-outage. See [Native auditing and administrator policy](../server/docs/NATIVE_AUDIT.md),
+outage. See [Native auditing and administrator policy](../docs/operate/audit.md),
 including `--audit-status`, event categories, setup defaults, and Windows validation.
 
 | Project | Responsibility |
@@ -68,7 +68,7 @@ The modules are separate assemblies but initially run in one process under one W
 - Implements the presumptive `Inactive`, `Pending`, `Active`, and `Failed`
   activation lifecycle with late-result protection. Loss of access changes an
   active source to Failed so the Console can offer Reconnect.
-  See the [storage provider contract](docs/storage-provider.md) for success
+  See the [storage provider contract](../docs/reference/native-protocol/storage-provider.md) for success
   criteria, management authorization, and state-schema/restart behavior.
 - Authenticates the paired application certificate and enforces the application
   gRPC method allowlist. Trusted Docker services share that application identity;
@@ -104,8 +104,8 @@ under the selected runtime account. The Docker application pins that identity
 through protocol 3 enrollment. No SPIRE trust bundle or operating-system-wide
 trusted-root installation is required for this connection.
 
-Use [registration](docs/registration.md) and
-[Native pairing](../server/docs/NATIVE_PAIRING.md) for identity provisioning,
+Use [registration](../docs/reference/native-protocol/enrollment.md) and
+[Native pairing](../docs/operate/native-pairing.md) for identity provisioning,
 certificate renewal, replacement and recovery. Ordinary startup or updates do
 not silently replace missing identity keys. Preserve the runtime account and
 Native state when updating installed binaries.
@@ -152,15 +152,15 @@ requires authorization before returning source content. The old SID-supplied
 `AuthorizeBatch` declaration is not an implemented or gateway-allowed RPC.
 
 The paired application transport identity does not replace these checks. See
-[Native pairing](../server/docs/NATIVE_PAIRING.md) for the shared security boundary
-and [provider credentials](docs/PROVIDER_CREDENTIALS.md) for credential permissions.
+[Native pairing](../docs/operate/native-pairing.md) for the shared security boundary
+and [provider credentials](../docs/reference/native-protocol/provider-credentials.md) for credential permissions.
 
 ## Deployment capability discovery
 
 The local `/management/deployment/capabilities` endpoint advertises protocol 3 and
 `pairing-v3`. The public `/pairing/v3/version` endpoint reports the source release,
 protocol and instance. Version checks use verified TLS after bootstrap pin validation.
-See [registration.md](docs/registration.md) for endpoint and lifecycle details.
+See [enrollment.md](../docs/reference/native-protocol/enrollment.md) for endpoint and lifecycle details.
 
 ## Native single-user ChatGPT authentication
 
@@ -175,8 +175,8 @@ Personal connectors use browser sign-in through Keycloak. Native binds document
 access to its configured Windows service account; a Personal approver does not
 supply a different Windows identity. Client tokens and browser document sessions
 are separate from application pairing. See
-[Personal sign-in](../server/docs/PERSONAL_CHAT_AUTHORIZATION.md) and
-[chat setup](../server/docs/NATIVE_CHAT_SETUP.md) for current setup and validation.
+[Personal sign-in](../docs/configure/chat-clients/personal-sign-in.md) and
+[chat setup](../docs/configure/chat-clients/native-chat-setup.md) for current setup and validation.
 
 # Source version
 

@@ -54,7 +54,7 @@ with an isolated `RABBITMQ_URL` and `BULK_STREAM_TEST_DATABASE_URL` pointing at 
 read-only native traversal; submissions and observations go to isolated services.
 The native stream must finish explicitly; truncating a sample cannot mark success.
 Use `--synthetic-native` only for diagnostics, never to claim the real-source target.
-See [the measured pipeline report](../docs/rabbitmq-validation.md) for hardware,
+See [the measured pipeline report](../../docs/records/validation/rabbitmq-validation.md) for hardware,
 configuration, results and the current native-service limitation.
 
 ## End-to-end tests
@@ -82,4 +82,4 @@ same-file exclusion, cross-file concurrency, service retries, prefetch, and
 broker redelivery. Never point these tests at application data.
 
 Measured results and remaining acceptance checks are in
-[the RabbitMQ validation report](../docs/rabbitmq-validation.md).
+[the RabbitMQ validation report](../../docs/records/validation/rabbitmq-validation.md).

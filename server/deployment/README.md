@@ -1,14 +1,14 @@
 # Deployment Project
 
 > Current Native trust model: protocol 3 pairs one Docker application through one
-> shared gateway. Use [Getting started](../GettingStarted.md) and
-> [Native pairing](../docs/NATIVE_PAIRING.md) for setup and recovery. Earlier
+> shared gateway. Use [Getting started](../../docs/install/install.md) and
+> [Native pairing](../../docs/operate/native-pairing.md) for setup and recovery. Earlier
 > per-service SPIRE and file-token designs are superseded.
 
 This document is part of the customer deliverable set and describes the Docker-based runtime topology for the RokoRAG system.
 
 The current service and embedding-flow diagram is maintained in
-[Architecture](../docs/ARCHITECTURE.md#current-architecture-diagram).
+[Architecture](../../docs/develop/architecture.md#current-architecture-diagram).
 
 The implemented [Swarm installation and update workflow](swarm/README.md)
 uses saved non-secret configuration, Swarm secrets/configs, cached builds, and
@@ -132,7 +132,7 @@ storage APIs and invalid API metadata still block prerequisite 7. The Agent adve
 `storage-probe-v1` for its provider. These local checks do not prove Docker-to-Agent
 communication; authenticated connectivity must be verified from the Docker side
 after pairing before declaring the systems connected. Console source-management
-integration is described in [Native sources in Watched Folders](../docs/NATIVE_STORAGE_CONSOLE.md).
+integration is described in [Native sources in Watched Folders](../../docs/configure/watched-folders.md).
 
 Storage management now requires a process-lifetime bearer token obtained from the
 Agent's protected `RokoRAG.Agent.StorageAccess.<pid>` Windows pipe. The installer checks
@@ -145,10 +145,10 @@ changes on restart. The Native Agent repository documents the full contract in
 **Development pairing and deployment are implemented.** After prerequisites pass,
 `scripts/deploy.py install` invokes the Native Agent's runtime-account-or-administrator pipe, exports a
 protected registration package, and coordinates the Docker-side initializer.
-The [pairing initialization guide](PAIRING_INITIALIZATION.md) describes commands,
+The [pairing initialization guide](../../docs/operate/pairing-initialization.md) describes commands,
 identity storage, retries, and recovery. Windows service installation, native-derived
 `DeploymentSecrets`, certificate renewal, and Native directory/content APIs
-remain separate work. [Watched Folders source management](../docs/NATIVE_STORAGE_CONSOLE.md)
+remain separate work. [Watched Folders source management](../../docs/configure/watched-folders.md)
 now uses the saved controller pairing. This development profile uses existing/imported Swarm credentials
 and supports a single Swarm node.
 
@@ -257,7 +257,7 @@ which may differ from those of the installer.
 
 The registration file carries connection details and narrowly scoped,
 short-lived enrollment information. It must not carry administrator credentials.
-Its format and implemented enrollment sequence are described in [pairing initialization](PAIRING_INITIALIZATION.md).
+Its format and implemented enrollment sequence are described in [pairing initialization](../../docs/operate/pairing-initialization.md).
 
 ## Intended development workflow on Swarm
 
@@ -291,7 +291,7 @@ are held in Swarm secrets; do not place credentials in settings JSON. In the tar
 recovery model, native source locations and other non-secret desired root settings
 belong to the RokoRAG PostgreSQL configuration and are applied to the paired Agent.
 Storage credentials and host runtime state remain in the Agent and OS credential
-store. See [Native sources in Watched Folders](../docs/NATIVE_STORAGE_CONSOLE.md#desired-root-configuration-and-recovery-design).
+store. See [Native sources in Watched Folders](../../docs/configure/watched-folders.md#desired-root-configuration-and-recovery-design).
 
 The deploy app renders the stack from saved settings. Docker documents that
 [Compose `.env` substitution is not supported by `docker stack deploy`](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/).
@@ -544,7 +544,7 @@ Schema management:
 
 Model catalog:
 
-- The initial model/entity mapping is documented in `../docs/MODEL_ENTITY_CATALOG.md`.
+- The initial model/entity mapping is documented in `../../docs/develop/model-entity-catalog.md`.
 
 Docling runtime note:
 
@@ -559,7 +559,7 @@ Environment configuration:
 
 - Use the saved Swarm settings JSON for non-secret runtime values.
 - Passwords are held in Swarm secrets; preserve the deployment state and Docker data.
-- The available settings are documented in [Swarm settings](swarm/SETTINGS.md).
+- The available settings are documented in [Swarm settings](../../docs/reference/settings.md).
 - `rokorag.local.toml` is for the locally run Python app and its service URLs.
 - PostgreSQL binds to host port `15432` by default to avoid colliding with any local host Docker or database install already using `5432`
 - Traefik binds to host ports `18080` and `18443` by default, with the dashboard on `18081`
@@ -598,5 +598,5 @@ its separate ordering/version validation. Deployment removes obsolete services
 and stops changed consumers before migrations. Previous unfinished engine jobs
 are not imported; start a new manual scan after installing this development branch.
 
-See [the architecture plan](../docs/rabbitmq-pipeline-plan.md) and
-[validation results](../docs/rabbitmq-validation.md).
+See [the architecture plan](../../docs/records/decisions/rabbitmq-pipeline-plan.md) and
+[validation results](../../docs/records/validation/rabbitmq-validation.md).

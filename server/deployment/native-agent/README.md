@@ -1,7 +1,7 @@
 # Native Agent trust boundary
 
 Protocol 3 uses one paired application identity and one Envoy `native-gateway`.
-See [Native pairing](../../docs/NATIVE_PAIRING.md) for the authoritative trust
+See [Native pairing](../../../docs/operate/native-pairing.md) for the authoritative trust
 model, provider-credential permissions, enrollment, maintenance and recovery.
 
 The deployment renderer uses `envoy/gateway.yaml` as an input template and

@@ -29,6 +29,7 @@ from scripts.deployment.release_artifacts import catalog, fingerprint, PLATFORM,
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_registry import start_registry
 from image_archive import validate_archive
+from docs_bundle import bundle as documentation_bundle, documentation_files
 
 
 class BuildTimings:
@@ -395,6 +396,29 @@ exec bash "$root/scripts/setup/$platform.sh" "$@"
         script.chmod(0o755)
 
 
+def stage_documentation(work, payload, commit, *, working_tree=False):
+    """Write the documentation bundle to docs/rokorag-docs.md in the Linux payload.
+
+    RokoRAG ships no in-product help: operators read this one file offline or
+    attach it to a chat assistant (docs/develop/writing-documentation.md). The
+    application snapshot holds only server/, so the repository's docs/ folder
+    is snapshotted separately at the same revision, as the desktop extension
+    source is. Returns the written path.
+    """
+    root = work / 'docs-source'
+    root.mkdir(parents=True, exist_ok=True)
+    if working_tree:
+        working_tree_snapshot(ROOT.parent / 'docs', root / 'docs')
+    else:
+        checkout(ROOT.parent / 'docs', commit, root / 'docs')
+    source = f'commit {commit[:12]}' + (' plus uncommitted changes' if working_tree else '')
+    target = payload / 'docs/rokorag-docs.md'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(documentation_bundle(documentation_files(root), root, source=source),
+                      encoding='utf-8', newline='\n')
+    return target
+
+
 def split_native_payload(payload, destination):
     """Move Windows runtime/setup files out before exporting Docker images."""
     destination.mkdir(parents=True)
@@ -656,6 +680,8 @@ def _build_release(args, timings):
         payload = work / 'payload'
         with stage('Stage installer payload'):
             stage_payload(tree, native_output, payload)
+        with stage('Bundle documentation'):
+            stage_documentation(work, payload, app_revision, working_tree=bool(snapshots))
         shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')
         shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
         native_payload = work / 'native-payload'

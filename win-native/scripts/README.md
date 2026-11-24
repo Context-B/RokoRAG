@@ -34,7 +34,7 @@ From an elevated session while Native is running:
 The installed executable also supports `--trust-status`, `--revoke-controller <id>`,
 `--revoke-certificate <issuer-pin> <serial>` and `--retire-issuer <issuer-pin>`.
 These operations use the local administrator pipe. Linux uses HTTPS and never
-needs access to that pipe. See [registration](../docs/registration.md).
+needs access to that pipe. See [registration](../../docs/reference/native-protocol/enrollment.md).
 
 The former `create-pairing-token.ps1` and `refresh-pairing.ps1` file workflows are
 removed. No SPIRE bootstrap or public-certificate export is needed for pairing.

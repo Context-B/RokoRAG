@@ -97,7 +97,7 @@ def setting_help(key: str) -> str:
     key = key.removeprefix('settings.')
     entry = schema['properties']['settings']['properties'].get(key) or schema['properties'].get(key)
     if not entry:
-        raise DeploymentError(f'Unknown setting {key}. See deployment/swarm/SETTINGS.md for the setting list.')
+        raise DeploymentError(f'Unknown setting {key}. See docs/reference/settings.md for the setting list.')
     return entry['description']
 
 
@@ -105,12 +105,12 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
     try:
         document = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
-        raise DeploymentError(f'{path}: invalid JSON at line {error.lineno}, column {error.colno}. Check commas and double quotes; JSON does not allow comments. See SETTINGS.md.') from None
+        raise DeploymentError(f'{path}: invalid JSON at line {error.lineno}, column {error.colno}. Check commas and double quotes; JSON does not allow comments. See docs/reference/settings.md.') from None
     if not isinstance(document,dict): raise DeploymentError(f'{path}: expected a JSON object')
     unknown = set(document) - set(EDITABLE_FIELDS) - {'$schema','_instructions','wsl_distribution','wsl_runtime_sid','image_repository_prefix','ingress','backup_storage'}
     if unknown: raise DeploymentError(f'{path}: unexpected fields {", ".join(sorted(unknown))}; deployment bookkeeping belongs in the state file')
     missing = set(EDITABLE_FIELDS) - set(document)
-    if missing: raise DeploymentError(f'{path}: missing fields {", ".join(sorted(missing))}; see deployment/swarm/SETTINGS.md')
+    if missing: raise DeploymentError(f'{path}: missing fields {", ".join(sorted(missing))}; see docs/reference/settings.md')
     config = {key:document[key] for key in EDITABLE_FIELDS}
     if 'backup_storage' in document:
         from .export_storage import validate_paths
@@ -155,7 +155,7 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
     for key, value in config['settings'].items():
         entry = schema['properties']['settings']['properties'].get(key)
         if not entry:
-            raise DeploymentError(f'{path}: unknown setting settings.{key}; see deployment/swarm/SETTINGS.md')
+            raise DeploymentError(f'{path}: unknown setting settings.{key}; see docs/reference/settings.md')
         if not isinstance(value,str) or '${' in value:
             raise DeploymentError(f'{path}: settings.{key} must contain a literal string value, not a reference. {setting_help(key)}')
         if entry.get('pattern') and not re.fullmatch(entry['pattern'],value):

@@ -8,8 +8,8 @@ host indexes documents and serves search to the **Console** and to chat clients
 such as Claude and ChatGPT. See [Terms](reference/terms.md) for the names used
 throughout.
 
-The documentation is being reorganised. Pages not yet moved are linked from
-their current location.
+The documentation is being reorganised. Guides not yet rewritten in the task
+format are listed under [Other tasks](how-can-i.md#other-tasks).
 
 ## Find a task
 
@@ -20,7 +20,8 @@ to check before you start and the steps to follow.
 
 You can ask Claude, ChatGPT or another chat assistant to guide you through a
 task. Attach the RokoRAG documentation bundle for your release to the
-conversation and ask your question, for example "How can I use RokoRAG from
+conversation and ask your question. The bundle is `docs/rokorag-docs.md` in the
+extracted Linux release folder. For example, ask "How can I use RokoRAG from
 Claude Desktop?". The assistant asks what it needs to know, then takes you
 through the task stage by stage.
 
@@ -31,10 +32,10 @@ RokoRAG task needs them in a chat.
 
 | If you are… | Start with |
 | --- | --- |
-| Installing RokoRAG | [Install RokoRAG](../server/GettingStarted.md), [Platform setup](../server/docs/PLATFORM_SETUP.md), [HTTPS and certificates](../server/docs/HTTPS_SETUP.md) |
-| Managing sign-in and roles | [Administrator sign-in](../server/docs/IDENTITY_SETUP.md) |
+| Installing RokoRAG | [Install RokoRAG](install/install.md), [Platform setup](install/platform-setup.md), [HTTPS and certificates](install/https.md) |
+| Managing sign-in and roles | [Administrator sign-in](configure/administrator-sign-in.md) |
 | Connecting chat clients | [How can I…: Connect chat clients](how-can-i.md#connect-chat-clients) |
-| Managing models and indexing | [Model sources](../server/docs/MODEL_SOURCES.md), [Embedding models](../server/docs/EMBEDDING_MODELS.md), [Watched folders](../server/docs/NATIVE_STORAGE_CONSOLE.md) |
-| Operating an installation | [Backups](../server/docs/BACKUP_EXPORTS.md), [Restore](../server/docs/RESTORE_BACKUP.md), [Native pairing](../server/docs/NATIVE_PAIRING.md), [Security audit](../server/docs/NATIVE_AUDIT.md) |
-| Assessing security | [Deployment security](../server/docs/security.md), [Security architecture](../server/docs/SECURITY_ARCHITECTURE.md) |
+| Managing models and indexing | [Model sources](configure/models/model-sources.md), [Embedding models](configure/models/embedding-models.md), [Watched folders](configure/watched-folders.md) |
+| Operating an installation | [Backups](operate/backup-exports.md), [Restore](operate/restore-backup.md), [Native pairing](operate/native-pairing.md), [Security audit](operate/audit.md) |
+| Assessing security | [Deployment security](security/deployment-choices.md), [Security architecture](security/security-architecture.md) |
 | Writing documentation | [Writing RokoRAG documentation](develop/writing-documentation.md) |

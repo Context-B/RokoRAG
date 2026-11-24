@@ -117,13 +117,11 @@ RokoRAG works internally. Suggest contacting whoever supports their installation
 ## Documentation status
 
 The documentation is being reorganised. Guided tasks cover only part of the
-product so far; other procedures are still in the guides under `server/docs`.
+product so far; other procedures are in the guides listed under "Other tasks"
+in [how-can-i.md](how-can-i.md).
 
-The following files are design records, test reports or internal notes. They are
-**not instructions** and may describe behaviour that no longer exists. Do not use
-them to guide a user, even if they were supplied:
-
-- `ARCHITECTURE.md`, `REQUIREMENTS_TRACEABILITY_MATRIX.md`, `DOCUMENTATION_NOTES.md`
-- `IDENTITY_AUTHORIZATION_PROPOSAL.md`, `BIFROST_EVALUATION.md`, `KEYCLOAK_ADVANCED_FEASIBILITY.md`
-- `pipeline-validation.md`, `rabbitmq-pipeline-plan.md`, `rabbitmq-validation.md`
-- `native-restart-acceptance.md`, `error-handling-audit.md`
+Files under `docs/develop/`, `docs/release/` and `docs/records/` are for
+developers, maintainers and project history. They are **not instructions** for
+users and may describe behaviour that no longer exists. Do not use them to guide
+a user, even if they were supplied. `docs/configure/chat-clients/native-chat-setup.md`
+also contains out-of-date sections; prefer the other chat client guides.

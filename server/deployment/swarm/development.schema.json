@@ -77,7 +77,7 @@
             "false"
           ],
           "deprecated": true,
-          "description": "Legacy compatibility setting; ignored. Databasus and PostgreSQL backup prerequisites are always deployed, including when this is false. Remove this setting. Complete backup setup and recovery verification in docs/BACKUPS.md."
+          "description": "Legacy compatibility setting; ignored. Databasus and PostgreSQL backup prerequisites are always deployed, including when this is false. Remove this setting. Complete backup setup and recovery verification in docs/operate/backup-strategy.md."
         },
         "BACKUPS_HTTPS_PORT": {
           "type": "string",

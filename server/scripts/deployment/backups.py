@@ -43,7 +43,7 @@ def record_evidence(settings, operation, evidence):
     raw = evidence.read_bytes()
     report = json.loads(raw)
     if not isinstance(report, dict):
-        raise ValueError('Verification evidence must be a JSON object. See docs/BACKUPS.md.')
+        raise ValueError('Verification evidence must be a JSON object. See docs/operate/backup-strategy.md.')
     try:
         verified_at = datetime.fromisoformat(report['verified_at'])
         now = datetime.now(timezone.utc)
@@ -229,7 +229,7 @@ def serve_ui(docker, task, port):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['prepare', 'ui', 'status', 'record-setup', 'record-drill'])
-    parser.add_argument('--evidence', type=Path, help='Operator verification JSON for record-setup or record-drill; see docs/BACKUPS.md.')
+    parser.add_argument('--evidence', type=Path, help='Operator verification JSON for record-setup or record-drill; see docs/operate/backup-strategy.md.')
     parser.add_argument('--config', type=operations.Path,
                         default=operations.WSL_CONFIG if operations.WSL_CONFIG.exists() else operations.DEFAULT_CONFIG)
     parser.add_argument('--port', type=int, default=14005, help='Local-only UI port (default 14005).')
@@ -242,7 +242,7 @@ def main(argv=None):
         operations.verify_installation_engine(docker, config, args.config)
         if args.operation in {'record-setup', 'record-drill'}:
             if args.evidence is None:
-                raise ValueError('--evidence is required; see docs/BACKUPS.md for the verification report format.')
+                raise ValueError('--evidence is required; see docs/operate/backup-strategy.md for the verification report format.')
             task = container(docker, config['stack'], 'databasus')
             docker.run('exec', task, 'databasus', 'healthcheck')
             record_evidence(args.config, args.operation, args.evidence)
@@ -252,7 +252,7 @@ def main(argv=None):
             if getpass.getpass('Repeat password: ') != password:
                 raise ValueError('Passwords do not match; nothing changed.')
             prepare(docker, config, password)
-            print('Backup role created. Configure postgres:5432, user rokorag_backup in Databasus. See docs/BACKUPS.md.')
+            print('Backup role created. Configure postgres:5432, user rokorag_backup in Databasus. See docs/operate/backup-strategy.md.')
         elif args.operation == 'ui':
             serve_ui(docker, container(docker, config['stack'], 'databasus'), args.port)
         else:

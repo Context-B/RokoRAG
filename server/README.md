@@ -7,13 +7,13 @@ access against Windows permissions.
 
 The application repository contains the API, console, indexing workers, deployment
 configuration, and tests. The Windows Native application lives in this monorepo at `win-native/`.
-See [Native registration](../win-native/docs/registration.md) for the trust boundary.
+See [Native registration](../docs/reference/native-protocol/enrollment.md) for the trust boundary.
 
-Start with [GettingStarted.md](GettingStarted.md) for a development installation.
-Use the [developer manual](docs/DEVELOPER_MANUAL.md) for build options and publishing,
+Start with [install.md](../docs/install/install.md) for a development installation.
+Use the [developer manual](../docs/develop/developer-manual.md) for build options and publishing,
 removing, and auditing releases.
 See [deployment/swarm/README.md](deployment/swarm/README.md) for Swarm deployment
-settings and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system design.
+settings and [docs/architecture.md](../docs/develop/architecture.md) for the system design.
 
 Product text uses **RokoRAG**. Machine identifiers use `rokorag`, environment
 keys use `ROKORAG_`, and .NET namespaces use `RokoRAG`.

@@ -5,7 +5,7 @@ choose **All**; resolve failures before pushing. From `server`, run
 `..\scriptrunner.ps1` (or `..\scriptrunner.ps1 -Category All`). It runs the standard
 local pre-push checks and prints report locations and a failing exit code when a
 category fails. Individual categories help during development. See the
-[developer manual](../docs/DEVELOPER_MANUAL.md#before-pushing-to-origin) for
+[developer manual](../../docs/develop/developer-manual.md#before-pushing-to-origin) for
 prerequisites and details. This menu does not change the build's own test gates.
 
 ## Sign a Native release
@@ -37,11 +37,11 @@ For publishing, put only the selected Native ZIP and its matching sidecar
 alongside the Docker TAR and its sidecar in the prepared release directory.
 [Microsoft Artifact Signing setup](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations)
 
-See the [developer manual](../docs/DEVELOPER_MANUAL.md) for the build command,
+See the [developer manual](../../docs/develop/developer-manual.md) for the build command,
 all PowerShell options, and the release workflow.
 
 To build and publish the remote release tag to GitHub Releases and public GHCR, or remove a release
-with shared-image cleanup, see [Publish and remove releases](../docs/PUBLISH_RELEASES.md).
+with shared-image cleanup, see [Publish and remove releases](../../docs/release/publishing.md).
 `release.ps1 Publish`, `Remove`, and `Audit` manage distribution; `build.ps1` builds
 the prepared artifacts and `setup.sh` deploys them on a customer's server.
 

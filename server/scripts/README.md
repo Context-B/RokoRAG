@@ -46,4 +46,4 @@ The runner uses the active unittest suite in `tests/`. Older pytest-style files 
 `test_app/` remain in place and are not included by this runner.
 
 See [deployment instructions](../deployment/swarm/README.md) and the
-[enterprise chat setup](../docs/NATIVE_CHAT_SETUP.md#enterprise-chat-identity) for environment setup.
+[enterprise chat setup](../../docs/configure/chat-clients/native-chat-setup.md#enterprise-chat-identity) for environment setup.

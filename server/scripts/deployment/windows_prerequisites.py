@@ -102,7 +102,7 @@ def diagnose(config, docker):
                         'Enable systemd and run sudo systemctl enable --now docker inside Ubuntu. '
                         'The WSL user must be able to run docker info without sudo. '
                         'Select the distribution with: uv run python scripts/deploy.py engine. '
-                        'See GettingStarted.md and ' + DOCKER_HELP)
+                        'See docs/install/install.md and ' + DOCKER_HELP)
     messages.append('After completing these steps, rerun the same deploy.py install command with the same options. '
                     'Readiness will be checked again. No Windows settings have been changed by these checks.')
     return messages

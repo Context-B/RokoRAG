@@ -19,3 +19,6 @@
 **/.env.dev
 **/.env.prod
 **/.secrets/
+
+# One-off utility scripts used while maintaining the repository.
+/.claudetools/

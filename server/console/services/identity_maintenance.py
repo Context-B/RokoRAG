@@ -29,7 +29,8 @@ WITHHELD = ('impersonation',)
 # not have their authentication-flow customizations re-touched by this change.
 HARDENING_VERSION = '1'
 # Brute force and explicit session limits. The session values match the Console
-# contract documented in IDENTITY_SETUP.md: 30 minutes idle, 12 hours total.
+# contract documented in docs/configure/administrator-sign-in.md: 30 minutes
+# idle, 12 hours total.
 # permanentLockout stays false so a locked-out administrator cannot be used to
 # deny access to the installation; the wait escalates instead.
 REALM_HARDENING = {

@@ -28,21 +28,21 @@ enterprise (organizational) sign-in.
 
 - For Claude on the web or the Claude mobile app, or if this computer cannot
   reach the RokoRAG server directly, use a Cloudflare tunnel instead:
-  [Connect Claude to your documents](../server/docs/CLAUDE_SETUP.md).
+  [Connect Claude to your documents](configure/chat-clients/claude-remote.md).
 - For ChatGPT Desktop, see
-  [Connect ChatGPT Desktop locally](../server/docs/CHATGPT_LOCAL_SETUP.md).
+  [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md).
 - If someone else administers RokoRAG and you want to use it from your own
   Claude Desktop, ask them. This task covers the administrator's setup.
 
 **Before you start, check:**
 
 1. RokoRAG is installed and you can sign in to the Console in a browser. If it
-   is not installed yet, start with [Install RokoRAG](../server/GettingStarted.md).
+   is not installed yet, start with [Install RokoRAG](install/install.md).
 2. On this computer, the Console opens over HTTPS **without** a certificate
    warning. If you see a warning, this computer must trust the server's
    certificate first: see
-   [Before you start](../server/docs/CLAUDE_LOCAL_SETUP.md#before-you-start) in
-   the setup guide and [HTTPS setup](../server/docs/HTTPS_SETUP.md#first-setup).
+   [Before you start](configure/chat-clients/claude-local.md#before-you-start) in
+   the setup guide and [HTTPS setup](install/https.md#first-setup).
    Never bypass the warning or copy the CA private key.
 3. The Console **Dashboard** shows a **Chat clients** tile. If it does not, ask
    an Identity administrator to give your account the Pipeline administrator
@@ -55,16 +55,16 @@ enterprise (organizational) sign-in.
    System type**.
 6. **Chat clients** does not already list a **Claude Local** connection. If it
    does, do not add another; select **Resume setup** on it instead, as described
-   in [Updates and repair](../server/docs/CLAUDE_LOCAL_SETUP.md#updates-and-repair).
+   in [Updates and repair](configure/chat-clients/claude-local.md#updates-and-repair).
 
 **Follow** the five stages of
-[Connect Claude Desktop to RokoRAG locally](../server/docs/CLAUDE_LOCAL_SETUP.md#new-setup):
+[Connect Claude Desktop to RokoRAG locally](configure/chat-clients/claude-local.md#new-setup):
 
-1. [Open the local setup wizard](../server/docs/CLAUDE_LOCAL_SETUP.md#open-the-local-setup-wizard)
-2. [1. HTTPS access](../server/docs/CLAUDE_LOCAL_SETUP.md#1-https-access)
-3. [2. Download and install the Windows extension](../server/docs/CLAUDE_LOCAL_SETUP.md#2-download-and-install-the-windows-extension)
-4. [3. Verify the local connection](../server/docs/CLAUDE_LOCAL_SETUP.md#3-verify-the-local-connection)
-5. [4. Test search and document links](../server/docs/CLAUDE_LOCAL_SETUP.md#4-test-search-and-document-links)
+1. [Open the local setup wizard](configure/chat-clients/claude-local.md#open-the-local-setup-wizard)
+2. [1. HTTPS access](configure/chat-clients/claude-local.md#1-https-access)
+3. [2. Download and install the Windows extension](configure/chat-clients/claude-local.md#2-download-and-install-the-windows-extension)
+4. [3. Verify the local connection](configure/chat-clients/claude-local.md#3-verify-the-local-connection)
+5. [4. Test search and document links](configure/chat-clients/claude-local.md#4-test-search-and-document-links)
 
 **You're done when** the Console shows "Setup complete. Your settings and test
 results are saved." after a successful search and, if citation links are
@@ -72,7 +72,7 @@ enabled, a citation link opened the document you expected.
 
 **If something goes wrong,** start with the "If" lines under the step you are
 on, then see
-[Updates and repair](../server/docs/CLAUDE_LOCAL_SETUP.md#updates-and-repair).
+[Updates and repair](configure/chat-clients/claude-local.md#updates-and-repair).
 Common causes: the extension is not enabled, this computer cannot reach the
 server, this computer does not trust the server's certificate, Native and the
 server come from different releases, or the browser sign-in used an account
@@ -81,11 +81,11 @@ without Personal approval authority.
 **What next:**
 
 - Open citation links in a browser:
-  [Open original documents from chat citations](../server/docs/SOURCE_DOCUMENTS.md)
+  [Open original documents from chat citations](configure/chat-clients/document-links.md)
 - Revoke, disable or remove Claude Desktop access:
-  [Updates and repair](../server/docs/CLAUDE_LOCAL_SETUP.md#updates-and-repair)
+  [Updates and repair](configure/chat-clients/claude-local.md#updates-and-repair)
 - Connect ChatGPT Desktop:
-  [Connect ChatGPT Desktop locally](../server/docs/CHATGPT_LOCAL_SETUP.md)
+  [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md)
 
 ## Other tasks
 
@@ -95,19 +95,19 @@ These tasks have guides but are not yet written in the form above.
 
 | Task | Guide |
 | --- | --- |
-| Install RokoRAG | [GettingStarted.md](../server/GettingStarted.md), [PLATFORM_SETUP.md](../server/docs/PLATFORM_SETUP.md) |
-| Set up or change HTTPS and certificates | [HTTPS_SETUP.md](../server/docs/HTTPS_SETUP.md) |
-| Administrator sign-in and roles | [IDENTITY_SETUP.md](../server/docs/IDENTITY_SETUP.md) |
-| Connect Claude through a Cloudflare tunnel | [CLAUDE_SETUP.md](../server/docs/CLAUDE_SETUP.md) |
-| Connect ChatGPT through a Cloudflare tunnel | [CHATGPT_SETUP.md](../server/docs/CHATGPT_SETUP.md) |
-| Connect ChatGPT Desktop locally | [CHATGPT_LOCAL_SETUP.md](../server/docs/CHATGPT_LOCAL_SETUP.md) |
-| Connect another client over direct HTTPS | [DIRECT_MCP_SETUP.md](../server/docs/DIRECT_MCP_SETUP.md) |
-| Open documents from citation links | [SOURCE_DOCUMENTS.md](../server/docs/SOURCE_DOCUMENTS.md) |
-| Add AI model providers and models | [MODEL_SOURCES.md](../server/docs/MODEL_SOURCES.md) |
-| Choose or change the embedding model | [EMBEDDING_MODELS.md](../server/docs/EMBEDDING_MODELS.md), [INDEX_MODEL_CHANGES.md](../server/docs/INDEX_MODEL_CHANGES.md) |
-| Add watched folders and schedule indexing | [NATIVE_STORAGE_CONSOLE.md](../server/docs/NATIVE_STORAGE_CONSOLE.md) |
-| Set up backups | [BACKUP_EXPORTS.md](../server/docs/BACKUP_EXPORTS.md) |
-| Restore a backup | [RESTORE_BACKUP.md](../server/docs/RESTORE_BACKUP.md) |
-| Replace or recover the Native pairing | [NATIVE_PAIRING.md](../server/docs/NATIVE_PAIRING.md) |
-| Check the security audit log | [NATIVE_AUDIT.md](../server/docs/NATIVE_AUDIT.md) |
-| Change a deployment setting | [SETTINGS.md](../server/deployment/swarm/SETTINGS.md) |
+| Install RokoRAG | [install.md](install/install.md), [platform-setup.md](install/platform-setup.md) |
+| Set up or change HTTPS and certificates | [https.md](install/https.md) |
+| Administrator sign-in and roles | [administrator-sign-in.md](configure/administrator-sign-in.md) |
+| Connect Claude through a Cloudflare tunnel | [claude-remote.md](configure/chat-clients/claude-remote.md) |
+| Connect ChatGPT through a Cloudflare tunnel | [chatgpt-remote.md](configure/chat-clients/chatgpt-remote.md) |
+| Connect ChatGPT Desktop locally | [chatgpt-local.md](configure/chat-clients/chatgpt-local.md) |
+| Connect another client over direct HTTPS | [direct-https.md](configure/chat-clients/direct-https.md) |
+| Open documents from citation links | [document-links.md](configure/chat-clients/document-links.md) |
+| Add AI model providers and models | [model-sources.md](configure/models/model-sources.md) |
+| Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |
+| Add watched folders and schedule indexing | [watched-folders.md](configure/watched-folders.md) |
+| Set up backups | [backup-exports.md](operate/backup-exports.md) |
+| Restore a backup | [restore-backup.md](operate/restore-backup.md) |
+| Replace or recover the Native pairing | [native-pairing.md](operate/native-pairing.md) |
+| Check the security audit log | [audit.md](operate/audit.md) |
+| Change a deployment setting | [settings.md](reference/settings.md) |
