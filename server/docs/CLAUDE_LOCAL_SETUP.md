@@ -12,54 +12,157 @@ Native applies its configured Windows service account's file permissions.
 
 ## New setup
 
-1. Install matching Native and server releases. Complete server HTTPS setup.
-2. On the Windows computer running Claude Desktop, open the Console at its HTTPS
-   hostname without certificate warnings. The wizard displays the **RokoRAG
-   server address** saved during HTTPS setup and offers **Change server address**
-   if needed. Check the address with `ping`, then open it in a browser; some
-   networks block ping even when HTTPS works. For a generated, self-signed, or
-   private CA certificate, import its public CA certificate into Windows
-   **Trusted Root Certification Authorities**. A generated certificate uses
-   `local-ca.pem`. Never distribute the CA private key or bypass verification.
-   See [HTTPS setup](HTTPS_SETUP.md).
-3. **Chat clients → + Add chat client → Chat application: Claude → Connection:
-   Claude Desktop local extension (Windows)**. Enter a connection
-   name and click **Next**. An existing Cloudflare connection can remain configured.
-4. Under **1. HTTPS access**, click **Enable direct HTTPS access**, or **Start local
-   setup** if direct access is already enabled. The connection name appears as plain
-   text at the top. Status refreshes automatically, and **Refresh status** checks
-   immediately. Native applies the access change automatically.
-5. **Windows Settings → System → About → System type** identifies x64 or ARM64.
-   Under **2. Download and install the Windows extension**, download the matching
-   package. The download is available once direct access is enabled, even while
-   Native is still applying the setting. It contains this server's address and a prebuilt
-   executable: no JSON editing or additional runtime is needed.
-6. **Claude Desktop → Settings → Desktop app → Extensions → Manage** (or
-   **Settings → Extensions** in older versions) → **Advanced settings → Install
-   Extension**. Select the `.mcpb` and enable it. Organization policy may require
-   IT to install it. The executable is currently unsigned. See
-   [Claude's extension instructions](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
-   if menu names change.
-7. When the HTTPS status is **Enabled**, click **Continue to connection test** in
-   RokoRAG. This prepares Personal login. If Native needs an
-   update, the extension downloads remain available while you update it. In Claude, enable the local
-   extension and deselect the Cloudflare RokoRAG connector for this test. Refresh
-   tools or ask **“List my RokoRAG documents.”** Sign in to RokoRAG in the browser
-   that opens. There is no approval code to copy.
-8. RokoRAG shows the successful request's time and Native-verified Windows SID.
-   Check **This was my test request**, then **Continue to search test**. This
-   confirms evidence; it does not grant a new permission. Raw bearer tokens are
-   not saved as setup evidence.
-9. Ask **“Search RokoRAG for [a known document], and include its citation link.”**
-   Wait for **Direct search succeeded**.
-10. If citation URLs are enabled, open a returned citation. A browser without a
-    document session uses RokoRAG login and returns to the document. An existing
-    Keycloak browser session is reused. A different browser needs its own login.
-    Use a trusted browser, never a public/shared browser. File access uses the
-    configured Native service account, not the browser user's Windows account.
-11. Check **The expected document opened correctly**, then **Finish setup**.
-    With citations disabled, link testing is recorded as skipped. **Close** exits;
-    completed steps are already saved.
+Each numbered step is one action. Steps happen in the **Console**, in a browser
+on the Windows computer that runs Claude Desktop, and in **Claude Desktop** on
+that same computer. The steps are grouped into stages under the headings below,
+which match the sections of the Console's local setup wizard. Each stage ends
+with a **Checkpoint**: what you see when the whole stage has worked. If you
+do not reach it, the "You should see" and "If" lines under each step show where
+it went wrong.
+
+### Before you start
+
+- RokoRAG is installed and server HTTPS setup is complete. Native and the server
+  must come from the same release; the wizard reports when Native needs an update.
+- The Console opens on this computer over HTTPS **without** a certificate
+  warning. To check the connection, run `ping` with the server's hostname, then
+  open the Console address in a browser; some networks block ping even when
+  HTTPS works. For a generated, self-signed or private CA certificate, import its
+  public CA certificate into Windows **Trusted Root Certification Authorities**.
+  A generated certificate uses `local-ca.pem`. Never distribute the CA private
+  key or bypass the warning. See [HTTPS setup](HTTPS_SETUP.md).
+- The Console **Dashboard** shows a **Chat clients** tile. If it does not, your
+  account lacks the Pipeline administrator role; ask an Identity administrator
+  to grant it.
+- The installation uses Personal mode: **Chat clients → Configure chat identity**
+  shows **Active identity mode: Single Windows user**. Other modes cannot use
+  this connection.
+- You know whether Windows is x64 or ARM64: **Settings → System → About →
+  System type**.
+
+### Open the local setup wizard
+
+1. **Console:** on the Dashboard, select **Chat clients**.
+   - You should see: the **Chat clients** page with a **+ Add chat client** button.
+   - If a **Claude Local** card is already listed: do not add another; the
+     wizard manages one local setup per server. Select **Resume setup** on that
+     card and continue with the step that matches the section it shows.
+2. **Console:** select **+ Add chat client**.
+   - You should see: **Add a chat client**, with **Chat application**,
+     **Connection** and **Connection name** fields.
+3. **Console:** set **Chat application** to **Claude**, then set **Connection**
+   to **Claude Desktop local extension (Windows)**.
+   - You should see: **Connection name** filled in as `Claude - Local Windows`.
+     You can change the name.
+4. **Console:** select **Next →**.
+   - You should see: **Connect Claude Desktop to RokoRAG locally**, showing the
+     **RokoRAG server address** and section **1. HTTPS access**.
+   - If the page says the wizard supports Windows with Single Windows user
+     identity: this installation is not in Personal mode, and this setup cannot
+     continue.
+
+**Checkpoint:** the Console shows **Connect Claude Desktop to RokoRAG locally**
+with the **RokoRAG server address** and section **1. HTTPS access**.
+
+### 1. HTTPS access
+
+5. **Console:** compare the **RokoRAG server address** with the address in the
+   browser's address bar.
+   - You should see: the same address, with no warning box below it.
+   - If a warning says the saved HTTPS address points to this computer, or that
+     the active HTTPS address and Direct MCP settings do not match: stop and fix
+     the address as the warning describes. After the server address changes,
+     server setup must be rerun on the Linux host before sign-in works through
+     the new address; see [Administrator sign-in](IDENTITY_SETUP.md).
+6. **Console:** select **Enable direct HTTPS access**. If that button is not
+   shown and **Start local setup** is, select **Start local setup** instead:
+   direct access is already enabled.
+   - You should see: the status line change to **Applying changes**, then to
+     **Enabled**. Native normally applies the change within 30–60 seconds. The
+     status refreshes by itself; **Refresh status** checks immediately. You can
+     carry on with steps 7–9 while it shows **Applying changes**.
+   - If the status shows **Unable to confirm access**: Native is not reporting.
+     Check that Native is running and reachable, and that Native and the server
+     come from the same release.
+
+**Checkpoint:** the **RokoRAG server address** matches the browser's address bar
+with no warning box, and the status shows **Enabled**. While it still shows
+**Applying changes**, you can start the next stage.
+
+### 2. Download and install the Windows extension
+
+7. **Console:** select **Download Windows x64 extension** or **Download Windows
+   ARM64 extension**, matching this computer's Windows type.
+   - You should see: a `.mcpb` file downloaded. It contains this server's address
+     and a prebuilt executable; no JSON editing or additional runtime is needed.
+8. **Claude Desktop:** open **Settings → Desktop app → Extensions → Manage** (in
+   older versions, **Settings → Extensions**), then **Advanced settings → Install
+   Extension**, and select the `.mcpb` file.
+   - You should see: RokoRAG in Claude Desktop's list of extensions.
+   - If organization policy blocks installation, give the package to IT. The
+     executable is currently unsigned. Do not install the diagnostic variant
+     alongside this extension. If the menu names differ, see
+     [Claude's extension instructions](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+9. **Claude Desktop:** enable the RokoRAG extension.
+   - You should see: the extension shown as enabled.
+10. **Console:** when the status shows **Enabled**, select **Continue to
+    connection test**.
+    - You should see: section **3. Verify the local connection**, with "Waiting
+      for a successful authenticated request."
+    - If the button is unavailable: the status is not yet **Enabled**; wait, or
+      follow step 6's guidance. If Native needs an update, the extension
+      downloads remain available while you update it.
+
+**Checkpoint:** Claude Desktop shows the RokoRAG extension as enabled, and the
+Console shows section **3. Verify the local connection** with "Waiting for a
+successful authenticated request."
+
+### 3. Verify the local connection
+
+11. **Claude Desktop:** if Claude also has the Cloudflare RokoRAG connector,
+    deselect it for this test, so the request uses the local extension.
+12. **Claude Desktop:** ask **"List my RokoRAG documents."** (or refresh the
+    extension's tools).
+    - You should see: your browser open the RokoRAG sign-in page.
+13. **Browser:** sign in with an account that has Personal approval authority.
+    There is no approval code to copy.
+    - You should see: Claude list documents, and the Console show "Windows
+      identity verified" with the time of a successful local request. The
+      identity is Native's Windows service account, not the browser user's
+      account. Raw bearer tokens are not saved as setup evidence.
+    - If the Console keeps waiting: sign in when prompted, check certificate trust
+      on this computer, check the extension is enabled, and check Native and the
+      server come from the same release.
+14. **Console:** check **This was my test request** if the time matches your
+    request, then select **Continue to search test**. This confirms evidence; it
+    does not grant a new permission.
+    - You should see: section **4. Test search and document links**.
+    - If the request was not yours: select **Discard this request and test
+      again** and repeat step 12.
+
+**Checkpoint:** the Console shows section **4. Test search and document links**.
+
+### 4. Test search and document links
+
+15. **Claude Desktop:** ask **"Search RokoRAG for [a document you know], and
+    include its citation link."**
+    - You should see: the Console show "Direct search succeeded."
+16. **Claude Desktop, then the browser:** open the citation link in Claude's
+    answer. A browser without a document session uses RokoRAG sign-in and then
+    returns to the document; an existing sign-in in that browser is reused, and a
+    different browser needs its own sign-in. Use a trusted browser, never a
+    public or shared one.
+    - You should see: the document open, and the Console show "Document
+      delivered. Confirm it opened correctly."
+    - If the Console says citation URLs are disabled: document-link testing is
+      recorded as skipped. Go to step 18.
+17. **Console:** check **The expected document opened correctly**.
+18. **Console:** select **Finish setup**.
+    - You should see: "Setup complete. Your settings and test results are saved."
+      **Close** exits; completed steps are already saved.
+
+**Checkpoint:** the Console shows "Setup complete. Your settings and test results
+are saved."
 
 ## Updates and repair
 
@@ -96,11 +199,6 @@ client → Claude → Local**. Old tokens do not become valid again when you re-
 - Status shows the last successful refresh and preserves entries. If configuration
   changes elsewhere, reload before confirming the next step.
 
-## Guidance for an AI helping the user
-
-Establish Windows architecture, the exact wizard step/status, certificate trust,
-and whether Native is on the same computer. Use the screen and button names above.
-Do not request passwords, codes, tokens or private keys. The extension manages
-OAuth registration and the browser exchange automatically. Citation browser
-sessions are separate from the extension's tokens. See
+The extension manages OAuth registration and the browser exchange automatically.
+Citation browser sessions are separate from the extension's tokens; see
 [Personal authorization](PERSONAL_CHAT_AUTHORIZATION.md).

@@ -91,12 +91,8 @@ installation. It does not disable the server's shared Direct HTTPS setting.
 clients. Disabling that access blocks both Claude Local and ChatGPT Local; remote
 Cloudflare connections are separate.
 
-## Guidance for an AI helping the user
-
-Ask which wizard step and status are displayed, the Windows architecture, whether
-ChatGPT Desktop is using a local Work thread, and whether Native is on the same
-computer. Use the exact screen and button names above. Do not request passwords,
-approval codes, tokens, or private keys. Do not guide this plugin through remote
-OAuth callback registration: the plugin manages its own local callback. Browser
-document sessions are separate from plugin tokens. See
+The plugin manages its own local sign-in callback. Browser document sessions
+are separate from plugin tokens; see
 [Personal authorization](PERSONAL_CHAT_AUTHORIZATION.md).
+
+<!-- assistant: before guiding, establish which wizard step and status the Console shows, the Windows architecture, and whether ChatGPT Desktop is using a local Work thread. Do not guide this plugin through remote OAuth callback registration. -->
