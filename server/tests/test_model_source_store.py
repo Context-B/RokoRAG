@@ -1,3 +1,9 @@
+"""Exercise the model source store and embedding profiles against migrated PostgreSQL.
+
+Pytest runs ModelSourceStoreTests. The fixture resets schemas and writes test
+data only in the dedicated rokorag_source_test database.
+"""
+
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -16,18 +22,24 @@ from console.services.bifrost_model_service import BifrostModelService, BifrostM
 @pytest.mark.postgres
 @unittest.skipUnless(os.environ.get('MODEL_SOURCE_TEST_DATABASE_URL'), 'isolated source PostgreSQL required')
 class ModelSourceStoreTests(unittest.TestCase):
+    """Verify persistence and credential lifecycle against the deployed schema."""
+
     @classmethod
     def setUpClass(cls):
+        """Rebuild the dedicated test database schemas in migration order."""
         cls.store = ModelSourceStore(os.environ['MODEL_SOURCE_TEST_DATABASE_URL'])
         if cls.store.query('SELECT current_database() AS name')[0]['name'] != 'rokorag_source_test':
             raise RuntimeError('Use the dedicated rokorag_source_test database for destructive fixtures.')
-        cls.store.query('DROP SCHEMA IF EXISTS ai CASCADE', fetch=False)
+        cls.store.query('DROP SCHEMA IF EXISTS indexing, ai, crawl CASCADE', fetch=False)
         cls.store.query('CREATE EXTENSION IF NOT EXISTS vector', fetch=False)
-        for file in sorted(Path('deployment/sql/migrations/ai').glob('*.sql')):
-            cls.store.query(file.read_text().split('-- migrate:down')[0], fetch=False)
-        cls.store.query('CREATE SCHEMA IF NOT EXISTS indexing', fetch=False)
-        cls.store.query('''CREATE TABLE IF NOT EXISTS indexing.bulk_index_jobs (
-            id uuid PRIMARY KEY, run_number integer, status text, provider_paused boolean DEFAULT false)''', fetch=False)
+        migrations = Path('deployment/sql/migrations')
+        crawl_bootstrap = migrations / 'crawl' / '001_app_schema.sql'
+        cls.store.query(crawl_bootstrap.read_text(encoding='utf-8').split('-- migrate:down')[0], fetch=False)
+        # Indexing migration 039 renames the AI embedding profile fields after
+        # earlier indexing migrations have read their legacy names.
+        for schema in ('ai', 'indexing'):
+            for migration in sorted((migrations / schema).glob('*.sql')):
+                cls.store.query(migration.read_text(encoding='utf-8').split('-- migrate:down')[0], fetch=False)
 
     def setUp(self):
         stage = patch.object(EmbeddingProfileService, '_stage_change', return_value=False)
@@ -64,7 +76,12 @@ class ModelSourceStoreTests(unittest.TestCase):
         job_id = str(uuid4())
         self.source.credential_id = str(uuid4())
         self.store.save(self.source)
-        self.store.query("INSERT INTO indexing.bulk_index_jobs(id,run_number,status) VALUES (%s,1,'running')", (job_id,), fetch=False)
+        self.store.query(
+            "INSERT INTO indexing.bulk_index_jobs(id, run_number, mode, status, roots, glob_patterns) "
+            "VALUES (%s, 1, 'force', 'running', '[]', '[]')",
+            (job_id,),
+            fetch=False,
+        )
         key = (job_id, 1, self.source.credential_id, self.source.endpoint)
         self.assertEqual(self.store.credential_cache_states([key])[key], 0)
         with self.store.credential_update(self.source.credential_id, self.source.endpoint):
