@@ -77,12 +77,12 @@
             "false"
           ],
           "deprecated": true,
-          "description": "Legacy compatibility setting; ignored. Databasus and PostgreSQL backup prerequisites are always deployed, including when this is false. Remove this setting. Complete backup setup and recovery verification in docs/operate/backup-strategy.md."
+          "description": "Obsolete; ignored, including when false. Remove this setting. Backups are optional and configured on the Console's Backup exports page; see docs/operate/backup-exports.md."
         },
         "BACKUPS_HTTPS_PORT": {
           "type": "string",
           "pattern": "[1-9][0-9]{3,4}",
-          "description": "HTTPS port for the dashboard Backups link (default 8445). Uses the existing server hostname, certificate and Console administrator session. Choose 1024–65535 excluding reserved ports 8082/8443 and other service ports; allow it through the server firewall. Databasus port 4005 stays private."
+          "description": "Obsolete: the port of the retired Databasus backup interface (default 8445). It is still validated (1024–65535, excluding reserved ports 8082/8443 and other service ports) but no longer opens a port. Backups are managed on the Console's Backup exports page."
         },
         "BACKUPS_WAL_LIMIT_MB": {
           "type": "string",

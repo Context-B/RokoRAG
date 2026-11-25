@@ -75,7 +75,7 @@ Console does not make its underlying operation restart-free.
 | GPU assignments and memory limits | Applied to containers by deployment. | Deployment. | After affected containers are replaced. |
 | MCP service installation and provider enablement | Master MCP switch plus independent OpenAI and Claude switches determine service instances and Native OAuth configuration. | Deployment. | After deployment update; existing OpenAI identity is retained when adding Claude. |
 | Claude origin and OAuth listener ports | Deployment supplies the public HTTPS origin and separate Native loopback listener ports. | Deployment. | After coordinated configuration/update; console origin must match deployment. |
-| Chat approval and revocation | Native binds separate OpenAI and Claude grants to one Windows owner; console selects the provider or revokes all. | Runtime administration; Native owns authorization. | Approval enables the intended grant; revocation denies subsequent access and refresh without restarting the other provider. |
+| Chat approval and revocation | In Personal mode a Personal approver signs in through Keycloak to approve each connection, and Native binds the grant to its configured Windows service account. Connections are revoked in Chat clients. | Runtime administration; Native owns authorization. | Approval enables that connection; revocation denies its subsequent access and refresh without restarting other connections. |
 | Tunnel ID, credential selection and enabled state | OpenAI and Claude connections are managed in Administration → Chat clients. | Runtime. | Manager reconciles about every five seconds and reconnects affected tunnels; RokoRAG and indexing do not restart. |
 | Direct HTTPS routing, certificates, and published ports | Proxy and infrastructure configuration. | Deployment. | After proxy configuration reload or service update, depending on the change. |
 | Images, dependencies, and debugger settings | Build/startup configuration. | Deployment. | After rebuild or service replacement. |
@@ -153,8 +153,7 @@ This matrix is the human-readable adoption inventory. It describes direct compon
 | Python | Runtime for RokoRAG-owned services | 3.13 slim; digest-pinned base image | Yes | PSF License; base OS packages retain their licenses | RokoRAG images are built from the pinned upstream image. Final-image SBOMs must include Python and Debian or Alpine packages. |
 | Traefik Proxy | Browser gateway, routing, TLS termination, and shared navigation middleware | 3.7.11; digest-pinned | Yes | MIT, Community | Pulled from the upstream registry. The Community edition has no native OIDC middleware; protected routes use OAuth2 Proxy where native application OIDC is unavailable. |
 | Rewrite Body plugin | Injects the static navigation toolbar into HTML responses | 1.2.0 | Yes for the shared toolbar | Apache-2.0 | Downloaded by Traefik from `github.com/packruler/rewrite-body`; API and non-HTML responses bypass it. |
-| PostgreSQL and pgvector | Application, identity, and model-management persistence plus vector storage | Percona PostgreSQL 18.6 with pgvector; digest-pinned | Yes | PostgreSQL License | Pulled as the upstream `percona/percona-distribution-postgresql` image. TDE is available but encryption is not enabled. HNSW acceleration with exact fallback is implemented. |
-| Databasus | Scheduled PostgreSQL physical backup, WAL capture, retention and encryption | 3.67.2; digest-pinned | Required in every deployment | Apache-2.0 | Managed storage choices are S3-compatible storage or an administrator-secured network mount. Direct SFTP is excluded because the pinned transport ignores host-key verification. See [Backups](../operate/backup-strategy.md) for readiness checks and outstanding host-loss recovery work. |
+| PostgreSQL and pgvector | Application, identity, and model-management persistence plus vector storage | Percona PostgreSQL 18.6 with pgvector; digest-pinned | Yes | PostgreSQL License | Pulled as the upstream `percona/percona-distribution-postgresql` image. Transparent data encryption (`pg_tde`) is enabled at initialization with an installation-specific key held by Native; see [database encryption](../security/security-architecture.md#database-encryption-and-key-lifecycle). HNSW acceleration with exact fallback is implemented. |
 | Keycloak | OIDC issuer, local identity store, and enterprise identity broker | 26.7.2; digest-pinned base image | Yes in authenticated deployments | Apache-2.0 | RokoRAG builds an optimized runtime from the upstream image. The supported topology is a single node with backup and recovery. |
 | OAuth2 Proxy | Shared OIDC browser session and Traefik `ForwardAuth` boundary | 7.15.3; digest-pinned | Required for protected services without usable native OIDC | MIT | Two service-specific instances currently protect the shared gateway and SigNoz authorization boundary. |
 | Envoy Proxy | Shared application gateway to Native over mutual TLS | 1.39.1; digest-pinned | Required for application access to Native | Apache-2.0 | Uses one paired application identity and a generated operation allowlist. No per-service identities. |
@@ -262,12 +261,11 @@ SigNoz receives operational logs and telemetry.
 
 - PostgreSQL runs in Docker with a named Docker volume for persistence.
 - The PostgreSQL image defaults are intentionally conservative and are not the production sizing baseline. Before deployment, tune container CPU/memory limits and PostgreSQL settings - including memory, connection capacity, WAL/checkpoint behavior, autovacuum, maintenance, and parallelism - against the host resources and measured indexing/query workload; validate pgvector index and query settings separately.
-- Every deployment includes digest-pinned Databasus on the internal application network with separately persisted state and PostgreSQL backup prerequisites. The legacy `BACKUPS_ENABLED` setting is ignored. Administrators configure S3-compatible storage or a dedicated network mount through [Dashboard backup management](../operate/backup-strategy.md), with seven-day retention and WAL streaming. A root-owned host service serializes jobs outside application PostgreSQL and monitors live readiness; operator JSON attestations no longer determine readiness. Mount identity checks and a container-start guard reject local-disk fallback. Isolated physical/PITR/pgvector verification measures database recovery; five-minute RPO and four-hour RTO remain targets. Independent host-loss recovery is still an outstanding completion gate.
+- Backups are optional and built into RokoRAG: encrypted, self-contained full physical PostgreSQL backups that include the WAL needed for consistency and the matching TDE keyring, exported to an administrator-chosen folder and managed in the Console. Scheduling, export, retention, status and in-place database restore are implemented; recovery onto a replacement installation is still deferred. Databasus is retired and no longer deployed. See [backup exports](../operate/backup-exports.md) and [restore](../operate/restore-backup.md).
 - The production backup policy must protect the complete PostgreSQL cluster, including the RokoRAG, Keycloak, and Bifrost data; RabbitMQ durable queue state requires its own recovery plan. Physical full/incremental backups with continuous WAL capture are preferred for cluster recovery and point-in-time recovery; logical backups remain useful for selective recovery and portability.
-- Backup archives must be encrypted and written to storage outside the application host with defined retention and failure notification. Recovery material for Databasus itself, including its configuration and encryption key, must be protected independently of both the application node and the encrypted archives.
+- Backup archives must be encrypted and written to storage outside the application host with defined retention and failure notification. Recovery material, notably the age private identity that decrypts backup packages, must be protected independently of both the application node and the encrypted archives.
 - Successful backup jobs alone do not satisfy recovery requirements. The deployment must perform scheduled restore verification on isolated resources and recurring end-to-end recovery drills against documented RPO and RTO targets.
-- Databasus covers PostgreSQL only. ClickHouse/Keeper, FastEmbed model artifacts, deployment configuration, certificates, and secrets require their own coordinated backup and recovery procedures.
-- Dashboard and shared navigation expose **Backups** through a dedicated HTTPS gateway listener (default 8445) using the existing hostname/certificate. Console ForwardAuth validates the Keycloak-backed administrator session on every request; Databasus retains its own authorization. Port 4005 remains internal. HTTP-only deployments have no backup browser route. The optional `deploy.py backups ui` loopback tunnel remains a diagnostic tool, not the normal access path; the Linux server needs no GUI.
+- Backups cover PostgreSQL only. ClickHouse/Keeper, FastEmbed model artifacts, deployment configuration, certificates, and secrets require their own coordinated backup and recovery procedures.
 - Docker setup is required now because Docling will run in a separate container.
 - Database connection information belongs in Docker config/secrets and runtime environment variables, not in project source files.
 - Saved deployment settings and versioned Docker configs provide non-secret runtime values. Swarm secrets provide purpose-scoped credentials. `rokorag.local.toml` also supports local execution; legacy env-file layouts are not the current deployment interface.
@@ -880,9 +878,10 @@ Responsibilities:
   into Swarm secrets. Plaintext credential import and application Compose
   takeover have been removed. Native pairing and gateway maintenance follow protocol 3.
 
-- `scripts/deployment/install_workflow.py` owns the installation interview, early
-  Docker/Swarm readiness, local Native discovery or remote token input,
-  prerequisite checks, existing-pairing observation, and local token export.
+- `scripts/deployment/install_workflow.py` routes an installation request: on the
+  Windows Native role it tells the operator to create a pairing code; on Linux it
+  rejects unsupported layouts and hands a setup (or plan) request to the shared
+  deployment workflow, which prompts for the pairing code.
 - `scripts/deployment/deploy_workflow.py` owns the shared setup/update/repair order:
   configuration and approval; saved choices; pairing recovery and processing
   choices; trust; rendering; Swarm infrastructure and credentials; images and GPU
@@ -905,7 +904,7 @@ missing or scaled services trigger convergence.
 Both preview commands use their execution step declarations. `install --plan`
 does not probe either machine; `plan` renders the non-secret stack preview.
 Steps requiring live observations or preparation are reported as deferred.
-Preview does not initialize Swarm, issue/redeem tokens, pull/build images, change
+Preview does not initialize Swarm, redeem pairing codes, pull/build images, change
 settings, or provision resources. The stack preview JSON is the only generated
 deployment artifact permitted by `plan`.
 
@@ -914,7 +913,7 @@ recovery journals remain the restart mechanism. A rerun observes and converges
 resources rather than trusting a completed-step list. Cancelling before preparation
 leaves that deployment preparation unapplied; cancelling at cutover retains
 prepared images/resources. A failure does not claim to undo earlier Swarm setup,
-token export, or resource preparation. Cleanup follows successful end-to-end
+pairing, or resource preparation. Cleanup follows successful end-to-end
 verification. No automatic rollback is added.
 
 To add a step, place its operation in the appropriate workflow, declare its

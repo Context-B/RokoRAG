@@ -46,7 +46,7 @@ everyday speech use other names; they are listed under **Also called**.
 
 | Name | Meaning | Also called |
 | --- | --- | --- |
-| **Personal mode** | All approved chat and browser access uses the file permissions of Native's Windows service account. A Personal approver signs in to approve access. The Console labels this mode **Single Windows user**; the deployment setting is `MCP_IDENTITY_MODE=native_single_user`. | Single Windows user, Personal sign-in |
+| **Personal mode** | Every approved chat client and browser, whoever uses it, reads documents with the file permissions of Native's Windows service account. A Personal approver signs in to approve each connection. "Personal" describes the intended use, not a limit on the number of people. The Console labels this mode **Single Windows user**, meaning one Windows identity (the service account), not one person. The deployment setting is `MCP_IDENTITY_MODE=native_single_user`. | Single Windows user, Personal sign-in |
 | **Enterprise identity** | Each user's own organisational identity decides which documents they may see. Microsoft Entra is the provider; a legacy Okta mode exists for Claude only. Live acceptance of enterprise identity is still pending. | Entra mode, organizational identity |
 | **Native service account** | The Windows account Native runs as. In Personal mode its file permissions decide what can be read. | runtime account, service account |
 | **Chat client** | An AI chat application connected to RokoRAG, such as Claude or ChatGPT. | connector, plugin, extension |

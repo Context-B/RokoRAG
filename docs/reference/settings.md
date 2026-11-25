@@ -2,18 +2,16 @@
 
 ## PostgreSQL backups
 
-Databasus and PostgreSQL physical-backup prerequisites are required in every
-deployment. The first upgrade to these prerequisites restarts PostgreSQL.
-The obsolete `BACKUPS_ENABLED` setting is ignored, including `"false"`.
-`BACKUPS_WAL_LIMIT_MB` defaults to `"10240"` and caps replication-slot WAL retention.
-Open **Dashboard → Backups** to configure S3 or a dedicated administrator-managed
-network mount. The host service provisions a restricted backup role and performs
-measured storage and database recovery checks. See
-[Backup setup and recovery](../operate/backup-strategy.md) for prerequisites and outstanding
-host-loss recovery work. Direct Databasus SFTP is not supported.
-`BACKUPS_HTTPS_PORT` defaults to `"8445"`. The gateway uses the existing server
-hostname/certificate and checks the Console administrator session on every request.
-Allow this port from administrator workstations; port 4005 remains private.
+Backups are optional. Configure and run them on the Console's **Backup exports**
+page; see [Backup exports](../operate/backup-exports.md) and
+[Restore the existing database](../operate/restore-backup.md). Databasus is
+retired and no longer deployed.
+
+- `BACKUPS_WAL_LIMIT_MB` defaults to `"10240"` and caps the WAL that PostgreSQL
+  keeps for replication slots (`max_slot_wal_keep_size`).
+- `BACKUPS_ENABLED` is obsolete and ignored, including `"false"`.
+- `BACKUPS_HTTPS_PORT` belonged to the retired Databasus interface. It is still
+  validated (1024–65535, excluding 8082 and 8443) but no longer opens a port.
 The server does not need a GUI or a manually started tunnel.
 Deployment alone does not configure or verify backups. Setup/update/status use
 host-measured readiness. The legacy `record-setup` and `record-drill` JSON records

@@ -9,10 +9,11 @@ x64 .NET 10 ASP.NET Core runtime if missing.
 The adopted backup direction is nightly full physical backups with the WAL
 needed for consistency, encrypted with age, exported through an optional bind
 mount. The folder can be a final destination or staging for an external copy job;
-the final destination must be on separate hardware. Restore will be destructive
+the final destination must be on separate hardware. Restore is destructive
 and in-place, followed by source reconciliation. Databasus is retired from
-deployment; replacement backups are not yet implemented. **Dashboard → Backups**
-reports that status. See [backup strategy and compatibility test](../../operate/backup-strategy.md).
+deployment. Backups are configured on the Console's **Backup exports** page; see
+[backup exports](../../operate/backup-exports.md) and
+[restore](../../operate/restore-backup.md).
 
 Percona PostgreSQL 18.6 is the deployment image, with pgvector and `pg_tde`
 available. Fresh databases are explicitly initialized with UTF-8 encoding;
@@ -258,8 +259,9 @@ tokens, failed validation, revocation or unavailable Native services deny access
 there is no fallback to development search.
 
 The first version supports active **local NTFS sources using service-context
-storage configuration**, but performs each search permission check under the
-approved user's impersonated token. Windows must allow opening the file for read.
+storage configuration**, and performs each search permission check while
+impersonating the Windows account that approved access. In Personal mode that is
+Native's configured service account, whoever is using the chat client. Windows must allow opening the file for read.
 Native also hashes the current file and compares it to the indexed hash, withholding
 stale content. Files over 512 MiB, SMB sources, credential-backed sources and paths
 outside registered roots are withheld. Hashing adds disk work per candidate

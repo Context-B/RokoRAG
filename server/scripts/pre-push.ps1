@@ -3,7 +3,7 @@ function Select-TestCategory {
     $choices = @('All','Python','Postgres','Native','Desktop','Launcher','Backups')
     Write-Host "`nRokoRAG pre-push checks"
     Write-Host '1. All - recommended before pushing'
-    Write-Host '2. Python server tests and coverage'
+    Write-Host '2. Python server tests, coverage and documentation links'
     Write-Host '3. PostgreSQL integration tests'
     Write-Host '4. Native Windows tests'
     Write-Host '5. Desktop connector tests and packaging'
@@ -54,6 +54,8 @@ function Invoke-TestCategory {
     switch ($Name) {
         'Python' {
             Invoke-TestCommand 'uv' ($uv + @('-m','compileall','-q','app','mcp_service','console','fastembed_service','shared','tests','test_app','scripts/test_postgres.py','scripts/test_launcher.py')) $server $log
+            # Documentation moves and renames must not leave broken relative links.
+            Invoke-TestCommand 'uv' ($uv + @('build/scripts/docs_bundle.py','--check')) $server $log
             $env:COVERAGE_FILE = Join-Path $Reports '.coverage'
             Invoke-TestCommand 'uv' ($uv + @('-m','coverage','run','-m','pytest','tests','test_app','-q','-ra','--maxfail=0',('--junitxml=' + (Join-Path $Reports 'python.xml')))) $server $log
             Invoke-TestCommand 'uv' ($uv + @('-m','coverage','report')) $server $log

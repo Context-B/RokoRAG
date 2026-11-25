@@ -11,8 +11,9 @@ failures before pushing to origin. From this manual's usual `server` directory:
 ..\scriptrunner.ps1 -Category All
 ```
 
-The menu groups Python/coverage, isolated PostgreSQL, Native .NET, desktop
-Go/packaging, and Linux launcher tests. Individual categories are available for
+The menu groups Python/coverage (which also checks every relative link in the
+repository's Markdown files), isolated PostgreSQL, Native .NET, desktop
+Go/packaging, Linux launcher and backup tests. Individual categories are available for
 iteration; only **All** establishes a full local pre-push pass. It tests your
 current working tree, including uncommitted changes. Rerun after changing code.
 

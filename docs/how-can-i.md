@@ -24,6 +24,10 @@ Desktop. The installation must use Personal mode, which the Console calls
 **Single Windows user**. This connection is not available on macOS or for
 enterprise (organizational) sign-in.
 
+In Personal mode, everyone you connect can read every document that Native's
+Windows service account can read. Connect only people who should have that
+access.
+
 **Not what you need?**
 
 - For Claude on the web or the Claude mobile app, or if this computer cannot
@@ -32,7 +36,9 @@ enterprise (organizational) sign-in.
 - For ChatGPT Desktop, see
   [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md).
 - If someone else administers RokoRAG and you want to use it from your own
-  Claude Desktop, ask them. This task covers the administrator's setup.
+  Claude Desktop, ask them to connect you. This task covers the
+  administrator's setup; a task for connecting additional people is not
+  written yet.
 
 **Before you start, check:**
 

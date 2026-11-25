@@ -400,7 +400,8 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
     if identity_state.get('account_deleted') or identity_state.get('retired'):
         for key in ('KC_BOOTSTRAP_ADMIN_USERNAME', 'KC_BOOTSTRAP_ADMIN_PASSWORD'):
             stack['services']['keycloak']['environment'].pop(key, None)
-    # The replacement backup workflow is not implemented yet.
+    # Databasus is retired: backups are RokoRAG's own encrypted exports, run by the
+    # host export service. The template keeps the old service definition, so drop it.
     stack['services'].pop('databasus', None)
     stack['volumes'].pop('databasus_data', None)
     builds, assets = {}, {}
