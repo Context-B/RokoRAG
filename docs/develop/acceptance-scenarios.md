@@ -1,7 +1,7 @@
 # Installer acceptance scenarios
 
 This replaces the obsolete pairing-token and SPIRE scenario inventory. Current
-instructions are [Getting started](../install/install.md), [Platform setup](../install/platform-setup.md)
+instructions are [Install RokoRAG](../install/install.md)
 and [Native pairing](../operate/native-pairing.md). Test filenames containing `_v2` retain
 historical names; the implemented protocol is 3.
 

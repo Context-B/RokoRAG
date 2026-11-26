@@ -32,7 +32,7 @@ RokoRAG task needs them in a chat.
 
 | If you are… | Start with |
 | --- | --- |
-| Installing RokoRAG | [Install RokoRAG](install/install.md), [Platform setup](install/platform-setup.md), [HTTPS and certificates](install/https.md) |
+| Installing RokoRAG | [Install RokoRAG](install/install.md), [HTTPS and certificates](install/https.md), [Start, stop and reset](operate/lifecycle.md) |
 | Managing sign-in and roles | [Administrator sign-in](configure/administrator-sign-in.md) |
 | Connecting chat clients | [How can I…: Connect chat clients](how-can-i.md#connect-chat-clients) |
 | Managing models and indexing | [Model sources](configure/models/model-sources.md), [Embedding models](configure/models/embedding-models.md), [Watched folders](configure/watched-folders.md) |

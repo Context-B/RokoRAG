@@ -834,7 +834,7 @@ cross-component changes; old Cross-Repo-Change trailers are historical metadata.
 Release CI builds both applications from the same checkout. Windows receives a
 Native ZIP; Linux receives a Docker TAR with manifests and optionally bundled
 images. Publish matching releases and retain source and artifact digests. See
-[release bundles](../install/release-bundles.md) and [release compliance](../release/compliance.md).
+[building release bundles](../release/building.md) and [release compliance](../release/compliance.md).
 
 
 ## 18) Transitional infrastructure decision

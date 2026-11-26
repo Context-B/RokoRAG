@@ -14,14 +14,15 @@ For a new installation or an upgrade from no-auth, it asks:
 ```text
 Administrator username:
 Administrator email:
-Administrator password:
-Confirm administrator password:
+Temporary administrator password:
+Confirm temporary administrator password:
 ```
 
 Password entry is hidden. Use at least 14 characters. Setup creates the local
 administrator through Keycloak and prints the Console URL. Open that URL and select
-**Sign in**. Keycloak retains the existing first-login password-change and
-authenticator-app MFA requirements. No setup key or copied authorization code is
+**Sign in**. At first sign-in Keycloak requires a new password and an
+authenticator app; see
+[Sign in for the first time](../install/install.md#stage-5-sign-in-for-the-first-time). No setup key or copied authorization code is
 needed to create the administrator.
 
 ### Realm policy defaults

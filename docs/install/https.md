@@ -1,14 +1,9 @@
+<!-- doc: id=install.https; audience=administrators; applies_to=RokoRAG pre-release; reviewed=2026-11-25 -->
+
 # HTTPS and certificates
 
-Public service addresses are generated centrally from the saved HTTPS hostname.
-Use **Console > HTTPS and certificates** to view current addresses, preview proposed
-addresses and apply changes. Do not maintain separate service URL environment
-variables: deployment supplies those automatically. Older duplicated URL settings
-are ignored for managed HTTPS and removed when settings are saved. Explicit identity
-and Cloudflare connector origins remain separate from the server hostname.
-
-Server setup configures HTTPS before publishing application interfaces. The hostname
-must resolve from client machines, the Docker host, and its containers.
+Every RokoRAG browser interface is served over HTTPS on port 443, from one
+hostname chosen during server setup. The addresses are derived from it:
 
 | Interface | Example address |
 | --- | --- |
@@ -18,16 +13,14 @@ must resolve from client machines, the Docker host, and its containers.
 | Gateway dashboard, if enabled | `https://rokorag.example.com/gateway/dashboard/` |
 | Direct MCP, if enabled | `https://rokorag.example.com/mcp` |
 
-Existing sign-in and role restrictions remain. Browser interfaces use port 443
-instead of individual host ports. Native transports, databases, telemetry ingestion,
-and existing Claude Cloudflare tunnels are separate.
-
-To enable the MCP endpoint and approve client callbacks, follow
-[Connect a client directly over HTTPS](../configure/chat-clients/direct-https.md).
+The hostname must resolve from client computers, from the Linux host and from
+its containers. Native's own connections, the database and Cloudflare tunnel
+connections are separate and do not use this certificate.
 
 ## First setup
 
-Run normal Linux server setup. After the hostname or IP prompt, setup asks:
+Server setup configures HTTPS before it starts any application interface; there
+is no unencrypted setup page. After **Public hostname or IP address**, setup asks:
 
 ```text
 How should RokoRAG obtain its HTTPS certificate?
@@ -37,99 +30,117 @@ How should RokoRAG obtain its HTTPS certificate?
 Selection:
 ```
 
-**ACME:** supply an email and select HTTP or Cloudflare DNS validation. HTTP requires
-a fully qualified public DNS hostname and inbound port 80. That port serves only
-certificate challenges, never application pages or HTTP redirects. Cloudflare DNS
-requires a scoped token with Zone DNS Edit and Zone Read for the zone; it does not
-require a Cloudflare tunnel or public inbound access. Tokens are prompted without
-echo. ACME certificates renew automatically.
+**1) ACME** obtains and renews a certificate automatically, for example from
+Let's Encrypt. Enter an email address, then choose the validation method:
 
-**Provide my own certificate:** select PEM or PFX and enter file paths. PEM requires
-the full certificate chain and matching private key. Supply any password at the hidden
-prompt, and a PEM trust bundle for a private CA. The certificate must cover the chosen
-hostname or IP and be valid for server use. Passwords are not retained.
+- **HTTP** needs a fully qualified public DNS name and inbound port 80. Port 80
+  answers certificate challenges only; it never serves the application or
+  redirects.
+- **Cloudflare DNS** needs a Cloudflare API token with Zone DNS Edit and Zone Read
+  for the zone. It needs no Cloudflare tunnel and no inbound access. The token is
+  entered without echo.
 
-**Generate a certificate for me (non-production):** setup asks:
+**2) Provide my own certificate:** choose PEM (full certificate chain plus
+private key) or PFX, and enter the file paths. Enter a password if the files
+have one; it is not kept. For a private certificate authority, also give its
+PEM trust bundle. The certificate must cover the hostname and be valid for
+server use.
 
-```text
-Certificate validity in days [365]:
-```
+**3) Generate a certificate for me (non-production):** enter the certificate
+lifetime in days (Enter for 365; 1 to 36500). Setup creates a server certificate
+signed by an installation-specific local certificate authority (CA), and prints
+the location of the CA's public certificate, `local-ca.pem`. Every computer that
+opens the Console must trust it; see
+[Trust a generated certificate](#trust-a-generated-certificate-on-a-workstation).
+Generated certificates do not renew themselves: replace them before they expire.
 
-Press Enter for 365 days, or enter a whole number from 1 to 36500. Setup generates a
-server certificate for the hostname or IP, signed by an installation-specific local
-CA. A new CA lasts one year longer than the requested server certificate. There is
-no separate CA lifetime question.
+Setup validates the certificate and hostname before deploying anything. If
+validation fails, setup stops without enabling HTTP.
 
-Setup prints the location of `local-ca.pem`. Copy **only this public certificate** to
-client machines and install it in their trusted root store through device-management
-tools or the OS certificate UI. On Windows, import it into Trusted Root Certification
-Authorities for the intended user or computer. Some browsers have their own trust
-store; configure those separately. Do not bypass certificate verification. Affected
-RokoRAG clients receive the CA trust bundle automatically.
+## Trust a generated certificate on a workstation
 
-The private CA key stays on the server, outside the directory mounted in Traefik.
-Generated certificates do not renew automatically: replace them through setup or
-HTTPS settings before expiry. Replacements reuse the CA when its lifetime allows.
-If a new CA is required, setup asks for confirmation because client machines must
-trust the replacement CA.
+Do this on every computer that opens the Console or runs a local chat client,
+when the server uses a generated certificate.
 
-Validation finishes before application services are deployed. A failure stops setup
-without enabling HTTP. Initial configuration uses server setup; there is no HTTP
-bootstrap Console.
+1. **Linux host:** copy the public CA certificate to your home folder:
+   `sudo install -m 644 /var/lib/rokorag/installations/rokorag/ingress/local-ca.pem ~/local-ca.pem`.
+2. **Workstation:** copy `local-ca.pem` from the Linux host, for example with
+   `scp`. Copy only this file: the CA's private key stays on the server.
+3. **Workstation (Windows):** in PowerShell opened with **Run as administrator**,
+   run `certutil -addstore -f Root .\local-ca.pem`.
+   - You should see: a message that the certificate was added to the store.
+   - Without administrator rights, run `certutil -user -addstore Root .\local-ca.pem`
+     instead; it applies to your Windows account only.
+4. **Workstation:** close every browser window, then open the Console address.
+   - Some browsers, for example Firefox, keep their own list of trusted
+     certificate authorities. Import `local-ca.pem` in that browser's certificate
+     settings too.
 
-## Subsequent setup runs
+**Checkpoint:** the Console opens with no certificate warning.
 
-Setup shows the saved hostname, certificate method and expiry, then asks:
+Never bypass a certificate warning instead. If the local CA is ever replaced,
+repeat these steps with the new `local-ca.pem`.
 
-```text
-Change HTTPS/SSL settings? [y/N]:
-```
+## Change the hostname or certificate
 
-If you answer **Y** by mistake, select **C) Cancel - keep current HTTPS configuration**
-at the certificate-method menu. Setup discards the hostname entered during this change,
-checks the saved HTTPS configuration and continues using it. This option appears only
-when HTTPS is already configured; a saved configuration that needs repair still stops setup.
+Use the Console for routine changes. You need the Pipeline administrator role.
 
-Enter or **N** preserves certificates, keys and credentials without repeating their
-questions. Setup still checks validity and hostname coverage. If repair is needed,
-rerun setup and answer **Y**. Answer **Y** also to change the hostname. Existing HTTP
-installations must select a certificate method on their next setup. Unattended setup
+1. **Console:** on the Dashboard, select **HTTPS and certificates**.
+2. Under **Certificate configuration**, set **Hostname or IP address** and
+   **Certificate provisioning**, fill in the fields for that method, and select
+   **Save pending configuration**.
+   - For a generated certificate, leave **Replace the local CA** unchecked to keep
+     the existing local CA. If you check it, every computer must trust the new
+     `local-ca.pem`.
+3. Under **Validate and apply**, select **Validate configuration**, then select
+   **Refresh status** until validation finishes. ACME validation can take five
+   minutes.
+   - You should see: **Apply HTTPS changes** become available, and the proposed
+     addresses listed.
+4. Check **Apply these addresses**, then select **Apply HTTPS changes**. Web
+   access may stop briefly, and you may need to sign in again.
+
+**Checkpoint:** the Console opens at the new address with no certificate warning.
+
+After changing the hostname:
+
+- **Linux host:** run server setup again (`sudo ./setup.sh` from the release
+  folder) so chat connections and browser sign-in work at the new address.
+- **Local chat clients:** repeat their setup and install a fresh download; see
+  [Claude Desktop](../configure/chat-clients/claude-local.md#updates-and-repair).
+
+You can also change HTTPS during server setup: answer **y** to
+**Change HTTPS/SSL settings? [y/N]**. If you answered **y** by mistake, choose
+**C) Cancel - keep current HTTPS configuration** at the certificate menu. Pressing
+Enter keeps the saved settings and certificates. Unattended setup (`--yes`)
 requires valid saved HTTPS settings.
 
-## Console and CLI management
+## Command-line management
 
-Open **Console → HTTPS and certificates** over HTTPS. Choose the method, fill in its
-fields, and click **Save pending configuration**. Click **Validate configuration**,
-then refresh status. Review the proposed addresses, check the confirmation, and click
-**Apply HTTPS changes**. A hostname change may briefly interrupt sign-in.
-
-Leave **Replace the local CA** unchecked to reuse trust. Selecting it explicitly
-permits replacement and requires installing the new public CA on client machines.
-
-The CLI runs from the extracted Linux bundle root (or `server` in a source checkout) on the Linux Docker host. Supply
-`--config` for non-default settings. For an existing HTTPS installation:
+Run these on the Linux host from the extracted release folder. Add `--config`
+for a non-default settings file.
 
 ```sh
-sudo .venv/bin/python scripts/deploy.py https configure \
-  --hostname rokorag.example.com --mode generated --validity-days 365
+sudo .venv/bin/python scripts/deploy.py https configure --hostname rokorag.example.com --mode generated --validity-days 365
 sudo .venv/bin/python scripts/deploy.py https validate
 sudo .venv/bin/python scripts/deploy.py https apply
 ```
 
-Manual mode uses `--mode manual --certificate /secure/fullchain.pem --key
-/secure/private-key.pem`, or `--pfx /secure/server.pfx`. Add `--trust` for a private CA.
-PFX prompts for a password; `--encrypted-key` prompts for a PEM password. ACME uses
-`--mode acme --email administrator@example.com --challenge http`, or
-`--challenge cloudflare` (token prompted, or loaded with `--dns-token-file`). Never
-supply password or token values as command-line arguments. Generated mode supports
-`--replace-ca` to explicitly replace client trust.
+- **Your own certificate:** `--mode manual --certificate /secure/fullchain.pem --key /secure/private-key.pem`,
+  or `--pfx /secure/server.pfx`. Add `--trust` for a private CA. A PFX file, or a
+  key given with `--encrypted-key`, prompts for its password.
+- **ACME:** `--mode acme --email administrator@example.com --challenge http`, or
+  `--challenge cloudflare`, which prompts for the token or reads it with
+  `--dns-token-file`.
+- **Generated:** `--replace-ca` explicitly replaces the local CA.
 
-ACME `--staging` tests issuance but cannot activate application HTTPS. Configure again
-without it before applying. If an active HTTP resolver owns port 80, use DNS for
-staging or account changes. Validation can take five minutes. Commands wait by default;
-`--no-wait` queues the operation and returns.
+Never put passwords or tokens on the command line. ACME `--staging` tests
+issuance but cannot be applied; configure again without it before applying. If an
+active HTTP validation already uses port 80, use DNS validation for staging or
+account changes. Commands wait for completion; `--no-wait` queues the operation
+and returns.
 
-## Status, recovery, and backups
+## Status and recovery
 
 ```sh
 sudo .venv/bin/python scripts/deploy.py https status
@@ -137,19 +148,17 @@ sudo .venv/bin/python scripts/deploy.py https recover
 sudo journalctl -u rokorag-ingress-rokorag.service
 ```
 
-Status shows expiry warnings and detected ACME failures. Check Traefik logs for
-issuance or renewal details. Failed validation leaves active HTTPS unchanged.
-Console/CLI replacement attempts restore the previous HTTPS revision when possible;
-they never restore HTTP. Recovery requires a previous HTTPS revision and an existing
-application deployment. For interrupted first setup, fix the reported problem and
-rerun setup.
+`status` shows expiry warnings and detected ACME failures. A failed validation
+leaves the active HTTPS configuration unchanged. Console and command-line
+replacements restore the previous HTTPS configuration when possible; they never
+fall back to HTTP. `recover` needs a previous HTTPS configuration and an existing
+deployment. If the first setup was interrupted, fix the reported problem and run
+setup again.
 
-State lives under `/var/lib/rokorag/installations/<stack>/ingress`, outside releases.
-Back it up together with installation settings using restricted access: it contains
-private keys, DNS credentials and ACME account keys. Stop the management service and
-Traefik for a consistent ACME backup. Never use concurrent writers for ACME storage.
+## Backing up HTTPS state
 
-Automated checks cover generated/imported certificates, lifetimes, trust, setup choices
-and routing. Isolated Traefik checks cover TLS and certificate reloads; Pebble checks
-cover ACME issuance and renewal. Customer acceptance still needs their DNS, client
-trust installation, public ACME provider, and complete sign-in.
+HTTPS state lives in `/var/lib/rokorag/installations/rokorag/ingress`, outside
+the release folders. Back it up with the installation settings and restrict
+access: it contains private keys, DNS credentials and ACME account keys. For a
+consistent ACME backup, stop the HTTPS management service and Traefik first, and
+never let two processes write ACME storage at once.
