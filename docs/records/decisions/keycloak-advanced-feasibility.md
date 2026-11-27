@@ -62,7 +62,7 @@ Targeted regression coverage includes navigation, bootstrap, administration,
 host recovery, personal identity proxy, and connection identity routing. Master
 and admin paths remain excluded from the MCP/tunnel proxy. The permanent
 bootstrap credential is retired after a verified human sign-in and replaced by
-a host-held maintenance credential; see [administrator sign-in](../../configure/administrator-sign-in.md).
+a host-held maintenance credential; see [identity maintenance](../../operate/identity-maintenance.md).
 
 
 ## References

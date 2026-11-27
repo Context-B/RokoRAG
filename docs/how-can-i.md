@@ -400,6 +400,52 @@ are kept; reconnecting needs pairing again.
 
 **You're done when** you see "Application deregistered."
 
+### How can I rotate or revoke the identity maintenance credential?
+
+<!-- assistant: task id goal.identity-credential. Also asked as: "host maintenance credential exposed"; "rokorag-host-maintenance client"; "state.json leaked". The commands never print the secret; never ask for it. Revoking stops setup and updates changing Keycloak until offline recovery: confirm before giving it. -->
+
+Replace or remove the Linux host's Keycloak maintenance credential. People keep
+signing in throughout.
+
+**Before you start, check:**
+
+1. You can use `sudo` on the Linux host.
+2. For revoking: you accept that setup and updates cannot change Keycloak until
+   you recover with Keycloak stopped.
+
+**Follow** [Find the maintenance runtime](operate/identity-maintenance.md#before-any-task-find-the-maintenance-runtime),
+then [Rotate](operate/identity-maintenance.md#rotate-the-maintenance-credential)
+or [Revoke](operate/identity-maintenance.md#revoke-the-maintenance-credential).
+
+**You're done when**
+[Check identity maintenance](operate/identity-maintenance.md#check-identity-maintenance)
+shows a new generation of age 0, or `revoked` `true`.
+
+**If something goes wrong,** use
+[Recover with Keycloak stopped](operate/identity-maintenance.md#recover-with-keycloak-stopped).
+
+### How can I recover administrator sign-in?
+
+<!-- assistant: task id goal.identity-recover. Also asked as: "Advanced Identity Settings does not work"; "locked out of Keycloak"; "deleted every administrator"; "identity-recovery". Ask what the user sees and use the page's "Which task do I need?" table. A single locked-out person only needs to wait. Offline recovery stops everyone's sign-in: confirm first. -->
+
+Repair Advanced sign-in, restore the maintenance credential, or create a
+replacement administrator. Accounts, passwords and roles are kept.
+
+**Before you start, check:**
+
+1. You can use `sudo` on the Linux host that runs the Console.
+2. You know which problem you have: see
+   [Which task do I need?](operate/identity-maintenance.md#which-task-do-i-need)
+
+**Follow** the task that table names.
+
+**You're done when** people can sign in and **Advanced Identity Settings** opens
+Keycloak.
+
+**If something goes wrong,** do not delete Keycloak data or the
+`identity-maintenance` folder. Remove any leftover `rokorag-recovery-` client once
+sign-in works.
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.

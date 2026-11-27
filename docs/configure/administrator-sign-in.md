@@ -104,6 +104,7 @@ providers or user-federation providers block this local recovery, even if disabl
 An unavailable Keycloak is never treated as an empty realm. Recovery retains
 installation settings and Native pairing. If creation is interrupted, rerun setup;
 it resumes the recorded account and role grant without replacing its credentials.
+See [Create a replacement administrator](../operate/identity-maintenance.md#create-a-replacement-administrator).
 
 The database migration removes the retired setup-key and browser-claim state from
 installations that previously used it. Older setup-key instructions no longer apply.
@@ -161,121 +162,19 @@ the linked master user, and log out that user's master sessions. Master username
 are `rokorag.<source subject UUID>`; verify the broker link before changing them.
 Independent grants created by that administrator are not automatically removed.
 
-### Host maintenance credential
+### Identity maintenance
 
-Setup no longer keeps a permanent Keycloak administrator. Deployment creates a
-confidential `rokorag-host-maintenance-<id>` service-account client in the
-`master` realm that authenticates with the client-credentials grant only:
-interactive login, browser flows and the password grant are disabled for it.
-It holds the reviewed realm-management roles on `master-realm` and
-`rokorag-realm`, and deliberately not `impersonation`; realm creation is
-verified to be refused. It is still highly privileged — it can change identity
-configuration — so treat it accordingly.
+Setup changes Keycloak through a host maintenance credential kept only on the
+Linux host; the Console has none. Checking, rotating and revoking it, retiring
+the setup account, and recovering Advanced sign-in are described in
+[Identity maintenance and sign-in recovery](../operate/identity-maintenance.md).
 
-The secret lives only in the deployment's root-owned private state directory,
-`/var/lib/rokorag/installations/<stack>/identity-maintenance/state.json`
-(directory mode `0700`, file mode `0600`). **Host disk encryption is the control
-that protects it against offline disk access**; a reader with root on an
-unencrypted host can read it. It is never placed in Console settings, logs,
-diagnostics, release artifacts, application backup exports or long-running
-containers. Privileged identity setup, policy updates, audit verification,
-ingress address changes and recovery each run in a short-lived maintenance
-container built from the existing application image, and the credential is
-supplied on standard input.
-
-Console receives no administrator credential at all. If a Console code path
-tries to use one it fails closed with "Identity maintenance requires the
-deployment host."
-
-### Bootstrap retirement
-
-The installation's bootstrap administrator is retired once a real person has
-proven they can sign in:
-
-1. Setup records the bootstrap account by its exact master user ID and the
-   selected human administrator by subject ID.
-2. After that administrator completes a fresh, verified sign-in, Console records
-   retirement eligibility. For local accounts, retirement also waits until the
-   password-change requirement and TOTP enrollment are complete.
-3. A root-owned systemd timer checks for pending retirement every 30 seconds, so
-   retirement finishes even after the installer has exited. The timer runs one
-   fixed command and accepts no arbitrary Keycloak input.
-4. Before deleting anything, the maintenance job independently re-verifies the
-   human administrator's enabled status, Identity administrator role, broker
-   configuration and working host-maintenance access.
-5. The bootstrap account is disabled, its sessions are terminated, it is deleted,
-   and its absence is confirmed by re-reading it. Only then is the bootstrap
-   password checked to make sure it can no longer obtain tokens, and only then is
-   the `admin-cli` password grant disabled.
-
-Retirement progress is persisted, so interruption and retries are safe. An
-incomplete retirement is reported without blocking an otherwise successful human
-sign-in, and a deleted account is never recreated. An ambiguous account identity
-stops retirement with a diagnostic instead of guessing. After verified cleanup the
-timer is disabled and the obsolete Swarm secret is removed; later deployments do
-not recreate it.
-
-### Credential rotation, revocation and recovery
-
-All lifecycle commands run on the deployment host under the existing
-`identity-recovery` entry point and never print the secret:
-
-```text
-scripts/deploy.py identity-recovery --config PATH --status
-scripts/deploy.py identity-recovery --config PATH --rotate
-scripts/deploy.py identity-recovery --config PATH --revoke
-```
-
-`--status` reports the active generation, credential age in days, retirement
-evidence and any pending cleanup. Deployment rotates the credential
-automatically once it is at least 90 days old; age alone never expires it, so an
-idle installation keeps working. Rotate immediately after suspected exposure.
-
-Rotation creates a replacement client with the same verified permissions,
-persists its credential, authenticates and re-checks required access, switches
-the host reference atomically, and only then disables and deletes the old
-client. Stages are persisted, so an interrupted rotation resumes, and the last
-verified working credential is never deleted before the replacement is usable.
-Outstanding cleanup must finish before another rotation starts. A failed cleanup
-retains its generation record and stops rotation for a later retry.
-
-`--revoke` disables the active maintenance client **and** any pending or retiring
-generation, and removes their stored secrets. Automated identity maintenance then
-reports as unavailable until host recovery restores access; human sign-in keeps
-working.
-Revocation authenticates with the active credential, removes retiring and pending
-clients first, and deletes the active client last. Each completed deletion is
-persisted. If active authentication is unavailable, use offline recovery; unresolved
-generations remain recorded rather than reporting successful revocation.
-
-Local authentication policy migration version 2 repairs the earlier enterprise-mode
+Local authentication policy migration version 2 repairs an earlier enterprise-mode
 omission: local password users in both realms require TOTP even when enterprise
 OIDC is enabled. The enterprise/broker branch is preserved. Existing password,
 OTP credential and session policies are preserved during this corrective migration.
 
-Offline recovery remains available if the host credential is lost or invalid:
-`identity-recovery --offline` stops Keycloak, creates temporary access with a
-disposable Swarm job and secret, uses it to create a replacement maintenance
-identity, repairs the broker, and removes the temporary access afterwards.
-
-### Host-side Advanced sign-in recovery
-
-On the deployment host, run `scripts/deploy.py identity-recovery --config PATH`
-using the normal deployment Python environment. Confirm the interactive prompt.
-This repairs the broker through the host maintenance credential and preserves
-human accounts, passwords, roles, and federation settings.
-
-If the maintenance credential is unavailable, add `--offline`. This is a
-single-node recovery operation: it stops Keycloak, creates a temporary service
-administrator using a disposable Swarm job and secret, restarts Keycloak,
-repairs the broker, and deletes temporary access. Sign-in is unavailable during
-the stop/start. Run it on the Docker node hosting Console. It requires a working
-database, Console container, deployment image, and Docker manager access. It is
-not a database-disaster-recovery command or a reset of a user's password/MFA.
-
-If an offline repair fails after creating temporary access, the command
-identifies the temporary client to remove after recovery. Do not leave recovery
-clients in master. The broker is not needed for host recovery.
+## Sessions and access checks
 
 Access tokens contain the application API audience and realm roles. Console retains
 an opaque secure browser cookie and stores refresh credentials server-side in the
@@ -311,31 +210,3 @@ Personal connector and citation browser sign-in are implemented. See
 [Personal sign-in](chat-clients/personal-sign-in.md) for current behavior and
 remaining acceptance checks.
 
-## Validation
-
-Ordinary regressions run with the normal suite. The identity workflow has two
-additional opt-in checks, both of which create and destroy their own resources
-and never touch a running stack:
-
-```text
-# Isolated Keycloak: permission scope, brokered sign-in without duplicate MFA,
-# revocation behaviour and the offline recovery path.
-python -m tests.keycloak_advanced_lab
-
-# Disposable single-node Swarm: the real host maintenance jobs against a real
-# Keycloak service and PostgreSQL, including bootstrap retirement.
-ROKORAG_ACCEPTANCE_CONSOLE_IMAGE=<image containing console/services> \
-ROKORAG_ACCEPTANCE_KEYCLOAK_IMAGE=<the repository keycloak image> \
-python -m tests.swarm_identity_acceptance
-```
-
-Both images are the ones the deployment build produces (`scripts/deploy.py
-update` builds locally built images; `--rebuild` forces it). The console image
-needs the npm CSS stage, so use the tag that build produced rather than building
-`deployment/Dockerfile.console` by hand on a host without npm.
-
-The Swarm check requires an active single-node Swarm and locally built images,
-and prints one JSON line per check with no credential, token or password. The
-Keycloak image must be the repository's, because only that image expands the
-`@@SECRET:@@` environment mapping; the upstream image rejects a bootstrap
-username without a literal password.
