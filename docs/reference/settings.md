@@ -83,7 +83,7 @@ One deployment installs this capability; later finalization needs no deployment 
 
 Deploy the updated Native version before RokoRAG. Deployment now configures and checks
 both Native OAuth contexts, including an explicitly disabled Claude context when
-Claude is off. See [Connect Claude to RokoRAG](../configure/chat-clients/native-chat-setup.md#connect-claude-to-rokorag).
+Claude is off. See [Connect Claude to RokoRAG](../configure/chat-clients/claude-remote.md).
 
 Use the existing deployment settings/state pair. For an installation configured
 with an ignored local settings file, `scripts/deploy.py update --config <path>` uses that same deployment. Copying settings to a new

@@ -114,9 +114,8 @@ access.
 - For ChatGPT Desktop, see
   [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md).
 - If someone else administers RokoRAG and you want to use it from your own
-  Claude Desktop, ask them to connect you. This task covers the
-  administrator's setup; a task for connecting additional people is not
-  written yet.
+  Claude Desktop, ask them to connect you: see
+  [How can I give more people access?](#how-can-i-give-more-people-access-to-rokorag-from-their-chat-client)
 
 **Before you start, check:**
 
@@ -170,6 +169,125 @@ without Personal approval authority.
 - Connect ChatGPT Desktop:
   [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md)
 
+### How can I use RokoRAG from Claude on the web, on my phone, or away from the office?
+
+<!-- assistant: task id goal.connect-claude-remote. Also asked as: "Claude connector"; "custom connector"; "Cloudflare tunnel for Claude"; "use Claude.ai with my documents"; "Claude mobile". Establish whether the user has a Cloudflare account with a Cloudflare-managed domain before starting. Never ask for the tunnel token. -->
+
+Connect Claude to RokoRAG through a Cloudflare tunnel, so it works from any
+device. Claude's requests come from Anthropic's cloud.
+
+**Before you start, check:**
+
+1. The Console **Dashboard** shows a **Chat clients** tile.
+2. **Chat clients → Configure chat identity** shows **Active identity mode:
+   Single Windows user**.
+3. You have a Cloudflare account with a domain whose DNS Cloudflare manages, and
+   can create tunnels there.
+4. **Chat clients** does not already list a **Claude Remote** connection. If it
+   does, select **Resume setup** or **Review setup** on it instead.
+
+**Follow** [Connect Claude through a Cloudflare tunnel](configure/chat-clients/claude-remote.md):
+
+1. [Open the setup wizard](configure/chat-clients/claude-remote.md#open-the-setup-wizard)
+2. [1. Connect Cloudflare tunnel](configure/chat-clients/claude-remote.md#1-connect-cloudflare-tunnel)
+3. [2. Configure and verify the Cloudflare route](configure/chat-clients/claude-remote.md#2-configure-and-verify-the-cloudflare-route)
+4. [3. Connect or verify Claude](configure/chat-clients/claude-remote.md#3-connect-or-verify-claude)
+5. [4. Test search and document links](configure/chat-clients/claude-remote.md#4-test-search-and-document-links)
+
+**You're done when** the Console shows "Setup complete. Search and document
+delivery were observed…".
+
+**If something goes wrong,** see
+[Repair or manage the connection](configure/chat-clients/claude-remote.md#repair-or-manage-the-connection).
+
+### How can I use RokoRAG from ChatGPT Desktop on my Windows PC?
+
+<!-- assistant: task id goal.connect-chatgpt-desktop-local. Also asked as: "ChatGPT plugin"; "RokoRAG Local plugin"; "connect ChatGPT locally"; "install.ps1". Ask whether ChatGPT Desktop is using a local Work thread; the plugin does not work in ChatGPT on the web. -->
+
+Install the RokoRAG plugin in ChatGPT Desktop on a Windows computer that can reach
+the server directly, without a Cloudflare tunnel.
+
+**Before you start, check:**
+
+1. On this computer, the Console opens over HTTPS **without** a certificate
+   warning. If not, first
+   [make your computer trust the server's certificate](#how-can-i-make-my-computer-trust-the-servers-certificate).
+2. The Console **Dashboard** shows a **Chat clients** tile.
+3. **Chat clients → Configure chat identity** shows **Active identity mode:
+   Single Windows user**.
+4. You know whether Windows is x64 or ARM64.
+5. **Chat clients** does not already list a **ChatGPT Local** connection. If it
+   does, select **Resume setup** on it instead.
+
+**Follow** [Connect ChatGPT Desktop to RokoRAG locally](configure/chat-clients/chatgpt-local.md#new-setup):
+
+1. [Open the local setup wizard](configure/chat-clients/chatgpt-local.md#open-the-local-setup-wizard)
+2. [1. HTTPS access](configure/chat-clients/chatgpt-local.md#1-https-access)
+3. [2. Download and install the Windows plugin](configure/chat-clients/chatgpt-local.md#2-download-and-install-the-windows-plugin)
+4. [3. Verify the local connection](configure/chat-clients/chatgpt-local.md#3-verify-the-local-connection)
+5. [4. Test search and document links](configure/chat-clients/chatgpt-local.md#4-test-search-and-document-links)
+
+**You're done when** the Console shows "Setup complete. Your settings and test
+results are saved."
+
+**If something goes wrong,** see
+[Updates and repair](configure/chat-clients/chatgpt-local.md#updates-and-repair).
+
+### How can I use RokoRAG from ChatGPT on the web or away from the office?
+
+<!-- assistant: task id goal.connect-chatgpt-remote. Also asked as: "ChatGPT custom MCP server"; "ChatGPT connector"; "Cloudflare tunnel for ChatGPT". It needs its own tunnel and hostname, separate from Claude's. Never ask for the tunnel token. -->
+
+Connect ChatGPT to RokoRAG through its own Cloudflare tunnel.
+
+**Before you start, check:** the same items as for Claude through a tunnel, with
+a separate tunnel and hostname, and no existing **ChatGPT Remote** connection.
+
+**Follow** [Connect ChatGPT through a Cloudflare tunnel](configure/chat-clients/chatgpt-remote.md),
+stage by stage, from **Open the setup wizard** to **4. Test search and document
+links**.
+
+**You're done when** the Console shows "Setup complete. Search and document
+delivery were observed…".
+
+### How can I connect another MCP client?
+
+<!-- assistant: task id goal.connect-direct. Also asked as: "MCP endpoint"; "/mcp URL"; "connect Cursor/VS Code/other MCP client". Prefer the Claude or ChatGPT Desktop tasks for those apps. -->
+
+Connect any MCP client that supports HTTPS and OAuth sign-in directly to the
+server: follow [Connect another MCP client over direct HTTPS](configure/chat-clients/direct-https.md).
+
+**You're done when** the client lists RokoRAG's tools and a search returns a
+document you know is indexed.
+
+### How can I give more people access to RokoRAG from their chat client?
+
+<!-- assistant: task id goal.connect-more-people. Also asked as: "add a user"; "share RokoRAG with a colleague"; "install the extension on another PC". Before guiding, make sure the user understands that in Personal mode everyone connected reads documents with Native's service account permissions. Ask which chat client and connection type the other person will use. -->
+
+In Personal mode, everyone you connect can read every document Native's service
+account can read. Connect only people who should have that access.
+
+**Before you start, check:**
+
+1. The connection they will use (for example **Claude Local** or **Claude
+   Remote**) already exists and its setup is complete.
+2. You know who will approve their sign-in: an account with Personal approval
+   authority, or their own account once an Identity administrator gives it that
+   role.
+
+**Follow** [Connect more people](configure/chat-clients/personal-sign-in.md#connect-more-people).
+
+**You're done when** the person's chat client finds a document you know is
+indexed.
+
+### Which chat connection should I use?
+
+<!-- assistant: this is a question to answer, not a task to guide. Use the table in the chat clients overview, then offer the matching task. -->
+
+See [Choose a connection](configure/chat-clients/README.md#choose-a-connection): a
+local connection for Claude Desktop or ChatGPT Desktop on a Windows computer that
+can reach the server, a Cloudflare tunnel for use from anywhere, or direct HTTPS
+for other MCP clients.
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.
@@ -181,11 +299,8 @@ These tasks have guides but are not yet written in the form above.
 | Start, stop, restart, reset or uninstall | [lifecycle.md](operate/lifecycle.md) |
 | HTTPS reference: command line, status, recovery | [https.md](install/https.md) |
 | Administrator sign-in and roles | [administrator-sign-in.md](configure/administrator-sign-in.md) |
-| Connect Claude through a Cloudflare tunnel | [claude-remote.md](configure/chat-clients/claude-remote.md) |
-| Connect ChatGPT through a Cloudflare tunnel | [chatgpt-remote.md](configure/chat-clients/chatgpt-remote.md) |
-| Connect ChatGPT Desktop locally | [chatgpt-local.md](configure/chat-clients/chatgpt-local.md) |
-| Connect another client over direct HTTPS | [direct-https.md](configure/chat-clients/direct-https.md) |
-| Open documents from citation links | [document-links.md](configure/chat-clients/document-links.md) |
+| Citation link settings, browser sessions, link problems | [document-links.md](configure/chat-clients/document-links.md) |
+| Enterprise identity (Microsoft Entra) for chat clients | [enterprise-identity.md](configure/chat-clients/enterprise-identity.md) |
 | Add AI model providers and models | [model-sources.md](configure/models/model-sources.md) |
 | Document conversion models, audio transcription, offline installs | [document-conversion.md](configure/models/document-conversion.md) |
 | Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |

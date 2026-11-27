@@ -1,8 +1,9 @@
 # RokoRAG authorized search API
 
 Search and document listing require a Native-validated user access token and document
-permission checks. Claude supports configured enterprise identity as described in
-[Native chat setup](../configure/chat-clients/native-chat-setup.md); ChatGPT also supports configured Entra identity.
+permission checks. Personal mode and Microsoft Entra enterprise identity are supported for Claude and
+ChatGPT; see [chat clients](../configure/chat-clients/README.md) and
+[enterprise identity](../configure/chat-clients/enterprise-identity.md).
 
 MCP exposes `search`, `list_collections`, `list_documents`, `get_document` and
 `get_source_document`. Public tool responses omit internal `request_id`, physical
@@ -223,7 +224,7 @@ Use `MCP_AUTH_MODE=native_single_user` with Native pairing and the configured Na
 OAuth issuer. Development mode, fixed SID injection and test-folder settings are
 removed. Search considers compatible indexed documents in all active folders,
 filtering them through Native before releasing content or metadata. See
-[Native chat setup](../configure/chat-clients/native-chat-setup.md).
+[how document permissions are checked](../configure/chat-clients/personal-sign-in.md#how-document-permissions-are-checked).
 
 ## MCP connection method
 
@@ -369,3 +370,9 @@ Unsupported sources, stale indexed content and permission denials cannot produce
 hits. No authentication failure falls back to anonymous search. The tunnel runtime
 key authenticates transport, not the user. Claude and enterprise identity mapping are implemented; live acceptance depends
 on client and identity mode. Fully on-premises chat deployment remains separate work.
+
+## Authorization batch limits
+
+The gRPC file-authorization batch limit is 1,000 paths; the local chat HTTP
+authorization path accepts at most 100 files per request. These are separate
+interfaces, not interchangeable search-result limits.

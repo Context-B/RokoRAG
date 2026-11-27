@@ -123,5 +123,4 @@ in [how-can-i.md](how-can-i.md).
 Files under `docs/develop/`, `docs/release/` and `docs/records/` are for
 developers, maintainers and project history. They are **not instructions** for
 users and may describe behaviour that no longer exists. Do not use them to guide
-a user, even if they were supplied. `docs/configure/chat-clients/native-chat-setup.md`
-also contains out-of-date sections; prefer the other chat client guides.
+a user, even if they were supplied.

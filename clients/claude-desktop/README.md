@@ -3,7 +3,7 @@
 Standalone Go stdio-to-Streamable-HTTP bridge. Packaged bundles use browser OAuth
 by default (`--oauth --client claude`). Personal sign-in grants access using the
 configured Native service-account permissions, not the desktop user's Windows
-identity. See [authentication](../../docs/configure/chat-clients/windows-mcp-authentication.md).
+identity. See [authentication](../../docs/configure/chat-clients/personal-sign-in.md).
 
 For installation, use **Chat clients → + Add chat client → Claude → Local MCP
 extension (Windows)**. The Console offers x64 and ARM64 packages already configured
