@@ -346,6 +346,60 @@ See [Start, stop, restart, reset and uninstall](operate/lifecycle.md). On the
 Linux host, `sudo /opt/rokorag/stop.sh` and `sudo /opt/rokorag/start.sh`; on
 Windows, `stop.ps1` and `start.ps1` in `C:\Program Files\RokoRAG`.
 
+### How can I fix the connection after the Windows host's address changed?
+
+<!-- assistant: task id goal.native-address. Also asked as: "renamed the Windows machine"; "new IP for Native"; "Cannot connect to Native". First confirm Native was not reinstalled; if it was, use goal.native-pair-again. Rule out a stopped Native service and firewall before changing the address. -->
+
+Point the Linux application at the Native host's new name or IP address. The
+pairing is kept; no pairing code is needed.
+
+**Before you start, check:**
+
+1. Native is running on Windows and was not reinstalled.
+2. The Linux host can resolve the new name and reach ports 7444 and 7446.
+3. You can use `sudo` on the Linux host.
+
+**Follow** [Change the Native address](operate/native-pairing.md#change-the-native-address).
+
+**You're done when** the command finishes without "Native maintenance failed"
+and search in a chat client returns results.
+
+**If something goes wrong,** see
+[If setup cannot connect to Native](operate/native-pairing.md#if-setup-cannot-connect-to-native).
+
+### How can I pair Linux with Native again?
+
+<!-- assistant: task id goal.native-pair-again. Also asked as: "replace the pairing"; "reinstalled Native"; "credentials rejected"; "pairing key exposed". Needs both hosts at once: confirm the user can open an administrator PowerShell on Windows and sudo on Linux. Never ask the user to paste the pairing code into the chat. -->
+
+Give the Linux application new Native credentials. Data, watched folders and chat
+settings are kept; chat clients may need to sign in again.
+
+**Before you start, check:**
+
+1. You can use an administrator PowerShell on the Windows Native host and `sudo`
+   on the Linux host at the same time.
+2. The Native service is running.
+
+**Follow** [Pair again](operate/native-pairing.md#pair-again), stages 1 to 3:
+start pairing on Linux, create the code on Windows, then paste it on Linux.
+
+**You're done when** the command finishes without "Native maintenance failed"
+and search in a chat client returns results.
+
+**If something goes wrong,** create a new code and paste it at the prompt. Do
+not delete indexed data or the identity folder.
+
+### How can I disconnect the Linux application from Native?
+
+<!-- assistant: task id goal.native-disconnect. Also asked as: "deregister"; "revoke the pairing". Search stops working until Linux is paired again: say so and get explicit confirmation first. -->
+
+Stop the Linux application using Native at once. Indexed data and Docker volumes
+are kept; reconnecting needs pairing again.
+
+**Follow** [Disconnect the Linux application](operate/native-pairing.md#disconnect-the-linux-application).
+
+**You're done when** you see "Application deregistered."
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.
@@ -362,6 +416,5 @@ These tasks have guides but are not yet written in the form above.
 | Document conversion models, audio transcription, offline installs | [document-conversion.md](configure/models/document-conversion.md) |
 | Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |
 | Add watched folders and schedule indexing | [watched-folders.md](configure/watched-folders.md) |
-| Replace or recover the Native pairing | [native-pairing.md](operate/native-pairing.md) |
 | Check the security audit log | [audit.md](operate/audit.md) |
 | Change a deployment setting | [settings.md](reference/settings.md) |

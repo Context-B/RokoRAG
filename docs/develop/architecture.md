@@ -631,7 +631,7 @@ automatically deleted or converted into production credentials.
 
 An installation paired with the normal Native identity can reuse that pairing.
 An installation paired with the former test identity can explicitly replace its
-pairing through the [local recovery prompt](../operate/pairing-initialization.md#recovering-a-changed-local-native-identity).
+pairing by [pairing again](../operate/native-pairing.md#pair-again).
 This is limited to local Windows development: the protected Native pipe authenticates
 the process, the operator approves the displayed identity change, and Docker verifies
 a new pairing before application rollout. Pending replacement state supports retries;

@@ -145,7 +145,7 @@ changes on restart. The Native Agent repository documents the full contract in
 **Development pairing and deployment are implemented.** After prerequisites pass,
 `scripts/deploy.py install` invokes the Native Agent's runtime-account-or-administrator pipe, exports a
 protected registration package, and coordinates the Docker-side initializer.
-The [pairing initialization guide](../../docs/operate/pairing-initialization.md) describes commands,
+The [Native pairing guide](../../docs/operate/native-pairing.md) describes commands,
 identity storage, retries, and recovery. Windows service installation, native-derived
 `DeploymentSecrets`, certificate renewal, and Native directory/content APIs
 remain separate work. [Watched Folders source management](../../docs/configure/watched-folders.md)
@@ -257,7 +257,7 @@ which may differ from those of the installer.
 
 The registration file carries connection details and narrowly scoped,
 short-lived enrollment information. It must not carry administrator credentials.
-Its format and implemented enrollment sequence are described in [pairing initialization](../../docs/operate/pairing-initialization.md).
+Its format and implemented enrollment sequence are described in [Native trust and enrollment](../../docs/reference/native-protocol/enrollment.md).
 
 ## Intended development workflow on Swarm
 
