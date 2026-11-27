@@ -288,6 +288,64 @@ local connection for Claude Desktop or ChatGPT Desktop on a Windows computer tha
 can reach the server, a Cloudflare tunnel for use from anywhere, or direct HTTPS
 for other MCP clients.
 
+## Run the installation
+
+### How can I set up backups?
+
+<!-- assistant: task id goal.setup-backups. Also asked as: "back up RokoRAG"; "schedule backups"; "backup encryption key"; "age key". Never ask for or accept the age private key; the Console only needs the public key starting age1. -->
+
+Turn on daily encrypted database backups and copy them to independent storage.
+
+**Before you start, check:**
+
+1. The Console **Dashboard** shows a **Backup exports** tile.
+2. You have a trusted computer with the `age` tools, and somewhere secure to keep
+   the private key away from the server and the backups.
+3. You know how finished backups will be copied to independent hardware.
+
+**Follow** [Set up backups](operate/backup-exports.md#set-up-backups), stages 1
+to 5: check storage, create an encryption key, save backup settings, run the first
+backup, then copy it off the server.
+
+**You're done when** a completed backup exists, the Console says it includes
+encrypted TDE recovery material, and a copy is on independent storage.
+
+**What next:** test a restore, preferably on a non-production installation.
+
+### How can I restore a backup?
+
+<!-- assistant: task id goal.restore-backup. Also asked as: "roll back the database"; "recover from a backup"; "restore.sh". Restoring overwrites the database: quote that warning and get explicit confirmation before stage 2. Never ask for the private key; the user enters it into the restore command themselves. -->
+
+Replace this installation's database with a backup. Changes made since the
+backup are lost, and services stop during the restore.
+
+**Before you start, check:**
+
+1. You are on the Linux host with `sudo`, and the installation's settings and
+   Native pairing are intact.
+2. The backup was made by the same RokoRAG release.
+3. You have the backup's age private key.
+4. People know the service will be unavailable.
+
+**Follow** [Restore a backup](operate/restore-backup.md#restore-the-database):
+choose the backup and key, replace the database, then restart Native and run
+Sync.
+
+**You're done when** you can sign in, Sync has completed and search returns
+results.
+
+**If something goes wrong,** see
+[If a restore fails](operate/restore-backup.md#if-a-restore-fails). Do not
+delete the database volume, settings or keys.
+
+### How can I stop, start or restart RokoRAG?
+
+<!-- assistant: answer from the lifecycle page. Reset deletes data: quote its warning and get explicit confirmation before giving the command. -->
+
+See [Start, stop, restart, reset and uninstall](operate/lifecycle.md). On the
+Linux host, `sudo /opt/rokorag/stop.sh` and `sudo /opt/rokorag/start.sh`; on
+Windows, `stop.ps1` and `start.ps1` in `C:\Program Files\RokoRAG`.
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.
@@ -296,7 +354,6 @@ These tasks have guides but are not yet written in the form above.
 
 | Task | Guide |
 | --- | --- |
-| Start, stop, restart, reset or uninstall | [lifecycle.md](operate/lifecycle.md) |
 | HTTPS reference: command line, status, recovery | [https.md](install/https.md) |
 | Administrator sign-in and roles | [administrator-sign-in.md](configure/administrator-sign-in.md) |
 | Citation link settings, browser sessions, link problems | [document-links.md](configure/chat-clients/document-links.md) |
@@ -305,8 +362,6 @@ These tasks have guides but are not yet written in the form above.
 | Document conversion models, audio transcription, offline installs | [document-conversion.md](configure/models/document-conversion.md) |
 | Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |
 | Add watched folders and schedule indexing | [watched-folders.md](configure/watched-folders.md) |
-| Set up backups | [backup-exports.md](operate/backup-exports.md) |
-| Restore a backup | [restore-backup.md](operate/restore-backup.md) |
 | Replace or recover the Native pairing | [native-pairing.md](operate/native-pairing.md) |
 | Check the security audit log | [audit.md](operate/audit.md) |
 | Change a deployment setting | [settings.md](reference/settings.md) |

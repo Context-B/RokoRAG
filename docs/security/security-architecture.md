@@ -136,7 +136,7 @@ available through the runtime gateway.
 Evidence: [TDE initialization](../../server/deployment/swarm/postgres-init-tde.sh),
 [startup guard](../../server/deployment/swarm/postgres-start.sh),
 [encryption-key service](../../win-native/src/RokoRAG.Agent.Transport/EncryptionKeyGrpcService.cs),
-and [key delivery and recovery details](../operate/backup-strategy.md).
+and [key delivery and recovery details](../records/decisions/backup-design.md).
 
 ## Recovery status and external data flows
 
@@ -144,7 +144,7 @@ The selected replacement backup design is encrypted, self-contained full physica
 backups with the required WAL and matching TDE keyring encrypted inside each new
 package. Scheduling, export/status, retention, and in-place database restore are
 implemented; replacement-installation recovery remains deferred. The customer
-retains the age private identity separately. See [backup-strategy.md](../operate/backup-strategy.md).
+retains the age private identity separately. See [Backups](../operate/backup-exports.md).
 Databasus is retired.
 Compatibility tests are evidence of a tested backup mechanism, not complete host-loss
 recovery. Source files remain authoritative, but application and identity state also

@@ -1,4 +1,88 @@
-# Backup export storage and operations
+<!-- doc: id=operate.backup-exports; audience=administrators; applies_to=RokoRAG pre-release; reviewed=2026-11-26 -->
+
+# Backups
+
+RokoRAG can create encrypted full backups of its database every day and write
+them to an export folder on the Linux host. You copy them from there to
+independent storage. Backups are optional. To restore one, see
+[Restore a backup](restore-backup.md).
+
+## Set up backups
+
+Each numbered step is one action, grouped into stages that end with a
+**Checkpoint**.
+
+### Before you start
+
+- The Console **Dashboard** shows a **Backup exports** tile. If not, your account
+  needs the Pipeline administrator role.
+- You have a trusted computer with the `age` tools installed, and secure storage
+  for a private key that is kept away from the server and the backups.
+- You have a plan for copying finished backups to independent hardware. RokoRAG
+  writes them to the export folder only.
+
+### Stage 1: Check storage
+
+1. **Console:** on the Dashboard, select **Backup exports**.
+   - You should see: **1. Backup storage — ready**, with the export folder and
+     local staging folder chosen during server setup.
+   - If it shows **needs attention**: fix the host storage it reports, then run
+     server setup again on the Linux host. To use different folders, answer **y**
+     to "Change saved backup paths?" in server setup.
+
+**Checkpoint:** storage shows **ready**.
+
+### Stage 2: Create an encryption key
+
+2. **Trusted computer:** run `age-keygen -o rokorag-backup-key.txt`.
+   - You should see: a line beginning `Public key: age1`.
+3. **Trusted computer:** store `rokorag-backup-key.txt` securely, away from the
+   server and the backups. It holds the private key that decrypts every backup;
+   without it no backup can be restored. Never paste it into the Console or a
+   chat.
+
+**Checkpoint:** you have the public key (starting `age1`) and the private key
+file is stored safely.
+
+### Stage 3: Save backup settings
+
+4. **Console:** under **2. Encryption key**, paste the public key into **Backup
+   encryption public key**.
+5. **Console:** under **3. Schedule and retention**, check **Run a backup
+   automatically every day** for daily backups, set **Daily start time (UTC, not
+   your local time)**, and choose how long to keep completed backups.
+6. **Console:** check **Apply retention; I understand the separate key and
+   off-host copy requirements**, then select **Save backup settings**.
+
+**Checkpoint:** the status heading reads **Scheduled backups are on** (or
+**Settings saved — scheduled backups are off** for manual backups only).
+
+### Stage 4: Run the first backup
+
+7. **Console:** under **Run a backup**, select **Back up now**.
+   - You should see: progress update every few seconds, then **Backup completed
+     successfully** with the exported file's path.
+   - If it shows **Backup failed**: read the message; storage and capacity
+     problems are reported there and under **1. Backup storage**.
+
+**Checkpoint:** **Latest completed export** shows the new backup, and the page
+says it includes encrypted TDE recovery material.
+
+### Stage 5: Copy backups off the server and set up alerts
+
+8. **Your copy job:** copy only completed `*.tar.age` files from the export folder
+   to independent storage, and check each copy by checksum before relying on it.
+   See [Copying backups off the host](#copying-backups-off-the-host-and-email-alerts).
+9. **Console (optional):** open **4. Email alerts**, enter your mail server
+   details, select **Save email settings**, then **Send test email**.
+
+**Checkpoint:** a backup copy exists on independent storage, and, if configured,
+the test email arrived.
+
+Test a restore before you rely on backups, on a non-production installation if
+possible.
+
+## How backups work
 
 Backups are optional for every installation. Setup provisions storage and Docker
 bind mounts; the Console enables/disables backups and manages encryption,
@@ -156,7 +240,7 @@ age/count expiration. The newest completed destination package and the pending
 local package are preserved. Only recognized files for the current installation
 UUID are eligible; unrelated files, links and previous installations are retained.
 
-## Email and customer sweep responsibilities
+## Copying backups off the host, and email alerts
 
 Configure SMTP sender, recipients and validated TLS in the Console, then send a
 test email. Email is optional; its absence is visible. Storage, backup, transfer,

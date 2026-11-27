@@ -1,111 +1,121 @@
-# Restore the existing database
+<!-- doc: id=operate.restore-backup; audience=administrators; applies_to=RokoRAG pre-release; reviewed=2026-11-26 -->
 
-New backups include `recovery/tde.keyring.age`, containing the matching TDE
-keyring encrypted with the same age public key as the database package. Keep
-the age private key separately: it decrypts both layers. The extra encryption
-keeps the raw keyring out of plaintext packaging and restore staging files.
-The authenticated manifest records the recovery format, keyring checksum,
-installation identity, PostgreSQL image/version, and recovery instructions.
+# Restore a backup
 
-Backups created before this feature require their separately retained original
-TDE keyring. Copy and retain each new `.tar.age` file as a unit; no companion
-key file or new passphrase is required. New backups fail if Native and the live
-PostgreSQL keyring disagree or the keyring changes during database backup.
+Restoring replaces the installation's database with a backup, in place. Changes
+made since the backup are lost. Application services stop during the restore.
 
-This preserves recovery material, not a replacement-installation workflow.
-The current restore still requires the original settings, Native pairing and
-Native key access; it does not overwrite Native's key with the packaged key.
-Isolated acceptance tests prove database recovery using only a new backup and
-its age private key. Complete host-loss recovery remains unsupported.
+This restores the database of the **same installation**: it needs the original
+settings, Native pairing and Native's database key. Rebuilding an installation
+after losing the Linux host is not supported yet.
 
-If the database restored but final startup checks failed, run
-`./restore.sh --recheck`. It checks the recorded installation, image and volume,
-then asks permission to verify the existing database and restart services. It
-does not decrypt a backup or replace database files. For unattended use, add
-`--yes`; no age private key is needed. Original Native TDE access is still required.
-A running verifier or mismatched record blocks recheck. Older failed records
-are supported. Success marks the record completed; failure retains the phase and
-error and attempts to leave services stopped. One-time migration/setup jobs remain
-stopped and are excluded from persistent-service readiness checks.
+## Restore the database
 
-Run `./restore.sh` from a release directory, or `/opt/rokorag/restore.sh` on an
-installed host, for a guided walkthrough. It lists backups from the configured
-export folder and offers a custom path, a private workspace, and either a key
-file or hidden private-key paste. Enter `q` at selection prompts to cancel.
-Use `./restore.sh --help` for all flags and examples; help needs no sudo or
-installation configuration.
+Each numbered step is one action, grouped into stages that end with a
+**Checkpoint**.
 
-Terminal input errors can be retried without restarting the walkthrough. A bad
-filename or key-file path repeats that prompt; invalid keys allow another attempt
-or switching input method. If decryption fails, choose another key, another backup,
-or cancel. The selected workspace is retained. Enter `q` or `cancel`, including
-at hidden key input, or press Ctrl+C to cancel. No services stop during these
-retries. Storage/capacity, compatibility and Native failures are not treated as
-bad keys. Unattended runs fail immediately rather than prompting or retrying.
+### Before you start
 
-For unattended restore, supply all inputs and explicit overwrite authorization:
+- You are on the Linux host, with `sudo`, and the installation's settings and
+  Native pairing are intact. Do not factory-reset the installation or delete its
+  settings or keys first.
+- The backup file (`backup-<installation>-<time>-<job>.tar.age`) is in the export
+  folder or another path on the host, and it was made by the same RokoRAG release.
+- You have the backup's age private key file, or its `AGE-SECRET-KEY-…` line.
+- A local ext4 or XFS folder has room for the decrypted backup and the restored
+  database, plus 10 GiB.
+- People know the service will be unavailable during the restore.
+
+### Stage 1: Choose the backup and key
+
+1. **Linux host:** run `sudo /opt/rokorag/restore.sh`.
+   - You should see: "Restore replaces the existing database and temporarily
+     stops application services."
+2. At **Private restore workspace**, press Enter for the suggested folder, or
+   enter another local folder.
+3. At **Backup number, p, or q**, enter the number of the backup to restore, or
+   **p** to type a file path.
+4. At **Private key: 1 = read a key file, 2 = paste the key, q = cancel**, choose
+   **1** and give the key file's path, or **2** and paste only the
+   `AGE-SECRET-KEY-…` line (input is hidden).
+   - If decryption fails, choose **1** to try another key, **2** to choose another
+     backup, or **q** to cancel. Nothing has stopped yet.
+
+**Checkpoint:** the restore shows the database volume and the chosen backup and
+asks you to confirm. Nothing has changed so far.
+
+### Stage 2: Replace the database
+
+5. Type `restore <stack>` exactly as shown (normally `restore rokorag`) and press
+   Enter. This overwrites the existing database.
+   - You should see: services stop, the backup restored and checked in a
+     temporary container, then services started again.
+   - If it fails: the application stays stopped and the database may already be
+     replaced. Do not delete the database volume, settings or keys. See
+     [If a restore fails](#if-a-restore-fails).
+
+**Checkpoint:** the restore reports success and services are running again.
+
+### Stage 3: Bring everything back in step
+
+6. **Windows Native host:** restart the **RokoRAGNativeAgent** service, for
+   example with `C:\Program Files\RokoRAG\restart.ps1` in PowerShell opened with
+   **Run as administrator**. Closing a Native window is not enough.
+7. **Console:** sign in, then run **Sync** on each watched folder (or wait for the
+   next scheduled Sync). Files changed since the backup appear in search results
+   only after Sync.
+8. **Chat client:** search for a document you know, to confirm search works.
+
+**Checkpoint:** you can sign in, Sync completes, and search returns results.
+
+## If a restore fails
+
+The application is left stopped, and there is no automatic rollback: the database
+may already have been replaced. The stopped verification container and
+`restore.json` beside the installation state hold diagnostics; decrypted
+temporary files are removed. A failed record blocks another automatic attempt
+until you have reviewed it and explicitly archived it.
+
+If the database was restored but the final startup checks failed, run
+`sudo /opt/rokorag/restore.sh --recheck`. It checks the recorded installation,
+image and volume, then asks you to type `recheck <stack>` before verifying the
+database and restarting services. It does not decrypt a backup or replace
+files, and needs no private key; Native's database key is still required. Add
+`--yes` for unattended use. A running verifier or a mismatched record blocks it.
+
+## Unattended restore
+
+Supply every input and explicit overwrite authorization:
 
 ```bash
-sudo ./restore.sh --package /backups/backup.tar.age \
-  --staging /var/lib/rokorag-restore/rokorag \
-  --identity-file /secure/backup-key.txt --yes
+sudo /opt/rokorag/restore.sh --package /backups/backup.tar.age --staging /var/lib/rokorag-restore/rokorag --identity-file /secure/backup-key.txt --yes
 ```
 
-`--identity-file` reads a standard age-keygen file (comments plus exactly one
-private identity). Its path is visible; the secret is never printed. `--yes`
-skips only overwrite confirmation, not validation. Without a terminal, missing
-inputs fail rather than prompting. The original Python command below supports
-the same flags. Existing workspace permissions are validated, never changed;
-a missing workspace is created privately on suitable local storage.
+`--identity-file` reads a standard `age-keygen` file. Its path is visible but the
+key is never printed. `--yes` skips only the overwrite confirmation, not any
+validation. Without a terminal, missing inputs fail instead of prompting.
+`restore.sh --help` lists all options and needs no `sudo`.
 
-Restore decrypts and validates the backup in a private staging directory, then
-replaces the database in the existing PostgreSQL Docker volume. There is no new
-data volume and no activation step. Changes made since the backup are lost.
+## Backups made by older releases
 
-Run from the release directory on the Linux Docker host with the original
-settings, deployment state, Native pairing credentials, and access to the
-original TDE key. Use the same PostgreSQL image/release as the backup. Do not
-factory-reset the installation or delete its settings or keys.
+Backups now contain `recovery/tde.keyring.age`: the matching database encryption
+keyring, encrypted with the same age key as the backup. Backups made before this
+feature need their separately retained original keyring. Keep each `.tar.age`
+file as one unit; it needs no companion key file or passphrase.
 
-Use a dedicated local ext4/XFS staging directory owned by root with mode 0700.
-Provide capacity for decrypted staging and the restored database with a 10 GiB
-reserve. Enter the age private key at the hidden prompt, never in command-line
-arguments. Paste only its AGE-SECRET-KEY-... line.
+## How restore works
 
-```bash
-sudo .venv/bin/python -m scripts.restore_backup restore \
-  --package /path/to/backup.tar.age --staging /path/to/private-restore-staging
-```
+Restore decrypts the backup into the private workspace and validates the
+archive, versions and capacity, and retrieves the database key from Native, all
+before stopping anything. After you confirm, it records each service's replica
+count, scales the application down, and replaces only the PostgreSQL data
+directory in the existing volume. A temporary container checks database recovery,
+key access, encrypted table reads and vector queries. On success PostgreSQL starts,
+encryption is verified, and services return to their previous replica counts.
+Services that were stopped before stay stopped. Do not let other tools restart
+services during a restore.
 
-Use --config for a nondefault original settings path. Before stopping services
-or replacing data, the command decrypts and verifies the package, validates the
-archive and version, checks capacity, and retrieves the TDE key from Native.
-It displays the database volume and backup and requires typing `restore <stack>`.
-
-After confirmation it records service replica counts, scales the stack down,
-and waits for containers to stop. It replaces only the PostgreSQL data directory
-in the existing volume. An isolated temporary container checks database recovery,
-TDE key access, encrypted table reads and vector queries; empty vector tables
-are allowed. On success it stops the verifier, starts PostgreSQL, verifies TDE,
-and restores the previous service replica counts. Services previously stopped
-stay stopped. External orchestration must not restart services during restore.
-
-On failure the application is left stopped. The existing database may already
-have been replaced: there is no automatic rollback. The stopped verification
-container and restore.json beside installation state provide diagnostics.
-Decrypted temporary staging is removed. Review a failed record before explicitly
-archiving it and retrying; a failed record blocks another automatic attempt.
-Do not delete the database volume, original deployment state, or TDE keys.
-
-This restores PostgreSQL, not source documents, deployment configuration or
-external services. It requires retained Native pairing; complete host-loss
-recovery is not included. Validate login and application retrieval after restore.
-
-After a successful restore or recheck, restart the Windows Native Agent service
-so it loads the restored configuration. Closing and reopening the Native window
-alone is not sufficient.
-
-After restarting the Windows Native Agent service, run Sync to reconcile the
-restored database with your current source files, or wait for the next scheduled
-Sync if configured. Files changed since the backup may not be reflected in
-search results until Sync finishes.
+Restore covers the PostgreSQL database only: not source documents, deployment
+configuration or other services. The restore uses the key held by Native; it does
+not overwrite Native's key with the copy inside the backup. Isolated tests prove
+that a new backup and its age private key are enough to recover the database.
