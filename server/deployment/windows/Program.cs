@@ -10,8 +10,9 @@ try
 {
     var path = Path.GetFullPath(args[2]);
 
-    string release = Path.GetFullPath(args.Length == 5 ? args[4] : Path.GetDirectoryName(path)!);
-    DirectoryInfo? source = new(Environment.CurrentDirectory);
+    var installed = PackageLayout.InstalledSource;
+    string release = Path.GetFullPath(args.Length == 5 ? args[4] : installed ?? Path.GetDirectoryName(path)!);
+    DirectoryInfo? source = new(installed ?? Environment.CurrentDirectory);
     while (source != null && !File.Exists(Path.Combine(source.FullName, "scripts", "deployment", "windows_plan.py")))
     {
         if (File.Exists(Path.Combine(source.FullName, "server", "scripts", "deployment", "windows_plan.py")))

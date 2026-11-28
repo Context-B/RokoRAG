@@ -1,0 +1,75 @@
+# Build the Windows evaluation installer
+
+The signed setup bundle installs matching Windows Native and RokoRAG application
+packages. Its native launcher installs any missing .NET runtimes, then opens the
+WPF wizard in the evaluator's Windows session. The wizard uses the existing WSL
+deployer and asks for Windows elevation when preparing the machine or Native.
+
+## Build inputs
+
+- Build and extract the coordinated, digest-pinned registry release. Use the
+  Native and Linux application artifacts from the same build. Use the signed
+  Native artifact for a customer bundle.
+- Use PowerShell 7.4 or newer. Install the .NET 10 SDK, uv, and WiX 6.0.2. Add
+  `WixToolset.BootstrapperApplications.wixext/6.0.2` and
+  `WixToolset.Netfx.wixext/6.0.2` with `wix extension add -g`.
+- Get the Windows x64 embeddable Python 3.13 ZIP and its published SHA-256 from
+  [Python.org](https://www.python.org/downloads/windows/). The builder installs
+  the helper's dependencies from the release lockfile with hash verification.
+- Configure [Artifact Signing](../../build/README.md) for the Windows build.
+
+Copy [windows-installer.example.json](../../build/windows-installer.example.json)
+to `server/build/windows-installer.local.json` and set your release paths, Python
+checksum, installer version, and WiX path. Relative input paths are resolved from
+the configuration file. From the worktree root, rebuild with:
+
+```powershell
+.\server\build\build-windows-installer.ps1
+```
+
+The builder verifies the Microsoft .NET installers against release metadata and
+their Authenticode signatures. Burn downloads the verified bytes when needed.
+Open `server/build/dist/RokoRAG-Setup.exe` after a successful build. Each
+successful rebuild replaces that file. The script prints the installer version
+and full path. If the installer is running, close it before publishing a new copy.
+Use `-UnsignedForTesting` for the separate `RokoRAG-Setup-unsigned-test.exe`.
+Release automation can pass the build inputs explicitly and choose an output
+folder with `-OutputDirectory`.
+
+Open the bundle from File Explorer. Choose **Install** to set up the launcher,
+then **Launch** to start the wizard. A direct launch from the source tree does
+not have the release files the wizard needs.
+
+Bundles built against the local development registry need access to that
+registry at the address recorded in the release. The deployer verifies the
+bundled registry certificate and trusts it for that endpoint within the WSL
+session. Use a registry reachable by the evaluator's PC for customer builds.
+
+For a coordinated Windows update, set `UpgradeFrom` to the previous installer
+version and `UpgradeFromManifest` to its application release manifest. Pass
+these as parameters when supplying build inputs explicitly.
+Use the manifest from the qualified wizard build. Setup stages the incoming payload in Programs and
+keeps a separate copy of the active payload so the running application can
+finish while the installer performs preflight checks.
+
+Open the newer bundle, select **Install**, then **Launch**. In the wizard,
+choose **Update RokoRAG** when the old release is ready. If the PC restarts
+during the update, reopen Setup and choose **Resume update**. Application
+recovery files remain in the setup and WSL storage locations. Machine-wide
+Native recovery files remain under `%ProgramFiles%\RokoRAG\Native-Recovery`.
+Keep them on the workstation while qualifying the update.
+
+## Evaluation checks
+
+Use a clean Windows 11 x64 environment with virtualization. Begin with a standard
+Windows account and approve elevation with a different administrator account.
+Exercise a missing prerequisite and reboot, then sign in again as the original
+evaluator. Verify that setup resumes, the chosen hostname or IPv4 address opens
+the Console without a warning, and Setup and Control can close while RokoRAG
+keeps running.
+
+Run Start, Stop, and opt-in startup at sign-in. Repair a stopped Native service,
+decline a certificate trust prompt, and decline a conflicting pairing. Verify
+that the existing installation stays usable after each retry. Complete the
+[installer acceptance checks](../../../docs/records/windows-installer-requirements.md#acceptance-checks)
+before marking the installer ready for customer evaluation.

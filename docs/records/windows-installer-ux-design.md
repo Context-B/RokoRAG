@@ -954,10 +954,21 @@ What would you like to do?
   and Repair stays available.
 - **Knows it worked:** the status list. A component that is only stopped also
   offers **Start RokoRAG** inline, since starting is not a repair.
-- A different release in the installer than on the PC shows: "This installer is
-  for RokoRAG <x.y.z>. Version <a.b.c> is installed. Updating isn't available
-  in this evaluation release." Only **Repair with the installed version** (if the
-  installer can) and **Close** are offered.
+- A qualified newer release adds **Update RokoRAG** and shows both versions.
+  Before the update, explain downtime and the local recovery copy. An
+  unsupported source release keeps its existing controls and shows which
+  installer can update it.
+- During first-run setup with an existing managed Native service, ask before
+  replacing its binaries and restarting it. Explain that its Windows service
+  account, identity, and keys are kept. Show any later pairing decision on its
+  own prompt.
+
+During an update, show progress for preflight, the recovery copy, Native, the
+database migration, application checks, and reopening the Console. On failure,
+stop the activity indicator and retain the error when diagnostics are saved.
+When interrupted, **Resume update** either completes the committed release or
+recovers the previous release. Show a recovery error and retain the copies if
+recovery requires attention.
 
 ### M2. Repairing
 

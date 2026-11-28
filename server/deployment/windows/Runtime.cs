@@ -6,7 +6,7 @@ using Microsoft.WSL.Containers;
 namespace RokoRAG.Deploy;
 
 internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
-    JsonObject stack, string stateDirectory, Func<string, string?, string> helper)
+    JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null)
 {
     readonly string owner = profile.Name;
     readonly JsonObject services = stack["services"]!.AsObject();
@@ -82,9 +82,11 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         commands.Wsl(args.ToArray());
     }
 
-    public void Apply()
+    public void Apply(Action<string>? progress = null)
     {
-        ApplyDatabase();
+        progress?.Invoke("database");
+        ApplyDatabase(progress);
+        progress?.Invoke("services");
         ReconcileReplicaCounts();
         VerifyPrivateNetwork();
         // The default Docling CPU pipeline needs its verified OCR weights before workers accept jobs.
@@ -93,10 +95,58 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             "-c", "from shared.docling_models import prepare; prepare('rapidocr-latin')");
         foreach (string service in ServiceOrder.Where(services.ContainsKey))
         {
+            if (maintenancePort.HasValue && service is "mcp-claude" or "mcp-tunnel-manager") continue;
             RunService(service);
             // Realm discovery must succeed before the OIDC proxies can become healthy.
-            if (service == "keycloak") helper("administrator", null);
+            if (service == "keycloak")
+            {
+                progress?.Invoke("administrator");
+                helper("administrator", null);
+                progress?.Invoke("services");
+            }
             if (service == "console") helper("verify-gateway", null);
+        }
+    }
+
+    internal void PublishIngress()
+    {
+        maintenancePort = null;
+        RunService("traefik");
+        foreach (string name in new[] { "mcp-claude", "mcp-tunnel-manager" }.Where(services.ContainsKey))
+            RunService(name);
+    }
+
+    internal void StopAndQuiesce()
+    {
+        Stop();
+        // The next WSL owner may use maintenance mode or a newer database
+        // schema. Do not leave old service containers eligible for auto-start.
+        string listing = commands.Wsl("container", "list", "--all", "--format", "json");
+        foreach (var line in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var entry = JsonNode.Parse(line)!;
+            var name = (string?)(entry["Name"] ?? entry["Names"]);
+            if (name == null || !name.StartsWith(owner + "-", StringComparison.Ordinal)) continue;
+            var spec = commands.Inspect("container", name);
+            if ((string?)spec?["Config"]?["Labels"]?["rokorag.installation"] == owner)
+                RemoveOwned(name, spec!);
+        }
+    }
+
+    public void Stop()
+    {
+        // Stop callers first and PostgreSQL last, including any configured replicas.
+        foreach (string service in ServiceOrder.Reverse().Append("postgres").Where(services.ContainsKey))
+        {
+            int replicas = (int?)services[service]!["deploy"]?["replicas"] ?? 1;
+            for (int replica = replicas; replica >= 1; replica--)
+            {
+                string name = ReplicaName(service, replica);
+                var found = commands.Inspect("container", name);
+                if ((string?)found?["Config"]?["Labels"]?["rokorag.installation"] == owner &&
+                    (bool?)found?["State"]?["Running"] == true)
+                    commands.Wsl("container", "stop", "--time", "15", name);
+            }
         }
     }
 
@@ -161,7 +211,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     string ReplicaName(string service, int replica) => Name(service) + (replica == 1 ? "" : $"-{replica}");
 
-    internal void ApplyDatabase()
+    internal void ApplyDatabase(Action<string>? progress = null)
     {
         var databaseVolume = Volume("postgres_data");
         var ledgerPath = Path.Combine(stateDirectory, "runtime.json");
@@ -169,7 +219,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         void Save() => Installation.Write(ledgerPath, ledger.ToJsonString());
         var job = services["one-time-db-migrate"]!;
         string migration = Fingerprint(job);
-        if (ledger["migration"] != null && (string?)ledger["migration"] != migration)
+        if (!maintenancePort.HasValue && ledger["migration"] != null && (string?)ledger["migration"] != migration)
             throw new InvalidOperationException("Release upgrades require backup and migration support. The installed database has been preserved.");
         var recordedVolume = commands.Inspect("volume", databaseVolume);
         bool hasVolume = recordedVolume != null;
@@ -205,6 +255,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         VerifyDatabase();
         if ((string?)ledger["migration"] != migration)
         {
+            progress?.Invoke("migration");
             string name = Name("one-time-db-migrate");
             var previous = commands.Inspect("container", name);
             if (previous != null && (string?)previous["State"]?["Status"] == "exited" &&
@@ -305,6 +356,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     {
         string hash = Fingerprint(spec);
         if (DirectHealthCommand(spec) != null) hash += "-direct-health";
+        if (maintenancePort.HasValue && service == "traefik") hash += $"-loopback-{maintenancePort}";
         var current = commands.Inspect("container", name);
         if (current != null)
         {
@@ -344,8 +396,15 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         foreach (var port in spec["ports"]?.AsArray() ?? [])
         {
             // Model replicas are addressed by service DNS; only the first gets a debug port.
-            if (name == Name(service))
-                args.AddRange(["-p", $"{(service == "traefik" ? "0.0.0.0" : "127.0.0.1")}:{port!["published"]}:{port["target"]}/{port["protocol"]}"]);
+            if (name != Name(service)) continue;
+            int published = (int)port!["published"]!;
+            if (service == "traefik" && maintenancePort.HasValue)
+            {
+                if (published != profile.HttpsPort) continue;
+                published = maintenancePort.Value;
+            }
+            var bind = service == "traefik" && !maintenancePort.HasValue ? "0.0.0.0" : "127.0.0.1";
+            args.AddRange(["-p", $"{bind}:{published}:{port["target"]}/{port["protocol"]}"]);
         }
         foreach (var m in spec["volumes"]?.AsArray() ?? [])
         {

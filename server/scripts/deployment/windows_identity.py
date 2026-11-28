@@ -67,7 +67,7 @@ def reconcile_claude(config, state):
     return status
 
 
-def initialize(config, state, stack):
+def initialize(config, state, stack, administrator=None):
     """Prepare the realm, verify a resumable maintenance client and guide first sign-in."""
     console = stack['services']['console']
     path = state / 'identity-maintenance/state.json'
@@ -121,4 +121,16 @@ def initialize(config, state, stack):
         saved['active'] = saved.pop('pending')
         atomic_write(path, json.dumps(saved))
     job('policy', credential=saved['active'])
-    configure_administrator(config, lambda action, values: job(action, values, saved['active']))
+    if administrator is None:
+        configure_administrator(config, lambda action, values: job(action, values, saved['active']))
+        return
+    current = job('status', credential=saved['active'])
+    if current['status'] in ('complete', 'awaiting_login_verification'):
+        return
+    if current['status'] != 'required' or current.get('identity_mode') not in (None, 'local'):
+        raise ValueError('Existing identity setup requires manual recovery. Setup will preserve its accounts.')
+    values = {key: administrator.get(key) for key in ('username', 'email', 'password')}
+    if not all(isinstance(value, str) and value for value in values.values()):
+        raise ValueError('Enter the initial administrator details in Windows Setup.')
+    if job('create', values, saved['active'])['status'] not in ('complete', 'awaiting_login_verification'):
+        raise ValueError('Could not verify the initial administrator account.')

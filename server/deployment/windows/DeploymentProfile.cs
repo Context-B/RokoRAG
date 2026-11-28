@@ -74,12 +74,22 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var claude = Ask("Enable Claude through Cloudflare (yes/no)", "no").ToLowerInvariant();
         if (claude is not ("yes" or "no"))
             throw new InvalidDataException("Enter yes or no for Claude through Cloudflare.");
+        Create(destination, profile, source, name, host, port, storage, memory, null, claude == "yes");
+        Console.WriteLine($"Saved CPU deployment profile to {destination}.");
+    }
+
+    internal static void Create(string destination, JsonObject profile, string source, string name,
+        string host, int port, string storage, uint memory, uint? cpus, bool claude)
+    {
+        if ((int?)profile["version"] != 1)
+            throw new InvalidDataException("Choose the deployment JSON produced by Linux setup as the starting profile.");
         foreach (var key in new[] { "$schema", "_instructions", "docker_context", "wsl_distribution", "wsl_runtime_sid", "backup_storage" })
             profile.Remove(key);
         profile["stack"] = name;
         profile["version"] = 2;
         profile["runtime"] = "wsl-containers";
         profile["wsl_containers"] = new JsonObject { ["memory_mb"] = memory, ["storage_path"] = storage };
+        if (cpus.HasValue) profile["wsl_containers"]!["cpu_count"] = cpus.Value;
         profile["ingress"] = new JsonObject
         {
             ["version"] = 1,
@@ -95,15 +105,14 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         settings["STACK_NAME"] = name;
         settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
         foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED", "DOCLING_AUDIO_ENABLED" }) settings[key] = "false";
-        foreach (string key in new[] { "MCP_ENABLED", "MCP_CLAUDE_ENABLED" }) settings[key] = claude == "yes" ? "true" : "false";
-        if (claude == "yes") settings["MCP_IDENTITY_MODE"] = "native_single_user";
+        foreach (string key in new[] { "MCP_ENABLED", "MCP_CLAUDE_ENABLED" }) settings[key] = claude ? "true" : "false";
+        if (claude) settings["MCP_IDENTITY_MODE"] = "native_single_user";
         foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] = "";
-        string normalized = Commands.Run(Path.Combine(source, ".venv", "Scripts", "python.exe"),
+        string normalized = Commands.Run(PackageLayout.Python(source),
             ["-m", "scripts.deployment.windows_plan", "normalize", destination], source, profile.ToJsonString());
         profile = JsonNode.Parse(normalized)!.AsObject();
         Validate(profile);
         using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         System.Text.Json.JsonSerializer.Serialize(file, profile, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-        Console.WriteLine($"Saved CPU deployment profile to {destination}.");
     }
 }

@@ -12,6 +12,7 @@ internal sealed class Commands(string session)
         var start = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
+            CreateNoWindow = !interactive,
             WorkingDirectory = directory ?? Environment.CurrentDirectory,
             RedirectStandardOutput = !interactive,
             RedirectStandardError = !interactive,
@@ -35,6 +36,8 @@ internal sealed class Commands(string session)
     }
 
     public string Wsl(params string[] args) => Run("wslc", ["--session", session, .. args]);
+    public string WslWithInput(string input, params string[] args) =>
+        Run("wslc", ["--session", session, .. args], input: input);
 
     public JsonObject? Inspect(string kind, string name)
     {

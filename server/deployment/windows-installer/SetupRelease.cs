@@ -1,0 +1,130 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RokoRAG.Deploy;
+
+namespace RokoRAG.Setup;
+
+// The MSI stages incoming files in Programs. Running hosts and rollback use
+// protected copies outside the MSI directory, so a later MSI can be installed
+// while the active release continues serving requests.
+internal sealed record SetupRelease(string Id, string Version, string Artifact)
+{
+    static string ActivePath => Path.Combine(SetupInstallation.Root, "active-release.json");
+    static string Releases => Path.Combine(SetupInstallation.Root, "releases");
+    internal string DirectoryPath => Path.Combine(Releases, Id);
+    internal string Payload => Path.Combine(DirectoryPath, "payload");
+    internal string Executable => Path.Combine(DirectoryPath, "RokoRAG.Setup.exe");
+
+    internal static SetupRelease Incoming => ReadFiles(AppContext.BaseDirectory);
+    internal static SetupRelease? Active => File.Exists(ActivePath)
+        ? JsonSerializer.Deserialize<SetupRelease>(File.ReadAllText(ActivePath)) ?? throw new InvalidDataException("The active release record is invalid.")
+        : null;
+
+    static SetupRelease ReadFiles(string directory)
+    {
+        var metadata = SetupInstallation.Requirements(directory);
+        if (!System.Version.TryParse(metadata.InstallerVersion, out _))
+            throw new InvalidDataException("This setup package does not identify its release.");
+        var manifest = Path.Combine(directory, "payload", "release-manifest.json");
+        using var stream = File.OpenRead(manifest);
+        var hash = Convert.ToHexString(SHA256.HashData(stream));
+        var artifact = (string?)JsonNode.Parse(File.ReadAllText(manifest))?["version"]
+            ?? throw new InvalidDataException("The application release identity is missing.");
+        return new(hash + "-" + metadata.InstallerVersion, metadata.InstallerVersion!, artifact);
+    }
+
+    internal SetupRelease Stage()
+    {
+        Installation.EnsurePrivateState(SetupInstallation.Root);
+        Installation.EnsurePrivateState(Releases);
+        if (Directory.Exists(DirectoryPath))
+        {
+            Verify();
+            return this;
+        }
+
+        // An interrupted copy has no published release path and cannot be started.
+        var staging = Path.Combine(Releases, "incoming-" + Guid.NewGuid().ToString("N"));
+        RecoveryFiles.CopyTree(AppContext.BaseDirectory, staging);
+        VerifyAt(staging);
+        Directory.Move(staging, DirectoryPath);
+        return this;
+    }
+
+    internal void Verify() => VerifyAt(DirectoryPath);
+
+    void VerifyAt(string directory)
+    {
+        if (Id.Length > 90 || Id.Any(c => !char.IsAsciiHexDigit(c) && c != '-' && c != '.')
+            || ReadFiles(directory) != this || !File.Exists(Path.Combine(directory, "RokoRAG.Setup.exe")))
+            throw new InvalidDataException("The locally staged version is incomplete or has changed.");
+        string payload = Path.Combine(directory, "payload");
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(payload, "release-manifest.json")))!.AsObject();
+        Installation.VerifyReleaseFiles(payload, manifest);
+    }
+
+    internal void Activate()
+    {
+        Verify();
+        Installation.Write(ActivePath, JsonSerializer.Serialize(this));
+    }
+}
+
+internal static class RecoveryFiles
+{
+    internal static IEnumerable<FileInfo> Files(DirectoryInfo directory)
+    {
+        AssertLocal(directory);
+        foreach (var entry in directory.EnumerateFileSystemInfos())
+        {
+            AssertLocal(entry);
+            if (entry is DirectoryInfo child)
+            {
+                foreach (var file in Files(child)) yield return file;
+            }
+            else if (entry is FileInfo file) yield return file;
+        }
+    }
+
+    static void AssertLocal(FileSystemInfo entry)
+    {
+        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Setup recovery does not support linked files or folders.");
+    }
+
+    // The root ACL protects the ciphertext, TLS keys, and deployment credentials.
+    internal static void CopyTree(string from, string to)
+    {
+        var source = new DirectoryInfo(from);
+        AssertLocal(source);
+        Installation.EnsurePrivateState(to);
+        foreach (var entry in source.EnumerateFileSystemInfos())
+        {
+            AssertLocal(entry);
+            var target = Path.Combine(to, entry.Name);
+            if (entry is DirectoryInfo) CopyTree(entry.FullName, target);
+            else
+            {
+                File.Copy(entry.FullName, target);
+                using var original = File.OpenRead(entry.FullName);
+                using var copy = File.OpenRead(target);
+                if (!SHA256.HashData(original).AsSpan().SequenceEqual(SHA256.HashData(copy)))
+                    throw new IOException($"Recovery copy failed verification for {entry.Name}.");
+            }
+        }
+    }
+
+    internal static void RestoreTree(string snapshot, string live)
+    {
+        var staged = live + ".restore-" + Guid.NewGuid().ToString("N");
+        CopyTree(snapshot, staged);
+        if (Directory.Exists(live))
+        {
+            AssertLocal(new DirectoryInfo(live));
+            Directory.Move(live, live + ".failed-" + Guid.NewGuid().ToString("N"));
+        }
+        Directory.Move(staged, live);
+    }
+}

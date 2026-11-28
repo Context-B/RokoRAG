@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="RokoRAG.Setup" />
     <PackageReference Include="Microsoft.WSL.Containers" Version="3.0.5" />
     <PackageReference Include="JsonSchema.Net" Version="7.3.4" />
     <Content Include="../swarm/development.schema.json" Link="deployment.schema.json" CopyToOutputDirectory="PreserveNewest" />

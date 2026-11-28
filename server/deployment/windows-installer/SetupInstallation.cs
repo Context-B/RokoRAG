@@ -1,0 +1,375 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.Http;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Win32;
+using RokoRAG.Deploy;
+
+namespace RokoRAG.Setup;
+
+internal static class SetupInstallation
+{
+    internal const string Name = "rokorag";
+    internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "setup");
+    internal static string ProfilePath => Path.Combine(Root, "deployment.json");
+    internal static string StatePath => Path.Combine(Root, "status.json");
+    internal static string CompletedPath => Path.Combine(Root, "ready");
+    internal static string ResumePath => Path.Combine(Root, "resume.json");
+    internal static string Source => PackageLayout.InstalledSource ?? throw new InvalidOperationException("Open the installed copy of RokoRAG Setup.");
+    internal static string DefaultStorage => Path.Combine(Path.GetDirectoryName(Root)!, "wsl");
+    static string Exe => Environment.ProcessPath!;
+    static string StatusEvent => $@"Local\RokoRAG.{CurrentSid}.setup-Wsl-owner";
+    static string PublishEvent => StatusEvent + ".publish";
+    static string StableExe => Path.Combine(Path.GetDirectoryName(Root)!, "Programs", "RokoRAG.Setup.exe");
+    static string CurrentSid { get { using var user = WindowsIdentity.GetCurrent(); return user.User!.Value; } }
+    internal static string Account { get { using var user = WindowsIdentity.GetCurrent(); return user.Name; } }
+    internal static bool HasNative => NativeServiceAccount != null;
+    internal static string? NativeServiceAccount => (string?)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent", "ObjectName", null);
+
+    internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount);
+    internal sealed record Status(string Stage, string? Error = null);
+    internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
+        string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
+
+    internal static ReleaseRequirements Requirements(string directory) =>
+        JsonSerializer.Deserialize<ReleaseRequirements>(File.ReadAllText(Path.Combine(directory, "installer-manifest.json")))
+            ?? throw new InvalidDataException("The installer runtime requirements are missing.");
+
+    internal static Version WslMinimum()
+    {
+        return Version.Parse(Requirements(AppContext.BaseDirectory).WslMinimumVersion);
+    }
+
+    internal static Installation Open(string? payload = null)
+    {
+        var profile = DeploymentProfile.Read(ProfilePath);
+        var selected = payload ?? Source;
+        return new Installation(profile, ProfilePath, selected, selected);
+    }
+
+    internal static void CreateProfile(string address, int port, string storage, uint memory, uint? cpus)
+    {
+        Installation.EnsurePrivateState(Root);
+        var template = JsonNode.Parse(File.ReadAllText(Path.Combine(Source, "deployment", "swarm", "development.json")))!.AsObject();
+        var target = OpenStatePath();
+        if (Directory.Exists(target))
+            throw new InvalidOperationException("A separate RokoRAG deployment is using this installation name. Its state is preserved. Use that deployment’s original launcher.");
+        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, memory, cpus, claude: false);
+    }
+
+    static string OpenStatePath() => Path.Combine(Path.GetDirectoryName(Root)!, "deployments", Name);
+
+    internal static bool CanTuneDraft()
+    {
+        if (IsRunning() || File.Exists(CompletedPath) || File.Exists(Path.Combine(OpenStatePath(), "storage.txt"))) return false;
+        if (!File.Exists(ProfilePath)) return true;
+        var profile = DeploymentProfile.Read(ProfilePath);
+        return !File.Exists(Path.Combine(profile.Storage, profile.Name, "storage.vhdx"));
+    }
+
+    internal static void SaveDraftResources(uint memory, uint? cpus)
+    {
+        if (!CanTuneDraft()) return;
+        // A previous attempt may already have saved pairing or HTTPS choices.
+        // Update only the two fields exposed on the draft's Advanced screen.
+        var profile = DeploymentProfile.Read(ProfilePath);
+        var settings = profile.Document["wsl_containers"]!.AsObject();
+        settings["memory_mb"] = memory;
+        if (cpus.HasValue) settings["cpu_count"] = cpus.Value;
+        else settings.Remove("cpu_count");
+        Installation.Write(ProfilePath, profile.Document.ToJsonString());
+    }
+
+    internal static void ValidateAddress(string address)
+    {
+        if (Uri.CheckHostName(address) is not (UriHostNameType.Dns or UriHostNameType.IPv4) || address.EndsWith('.'))
+            throw new InvalidOperationException("Enter a hostname or IPv4 address, without https://, a port, or a path.");
+        var local = NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(network => network.GetIPProperties().UnicastAddresses).Select(item => item.Address).ToHashSet();
+        IPAddress[] values;
+        try { values = Dns.GetHostAddresses(address); }
+        catch (System.Net.Sockets.SocketException) { throw new InvalidOperationException("This address does not resolve. Choose this PC’s address or ask your network administrator."); }
+        if (!values.Any(value => value.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ||
+            values.Any(value => !IPAddress.IsLoopback(value) && !local.Contains(value)))
+            throw new InvalidOperationException("Choose an address that resolves to this PC.");
+    }
+
+    internal static string SuggestAddress()
+    {
+        var address = Dns.GetHostName().ToLowerInvariant();
+        try { ValidateAddress(address); return address; }
+        catch (InvalidOperationException) { return "127.0.0.1"; }
+    }
+
+    internal static int SuggestPort()
+    {
+        foreach (var port in new[] { 443, 9443, 10443 })
+            try { Installation.CheckPort(port); return port; } catch (InvalidOperationException) { }
+        return 9443;
+    }
+
+    internal static bool WslReady()
+    {
+        string report;
+        try { report = Commands.Run(Path.Combine(Environment.SystemDirectory, "wsl.exe"), ["--version"]).Replace("\0", "").TrimStart('\uFEFF'); }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        var version = System.Text.RegularExpressions.Regex.Match(report, @"\d+\.\d+\.\d+(?:\.\d+)?").Value;
+        return Version.TryParse(version, out var current) && current >= WslMinimum()
+            && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe"))
+            && Microsoft.WSL.Containers.WslcService.GetMissingComponents().Count == 0;
+    }
+
+    internal static bool VirtualizationAvailable()
+    {
+        var powerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        return Commands.Run(powerShell, ["-NoProfile", "-NonInteractive", "-Command",
+            "[bool]((Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true))"]).Equals("True", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static void CheckSessionName()
+    {
+        var wslc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
+        var sessions = Commands.Run(wslc, ["system", "session", "list"]);
+        if (System.Text.RegularExpressions.Regex.IsMatch(sessions, @"(?m)^[ \t]*\d+[ \t]+\d+[ \t]+rokorag[ \t\r]*$"))
+            throw new InvalidOperationException("An active RokoRAG session already uses this name. Close that installation using its own launcher before trying again.");
+    }
+
+    internal static void SaveResume(ResumeState state)
+    {
+        Installation.EnsurePrivateState(Root);
+        Installation.Write(ResumePath, JsonSerializer.Serialize(state));
+    }
+
+    internal static void ResumeAtSignIn()
+    {
+        using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce");
+        run.SetValue("RokoRAGSetup", $"\"{Exe}\"");
+    }
+
+    internal static void SetStartAtSignIn(bool enable)
+    {
+        // InteractiveToken starts as the evaluator and stores no Windows password.
+        var type = Type.GetTypeFromProgID("Schedule.Service", true)!;
+        dynamic scheduler = Activator.CreateInstance(type)!;
+        scheduler.Connect();
+        dynamic folder = scheduler.GetFolder("\\");
+        string taskName = $"RokoRAG Start ({CurrentSid})";
+        const string description = "RokoRAG installer: start the evaluation installation at sign-in";
+        dynamic? existing = null;
+        try { existing = folder.GetTask(taskName); }
+        catch (System.Runtime.InteropServices.COMException error) when (error.HResult == unchecked((int)0x80070002)) { }
+        if (existing is not null && (string)existing.Definition.RegistrationInfo.Description != description)
+            throw new InvalidOperationException("Another application owns the RokoRAG sign-in task name.");
+        if (!enable)
+        {
+            if (existing is not null) folder.DeleteTask(taskName, 0);
+            return;
+        }
+        dynamic task = scheduler.NewTask(0);
+        task.RegistrationInfo.Description = description;
+        task.Principal.UserId = CurrentSid;
+        task.Principal.LogonType = 3;
+        task.Principal.RunLevel = 0;
+        task.Settings.DisallowStartIfOnBatteries = false;
+        task.Settings.StopIfGoingOnBatteries = false;
+        task.Triggers.Create(9).UserId = CurrentSid;
+        dynamic action = task.Actions.Create(0);
+        action.Path = StableExe;
+        action.Arguments = "--start";
+        folder.RegisterTaskDefinition(taskName, task, 6, CurrentSid, null, 3, null);
+    }
+
+    internal static bool IsRunning()
+    {
+        using var existing = EventWaitHandle.TryOpenExisting(StatusEvent, out var handle) ? handle : null;
+        return existing != null;
+    }
+
+    internal static Status CurrentStatus()
+    {
+        if (!File.Exists(StatePath)) return new("stopped");
+        var status = JsonSerializer.Deserialize<Status>(File.ReadAllText(StatePath)) ?? new("stopped");
+        return status.Stage is not ("failed" or "queued") && !IsRunning() ? new("stopped") : status;
+    }
+
+    internal static void Start(InstallInputs inputs, SetupRelease? release = null, bool maintenance = false)
+    {
+        if (!File.Exists(ProfilePath) || IsRunning()) return;
+        // A scheduled start may fire after an interrupted update. Only its
+        // coordinator can launch a host until the transaction is resolved.
+        using var startLock = new FileStream(Path.Combine(Root, "start.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        if (release == null && UpgradeCoordinator.Pending != null) return;
+        if (IsRunning()) return;
+        var selected = release ?? SetupRelease.Active ??
+            (!File.Exists(CompletedPath) ? SetupRelease.Incoming.Stage() :
+                throw new InvalidOperationException("Open the installer that created this deployment to start it."));
+        selected.Verify();
+        var arguments = new ProcessStartInfo(selected.Executable, maintenance ? "--run-upgrade-host" : "--run-host")
+        {
+            UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true
+        };
+        Installation.Write(StatePath, JsonSerializer.Serialize(new Status("queued")));
+        try
+        {
+            using var process = Process.Start(arguments) ?? throw new InvalidOperationException("Could not start RokoRAG.");
+            using var input = process.StandardInput;
+            input.Write(JsonSerializer.Serialize(inputs));
+        }
+        catch
+        {
+            Installation.Write(StatePath, JsonSerializer.Serialize(new Status("failed", "Windows could not start the RokoRAG background process.")));
+            throw;
+        }
+    }
+
+    internal static void Stop()
+    {
+        if (!EventWaitHandle.TryOpenExisting(StatusEvent, out var handle)) return;
+        using (handle) handle.Set();
+    }
+
+    internal static void Publish()
+    {
+        using var publish = EventWaitHandle.OpenExisting(PublishEvent);
+        publish.Set();
+    }
+
+    internal static int RunHost(InstallInputs inputs, bool maintenance)
+    {
+        if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return 1;
+        using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StatusEvent, out bool owner);
+        if (!owner) return 0;
+        var transaction = UpgradeCoordinator.Pending;
+        if (maintenance && (transaction?.Phase != "candidate" || transaction.To != SetupRelease.Incoming.Id)) return 1;
+        using var publish = maintenance ? new EventWaitHandle(false, EventResetMode.ManualReset, PublishEvent) : null;
+        // An already-running wizard may have installed WSL since its PATH was read.
+        var wslDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL");
+        Environment.SetEnvironmentVariable("PATH", wslDirectory + ";" + Environment.GetEnvironmentVariable("PATH"));
+        string stage = "starting";
+        void Set(string value, string? error = null) => Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error)));
+        Set(stage);
+        try
+        {
+            int? maintenancePort = maintenance ? AllocateProbePort(ConsoleUri().Port) : null;
+            Open(Source).Execute(true, inputs, value =>
+            {
+                stage = value == "ready" ? "verifying" : value;
+                Set(stage);
+                if (value == "ready" && maintenance)
+                {
+                    CheckConsole(maintenancePort).GetAwaiter().GetResult();
+                    Set("candidate-ready");
+                    return;
+                }
+                if (value is not ("ready" or "published")) return;
+                CheckConsole().GetAwaiter().GetResult();
+                string? startupWarning = null;
+                if (!File.Exists(CompletedPath) && File.Exists(ResumePath))
+                {
+                    try
+                    {
+                        var resume = JsonSerializer.Deserialize<ResumeState>(File.ReadAllText(ResumePath));
+                        if (resume?.StartAtSignIn == true) SetStartAtSignIn(true);
+                    }
+                    catch (Exception)
+                    {
+                        startupWarning = "Windows could not enable automatic start. You can start RokoRAG from Control.";
+                    }
+                }
+                if (SetupRelease.Active == null) SetupRelease.Incoming.Activate();
+                Installation.Write(CompletedPath, "ready");
+                Set("ready", startupWarning);
+                stage = "ready";
+            }, stop, publish, maintenancePort);
+            Set("stopped");
+            return 0;
+        }
+        catch (Exception error)
+        {
+            var message = stage is "pairing" or "administrator" ? "Check the supplied settings and retry from Windows Setup."
+                : error is System.Net.Http.HttpRequestException ? "Check address resolution and Windows certificate trust, then retry."
+                : "Check Windows prerequisites, network connectivity, and the selected storage drive, then retry.";
+            Set("failed", $"Setup stopped at {stage}. {message} ({error.GetType().Name})");
+            return 1;
+        }
+    }
+
+    internal static Uri ConsoleUri()
+    {
+        var profile = DeploymentProfile.Read(ProfilePath);
+        return new UriBuilder("https", (string)profile.Document["ingress"]!["hostname"]!, profile.HttpsPort).Uri;
+    }
+
+    static int AllocateProbePort(int consolePort)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            if (port == consolePort) throw new IOException("Setup could not reserve a separate maintenance port. Retry the update.");
+            return port;
+        }
+        finally { listener.Stop(); }
+    }
+
+    internal static async Task CheckConsole(int? loopbackPort = null)
+    {
+        var address = ConsoleUri();
+        ValidateAddress(address.Host);
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+        // This is a same-PC readiness check. Keep the selected DNS name for
+        // TLS and HTTP, and avoid routing through a different local adapter on
+        // machines where the hostname resolves to several addresses.
+        handler.ConnectCallback = async (context, cancellation) =>
+        {
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(IPAddress.Loopback, loopbackPort ?? context.DnsEndPoint.Port, cancellation).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch { socket.Dispose(); throw; }
+        };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var current = address;
+        for (int redirect = 0; redirect < 8; redirect++)
+        {
+            // The WPF startup dispatcher synchronously waits for the host.
+            // Readiness must complete independently of that dispatcher.
+            using var response = await client.GetAsync(current).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (text.Contains("Sign in to RokoRAG", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("/protocol/openid-connect/", StringComparison.OrdinalIgnoreCase)) return;
+                break;
+            }
+            if ((int)response.StatusCode is not (>= 300 and < 400) || response.Headers.Location is not Uri location) break;
+            current = new Uri(current, location);
+            if (current.Scheme != address.Scheme || current.Host != address.Host || current.Port != address.Port) break;
+        }
+        throw new System.Net.Http.HttpRequestException("The Console sign-in page is not ready at the selected address.");
+    }
+
+    internal static bool IsTrusted(X509Certificate2 certificate)
+    {
+        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadOnly);
+        return store.Certificates.Find(X509FindType.FindByThumbprint, certificate.Thumbprint, false).Count > 0;
+    }
+
+    internal static void Trust(X509Certificate2 certificate)
+    {
+        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        store.Add(certificate);
+        if (!IsTrusted(certificate)) throw new InvalidOperationException("Windows did not trust the certificate. Review local policy or try again.");
+    }
+}

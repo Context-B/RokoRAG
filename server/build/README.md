@@ -60,6 +60,10 @@ ignored by Git.
 Both artifacts include matching compatibility/source metadata and independent
 file/archive checksums. Embedded images go only in the Docker artifact.
 
+For the signed Windows Setup executable, use
+[Build the Windows evaluation installer](../deployment/windows-installer/README.md).
+The normal output is `server/build/dist/RokoRAG-Setup.exe`.
+
 Builds print elapsed seconds for each major stage and a final timing summary,
 including on failure. Image export, archive verification, and archive checksumming
 are measured separately. Total elapsed time also includes preparation and temporary
@@ -81,7 +85,7 @@ defaults, incompatible combinations, and examples. PowerShell's `-?` and
 .\build\build.ps1
 ```
 
-To rebuild only the Windows installer and Native binaries:
+To rebuild only the Native ZIP and its Windows service setup scripts:
 
 ```powershell
 .\build\build.ps1 -nativeonly

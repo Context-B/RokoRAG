@@ -7,14 +7,50 @@ import io
 import json
 import tarfile
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 from scripts.deployment import docker_operations as ops
 from scripts.deployment.installation_paths import installation_base
 from scripts.deployment.windows_images import write_archive
-from scripts.deployment.windows_ingress import configure
+from scripts.deployment.windows_ingress import configure, prepare
 from shared.public_urls import settings_for
 from scripts.deployment.ingress_render import dynamic
-from scripts.deployment.windows_plan import gateway_endpoint
+from scripts.deployment.windows_plan import enroll, gateway_endpoint
+
+
+def test_installer_pairing_retries_require_fresh_authorization(tmp_path):
+    """GIVEN a pairing code from Setup, WHEN Native asks again, THEN it cannot retry that rejected code."""
+    with patch('scripts.deployment.windows_plan.ensure_controller') as controller:
+        enroll({}, tmp_path, tmp_path, {'pairing_code': 'rokorag-pair:v3:one-use-test'})
+    options = controller.call_args.kwargs
+    assert options['refresh_authorization']
+    assert options['prompt']('Pairing code') == 'rokorag-pair:v3:one-use-test'
+    with pytest.raises(ValueError, match='Return to Windows Setup'):
+        options['prompt']('Authorization rejected')
+
+
+@pytest.mark.parametrize('address', ['eval.example.test', '127.0.0.1'])
+def test_installer_certificate_can_be_prepared_before_native_pairing(tmp_path, address):
+    """GIVEN an evaluation address, WHEN Setup prepares HTTPS twice, THEN the same certificate covers that address."""
+    from cryptography import x509
+
+    src = tmp_path / 'release'
+    config_dir = src / 'deployment/traefik'
+    config_dir.mkdir(parents=True)
+    (config_dir / 'dynamic.yml').write_text('http: {}', encoding='utf-8')
+    state = tmp_path / 'installation'
+    revision = 'a' * 32
+    config = {'ingress': {'version': 1, 'mode': 'generated', 'hostname': address, 'revision': revision}}
+    prepare(config, state, src)
+    cert_file = state / 'ingress/certificates' / revision / 'chain.pem'
+    previous = cert_file.read_bytes()
+    leaf, _ = x509.load_pem_x509_certificates(previous)
+    san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert [str(name.value) for name in san] == [address]
+    prepare(config, state, src)
+    assert cert_file.read_bytes() == previous
 
 
 def test_import_includes_only_selected_tags_and_their_layers(tmp_path):

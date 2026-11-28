@@ -15,9 +15,10 @@ the RokoRAG application in WSL Containers.
 
 Setup may require administrator approval and a reboot. After signing in to
 Windows, the evaluator can start and stop RokoRAG. Unattended startup before
-sign-in, production upgrades, host-loss recovery, and enterprise identity are
-separate milestones. Claude and ChatGPT connections can be set up later in the
-Console.
+sign-in, host-loss recovery, and enterprise identity are separate milestones.
+The coordinated upgrade milestone covers one qualified previous Windows wizard
+release on the same PC. Claude and ChatGPT connections can be set up later in
+the Console.
 
 ## Requirements
 
@@ -41,7 +42,8 @@ session, local storage, and an encrypted PostgreSQL database.
 
 Suggest a storage location, show estimated disk use before installation, and let
 the user choose another local drive. Put CPU and memory controls under advanced
-settings. Reuse the shared deployment profile and report progress while acquiring
+settings. Allow the user to revise CPU and memory when retrying a saved setup
+draft before WSL storage is initialized. Reuse the shared deployment profile and report progress while acquiring
 images, initializing the encrypted database, and waiting for services to start.
 
 ### Native service and pairing
@@ -55,6 +57,29 @@ that the service is ready. Use the existing trusted enrollment flow to pair on
 the same PC without asking the customer to copy a code between terminals. Reuse
 a matching pairing. If a different installation owns the pairing, explain which
 connection would lose access and require explicit consent before replacing it.
+
+During first-run setup, offer to update a recognized, signed Native service to
+the bundled build. Preserve its Windows account, identity, and keys. The Native
+update and the decision to replace an existing pairing require separate choices.
+
+### Coordinated Windows upgrade
+
+Offer Repair for the installed release and Update for its qualified successor.
+Show the current and target versions, interruption to service, and estimated
+backup space. Check signatures, required Windows components, available space,
+and the exact images before stopping the running release.
+
+Keep the previous executable payloads and verified recovery copies of the
+deployment state, WSL storage, and Native state on the PC. Update Native using
+the same service account and migrate the existing encrypted database. Keep the
+Console address, HTTPS certificate, pairing, and application data. Verify the
+candidate through local HTTPS before restoring access. Record the operation so
+Setup can recover before committing or finish publishing after committing.
+
+Qualification exercises a populated wizard deployment, an interrupted update,
+a failed Native start, and a failed migration. Verify that recovery restores
+search access and that blocked upgrades leave running services available.
+Checkout-based installations and host-loss recovery are separate work.
 
 ### HTTPS and certificate trust
 

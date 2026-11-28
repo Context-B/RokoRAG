@@ -1,0 +1,29 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+  <Bundle Name="RokoRAG" Manufacturer="Context B" Version="$(var.Version)"
+          UpgradeCode="CCF787B8-849C-4D32-9033-2F4EC2161056">
+    <!-- The native launcher can install .NET on a PC where WPF cannot start yet. -->
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
+           SuppressOptionsUI="yes" LaunchTarget="[LocalAppDataFolder]RokoRAG\Programs\RokoRAG.Setup.exe" />
+    </BootstrapperApplication>
+    <netfx:DotNetCoreSearch Id="DesktopSearch" Variable="DesktopRuntime" RuntimeType="desktop" Platform="x64" MajorVersion="10" />
+    <netfx:DotNetCoreSearch Id="AspNetSearch" Variable="AspNetRuntime" RuntimeType="aspnet" Platform="x64" MajorVersion="10" />
+    <Chain>
+      <ExePackage Id="Desktop" DisplayName="Microsoft .NET Desktop Runtime" DetectCondition="DesktopRuntime &gt;= v$(var.Runtime)"
+                  InstallArguments="/install /quiet /norestart" PerMachine="yes" Permanent="yes" Vital="yes">
+        <ExePackagePayload Name="dotnet-desktop-x64.exe" DownloadUrl="$(var.DesktopUrl)"
+                           Hash="$(var.DesktopHash)" Size="$(var.DesktopSize)" />
+      </ExePackage>
+      <ExePackage Id="AspNet" DisplayName="Microsoft ASP.NET Core Runtime" DetectCondition="AspNetRuntime &gt;= v$(var.Runtime)"
+                  InstallArguments="/install /quiet /norestart" PerMachine="yes" Permanent="yes" Vital="yes">
+        <ExePackagePayload Name="dotnet-aspnet-x64.exe" DownloadUrl="$(var.AspNetUrl)"
+                           Hash="$(var.AspNetHash)" Size="$(var.AspNetSize)" />
+      </ExePackage>
+      <!-- Native serves the PC, including any compatible installation in another profile. -->
+      <MsiPackage SourceFile="$(var.Output)\Native.msi" Vital="yes" Permanent="yes" />
+      <MsiPackage SourceFile="$(var.Output)\Application.msi" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

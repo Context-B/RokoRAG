@@ -77,9 +77,17 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
     return stack, assets
 
 
-def enroll(config, release, state):
-    """Enroll or renew the installation identity with a hidden pairing input."""
-    ensure_controller(state / 'identity', compatibility=lambda identity: check_remote(release, identity))
+def enroll(config, release, state, request=None):
+    """Enroll or renew using the terminal or a pairing code delivered through stdin."""
+    def installer_code(_message):
+        """Fail without prompting when the wizard did not authorize a new pairing."""
+        code = request.pop('pairing_code', None)
+        if not isinstance(code, str) or not code.startswith('rokorag-pair:v3:'):
+            raise ValueError('A Native pairing is required. Return to Windows Setup to retry.')
+        return code
+
+    options = {} if request is None else {'prompt': installer_code, 'refresh_authorization': bool(request.get('pairing_code'))}
+    ensure_controller(state / 'identity', compatibility=lambda identity: check_remote(release, identity), **options)
 
 
 def materialize(config, state, stack, assets):
@@ -148,10 +156,11 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
-                                          'verify-gateway', 'images', 'reconcile-claude-signin'])
+                                          'verify-gateway', 'images', 'reconcile-claude-signin', 'certificate'])
     for arg in ('profile', 'release', 'base'):
         parser.add_argument(arg, type=Path)
     parser.add_argument('--local-address', action='append', default=[])
+    parser.add_argument('--installer-input', action='store_true')
     args = parser.parse_args()
     config = load_profile(args.profile)
     state = args.base / config['stack']
@@ -188,7 +197,10 @@ def main():
             return
         if args.action == 'enroll':
             release_artifacts.verify_files(args.release)
-            enroll(config, args.release, state)
+            enroll(config, args.release, state, json.load(sys.stdin) if args.installer_input else None)
+            return
+        if args.action == 'certificate':
+            windows_ingress.prepare(config, state, args.release)
             return
         if args.action == 'prepare':
             (state / 'backup-exports/control').mkdir(parents=True, exist_ok=True)
@@ -208,7 +220,8 @@ def main():
         routes = windows_ingress.configure(config, stack)
         if args.action == 'administrator':
             from scripts.deployment.windows_identity import initialize
-            initialize(config, state, materialize(config, state, stack, assets))
+            initialize(config, state, materialize(config, state, stack, assets),
+                       json.load(sys.stdin) if args.installer_input else None)
             return
         if args.action == 'prepare':
             proof = state / 'ingress/control/bootstrap'

@@ -44,16 +44,22 @@ function Read-RuntimeAccountName([string]$Account) {
     }
 }
 
-function Initialize-RuntimeAccount([string]$Account) {
+function Initialize-RuntimeAccount([string]$Account, [PSCredential]$Credential, [switch]$NonInteractive, [switch]$CreateLocal) {
     Show-RuntimePasswordNotice
     $Account = Read-RuntimeAccountName $Account
-    $credential = Get-Credential -UserName $Account -Message 'Runtime account password. Used only in memory to provision Windows service/task logons.'
+    if (-not $Credential -and -not $NonInteractive) {
+        $Credential = Get-Credential -UserName $Account -Message 'Runtime account password. Used only in memory to provision Windows service/task logons.'
+    }
     if (-not $credential -or $credential.UserName -ine $Account) { throw 'Enter credentials for the selected runtime account.' }
     $parts = $Account.Split('\',2)
     try { $sid = ([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier]) }
     catch [Security.Principal.IdentityNotMappedException] {
         if ($parts[0] -ine $env:COMPUTERNAME) { throw 'The domain account could not be resolved. Ask your domain administrator to provision it.' }
-        if ((Read-Host "Create local runtime account $Account (without administrator membership)? [y/N]") -notmatch '^(?i:y|yes)$') { throw 'Runtime account was not created.' }
+        if ($NonInteractive) {
+            if (-not $CreateLocal) { throw 'This local account does not exist. Choose an existing account or allow setup to create it.' }
+        } elseif ((Read-Host "Create local runtime account $Account (without administrator membership)? [y/N]") -notmatch '^(?i:y|yes)$') {
+            throw 'Runtime account was not created.'
+        }
         New-LocalUser -Name $parts[1] -Password $credential.Password -Description 'RokoRAG runtime account' -ErrorAction Stop | Out-Null
         Add-LocalGroupMember -Group (Get-LocalGroup -SID 'S-1-5-32-545').Name -Member $parts[1] -ErrorAction Stop
         $sid = ([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier])
@@ -223,7 +229,7 @@ function Test-RuntimeNativeRelease([string]$Executable, [string]$BundleRoot) {
     } catch { return $false }
 }
 
-function Wait-RuntimeNativeTransition($Runtime, [string]$NativeApp, [string]$BundleRoot) {
+function Wait-RuntimeNativeTransition($Runtime, [string]$NativeApp, [string]$BundleRoot, [switch]$NonInteractive) {
     while ($true) {
         $service = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'"
         $processes = @(Get-CimInstance Win32_Process -Filter "Name='RokoRAG.Agent.Host.exe'" | Where-Object { $_ })
@@ -257,6 +263,7 @@ function Wait-RuntimeNativeTransition($Runtime, [string]$NativeApp, [string]$Bun
             else { Write-Host 'Its release matches, but the service must restart from the installed release location.' }
         }
         if ($ready) { return }
+        if ($NonInteractive) { throw 'Another Native process is running. Close it in Windows before retrying setup.' }
         Write-Host 'Shut down the Native Agent shown above. If it is a service, stop it in Services.'
         try { $answer = Read-Host 'Press Enter after stopping it to check again, or enter q to cancel setup' }
         catch { $answer = 'q' }
@@ -286,7 +293,7 @@ function Initialize-RuntimeNativeIdentity($Runtime, [string]$NativeApp, [string]
     return $true
 }
 
-function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$BundleRoot) {
+function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$BundleRoot, [switch]$LocalOnly) {
     $name = 'RokoRAGNativeAgent'
     $NativeApp = [IO.Path]::GetFullPath($NativeApp)
     $data = Join-Path $env:ProgramData 'RokoRAG\WinAgent'
@@ -327,14 +334,14 @@ function Install-RuntimeNativeService($Runtime, [string]$NativeApp, [string]$Bun
         Stop-Service -Name $name -ErrorAction Stop
         (Get-Service $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
     }
-    Wait-RuntimeNativeTransition $Runtime $NativeApp $BundleRoot
+    Wait-RuntimeNativeTransition $Runtime $NativeApp $BundleRoot -NonInteractive:$LocalOnly
     if ($replacePayload) {
         Install-NativePayload $BundleRoot (Split-Path -Parent $NativeApp)
     }
     Set-RuntimeDirectoryAccess (Split-Path -Parent $NativeApp) $Runtime.Sid
     if ((Install-NativeAudit (Split-Path -Parent $NativeApp) $Runtime.Sid) -eq $false) { return $false }
     # Reconcile the same installer-owned rules before starting the listener.
-    $null = Initialize-NativeFirewall $NativeApp 'two-machine' $BundleRoot ''
+    if (-not $LocalOnly) { $null = Initialize-NativeFirewall $NativeApp 'two-machine' $BundleRoot '' }
     $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
     New-Item -ItemType Directory -Path $data -Force | Out-Null
     Set-RuntimeDirectoryAccess $data $Runtime.Sid 'Modify'

@@ -1,0 +1,13 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="RokoRAG Native setup components" Manufacturer="Context B" Version="$(var.Version)"
+           UpgradeCode="705130C3-394C-4F44-A3E3-027B6A4A322B" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer RokoRAG Native setup is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="NativeVendor" Name="RokoRAG"><Directory Id="MachineSetup" Name="Setup" /></Directory>
+    </StandardDirectory>
+    <Feature Id="Machine">
+      <Files Directory="MachineSetup" Include="$(var.Stage)\**" />
+    </Feature>
+  </Package>
+</Wix>

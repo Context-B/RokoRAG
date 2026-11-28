@@ -1,0 +1,8 @@
+{
+  "NativeRelease": "dist/extracted/native",
+  "ApplicationRelease": "dist/extracted/application",
+  "PythonRuntimeZip": "dist/tools/python-3.13-embed-amd64.zip",
+  "PythonRuntimeSha256": "REPLACE_WITH_THE_PUBLISHED_SHA256",
+  "Version": "0.2.2",
+  "Wix": "dist/tools/wix/wix.exe"
+}
