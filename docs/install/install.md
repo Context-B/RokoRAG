@@ -2,7 +2,7 @@
 
 # Install RokoRAG
 
-RokoRAG runs on two machines:
+This guide covers the supported two-machine deployment.
 
 - **Native**, a Windows service, on the **Windows Native host**. It reads your
   files and checks Windows permissions.
@@ -10,8 +10,8 @@ RokoRAG runs on two machines:
   machine, for example under Hyper-V, is fine.
 
 You install Windows first and create a pairing code there, then run server setup
-on Linux and paste the code. Installing everything on one machine (WSL) and
-installing on macOS are not supported.
+on Linux and paste the code. For development on one Windows workstation, see the
+[WSL Containers developer setup](../../server/deployment/windows/README.md).
 
 Each numbered step is one action. The steps are grouped into stages, and each
 stage ends with a **Checkpoint**: what you see when the whole stage has worked.
