@@ -287,9 +287,9 @@ session. No copied approval code or separate consent screen is required.
 
 ## Related documents
 
-- [Current chat-client setup](../../configure/chat-clients/native-chat-setup.md)
+- [Current chat-client setup](../../configure/chat-clients/README.md)
 - [Deployment and connection security](../../security/deployment-choices.md)
-- [Current Windows MCP authentication](../../configure/chat-clients/windows-mcp-authentication.md)
+- [Current Windows MCP authentication](../../configure/chat-clients/personal-sign-in.md)
 
 ## Implementation checkpoint
 

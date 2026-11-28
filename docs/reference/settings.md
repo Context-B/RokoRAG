@@ -83,7 +83,7 @@ One deployment installs this capability; later finalization needs no deployment 
 
 Deploy the updated Native version before RokoRAG. Deployment now configures and checks
 both Native OAuth contexts, including an explicitly disabled Claude context when
-Claude is off. See [Connect Claude to RokoRAG](../configure/chat-clients/native-chat-setup.md#connect-claude-to-rokorag).
+Claude is off. See [Connect Claude to RokoRAG](../configure/chat-clients/claude-remote.md).
 
 Use the existing deployment settings/state pair. For an installation configured
 with an ignored local settings file, `scripts/deploy.py update --config <path>` uses that same deployment. Copying settings to a new
@@ -201,7 +201,7 @@ Deployment enforces `PIPELINE_QUEUE_COUNT` 4–64. The lower-level runtime toler
 - **Invalid or missing value:** the error identifies the JSON field. Use `scripts/deploy.py explain <setting>` and correct that field; run `plan` again before applying it.
 - **Login failure:** a bootstrap username is not an account reset. Check the existing identity mode, realm, account, and redirect URLs. Every installation now requires Keycloak sign-in. See [identity setup](../configure/administrator-sign-in.md) when upgrading from no-auth.
 - **Missing or mismatched secret:** do not paste a password into the JSON or edit the recorded fingerprint. Use the documented explicit repair/import procedure with the original credentials. Credential rotation is a separate operation.
-- **Identity maintenance unavailable:** run `scripts/deploy.py identity-recovery --config PATH --status` on the Docker host. Human sign-in keeps working; automated identity setup, policy updates and recovery need the host maintenance credential. See [identity setup](../configure/administrator-sign-in.md).
+- **Identity maintenance unavailable:** run `scripts/deploy.py identity-recovery --config PATH --status` on the Docker host. Human sign-in keeps working; automated identity setup, policy updates and recovery need the host maintenance credential. See [Identity maintenance and sign-in recovery](../operate/identity-maintenance.md).
 - **Missing data or volume:** do not change the volume name to make the error disappear. Locate or restore the existing volume first.
 - **Service failure:** run `scripts/deploy.py status`, then inspect that service with `docker service ps <name>` and its logs. Correct the responsible setting or prerequisite and retry update.
 

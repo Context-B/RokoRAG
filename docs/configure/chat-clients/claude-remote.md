@@ -1,66 +1,177 @@
-<!-- The bundled HTML is a release snapshot of this guide. -->
-<h1>Connect Claude to your documents</h1>
-<p>Use <strong>Chat clients → Add a chat client</strong>. Choose Claude, then <strong>Claude Web or Desktop App through Cloudflare tunnel</strong>. Edit the suggested connection name and select Next.</p>
-<p>This live wizard prototype guides <strong>Single Windows user</strong> deployments. Enterprise SSO needs separate validation in an enterprise environment. It does not use the signed-in Claude account as your Windows identity.</p>
-<nav><a href="#new-setup">New setup</a> · <a href="#repair">Repair a connection</a> · <a href="#terms">What the names mean</a></nav>
-<h2 id="new-setup">New setup</h2>
-<p>You need a running RokoRAG deployment with MCP enabled, a paired Windows Native app, console administrator access, an indexed document, and a Cloudflare-managed domain. One Claude Cloudflare connection is currently supported. If it already exists, select Resume setup.</p>
-<h3>1. Connect Cloudflare tunnel</h3>
-<ol>
-<li>In Cloudflare, go to <strong>Networking → Tunnels</strong>, then create or select a remotely managed cloudflared tunnel.</li>
-<li>Copy its tunnel UUID into RokoRAG. At Cloudflare's connector installation screen, copy the complete tunnel token. Paste only the token, not the installation command. Remove <code>cloudflared.exe service install</code> from the copied string.</li>
-<li>Select Save and verify. Native stores the token; RokoRAG runs cloudflared. Do not install another connector yourself.</li>
-<li>Wait for an authenticated Cloudflare tunnel connection before selecting Next. A running process alone is not success.</li>
-</ol>
-<p>The saved token appears as ***************. Use Replace token to change it. Surrounding whitespace is trimmed; whitespace inside the token is rejected.</p>
-<h3>2. Configure and verify the Cloudflare route</h3>
-<ol>
-<li>In <strong>Networking → Tunnels</strong>, select your tunnel and open <strong>Published application routes</strong>. Add a route for your chosen hostname, or edit its existing route.</li>
-<li>Set service type HTTP and service address <code>mcp-claude:8025</code> (or <code>http://mcp-claude:8025</code> if the field includes the scheme).</li>
-<li>In the <strong>Path</strong> field, paste the filter from the wizard. For an existing connection, replace the old filter; this version includes the setup verification endpoint.Use the wizard’s <strong>Copy Path filter</strong> button to copy it exactly.</li>
-<li>Save the route in Cloudflare, then verify its HTTPS address in the same RokoRAG step. Next is enabled only when verification passes.</li>
-</ol>
-<h4>Verify the public address</h4>
-<ol>
-<li>Enter the HTTPS address you configured in Cloudflare, confirm the address change, and select <strong>Save and verify public address</strong>. For an unchanged saved address, select <strong>Verify Public Address</strong>; its confirmation remains checked.</li>
-<li>Wait for Native acknowledgement, public DNS/TLS, routing to this installation, and OAuth discovery checks to pass. Then select Next.</li>
-</ol>
-<p>Do not route this hostname to the console, Windows Native port or Linux VM address. Keep the MCP and OAuth routes reachable without an additional Cloudflare Access browser login; RokoRAG performs its own authorization.</p>
-<h3>3. Connect or verify Claude</h3>
-<p>Tracking starts automatically. If your connector already exists, refresh its tools in Claude or make a request. RokoRAG shows the successful request type and time; confirm that you initiated it to enable Next. You do not need to recreate a working connector. Dismissing the dialog leaves a Confirm this request button.</p>
-<ol>
-<li>In Claude, open <strong>Settings → Customize</strong>, select <strong>Connectors</strong>, then press <strong>+ Add</strong> to add a custom connector. Copy the MCP URL from RokoRAG; it ends in <code>/mcp</code>.</li>
-<li>Choose Sign in now and Register automatically where offered. Do not enter the Cloudflare token as an OAuth client secret.</li>
-<li>Sign in on the Keycloak page with an account authorized to grant Personal access.</li>
-<li>Authorization completes automatically and returns to Claude. There is no code to copy into Console.</li>
-<li>Wait for the wizard to observe a successful token exchange before selecting Next. Approval alone is not completion.</li>
-</ol>
-<p>If authorization fails or expires, select Check again before starting authorization again in Claude. This clears the attempt's evidence, not previously granted access. Reloading the page preserves the current attempt.</p>
-<h3>4. Test search and document links</h3>
-<ol>
-<li>In a conversation using the connector, ask Claude to search for a known indexed document.</li>
-<li>Open an original-document link in Claude's search results.</li>
-<li>The browser reuses its RokoRAG sign-in. If it has no valid session, sign in and the document opens automatically.</li>
-<li>Check Verification results for the search, original-document link, and delivery. Select <strong>Confirm and finish setup</strong> once the expected original file opens correctly.</li>
-</ol>
-<p>Back lets you correct previous settings. Close or Save and close lets you resume later. Saving changed configuration invalidates its prior verification.</p>
-<h2 id="repair">Repair an existing connection</h2>
-<p>Open Chat clients and select Resume setup, Review setup or Manage connection. The wizard shows the failed or incomplete stage. Technical details have their own scrollbar and a Copy diagnostics button. Do not replace credentials merely because a later stage fails.</p>
-<h3 id="repair-tunnel">Cloudflare connection failure</h3>
-<p>If Cloudflare rejects credentials, replace the token and Save and verify. Check that the token belongs to the saved tunnel UUID. If the manager has not reported recently, check the tunnel-manager service. If connection remains unconfirmed, check outbound connectivity and the connector output. An unclassified connection failure is not proof of a bad token.</p>
-<h3 id="repair-native">Native configuration failure</h3>
-<p>Check that Native is paired, running and reachable by the configuration worker. The wizard waits for acknowledgement of the current configuration. An old acknowledgement does not unlock authorization.</p>
-<h3>Public-address failure</h3>
-<p>Each step shows its own checks. A failed attempt remains labelled Previous attempt until you run verification again. The verification failure shows the exact requested URL. A RokoRAG backend failure is a service error, not evidence of a Cloudflare Path filter problem. Check the hostname DNS record, HTTPS certificate, Cloudflare route destination and complete Path filter. A 404 can also mean the updated MCP service has not been deployed. HTTP 401/403 on the public route may indicate an additional access policy; the status alone does not establish which service generated it. Correct the indicated problem and retry Save and verify public address.</p>
-<h3>Claude authorization failure</h3>
-<p>Check that the MCP URL matches the verified public address. First try refreshing tools on the existing connector and confirming the detected request. If authentication fails or the code expired, reconnect and authorize again in Claude. Revoke Claude access in Manage connection is available when you deliberately want all existing Claude connectors to authorize again.</p>
-<h3>Search or document-link failure</h3>
-<p>Successful tunnel checks do not prove search. Confirm that the document is indexed and accessible to Native's bound Windows user. For a document link, check browser approval and routing separately. Keep the wizard open and retry the failed operation; Finish remains unavailable until the required evidence arrives.</p>
-<h2 id="terms">What the names mean</h2>
-<table><thead><tr><th>Name</th><th>Purpose</th></tr></thead><tbody>
-<tr><td>Cloudflare tunnel UUID and token</td><td>Connect RokoRAG's cloudflared process to Cloudflare. Store the token only in RokoRAG/Native.</td></tr>
-<tr><td>Public address</td><td>The HTTPS origin, such as https://rokorag.example.com.</td></tr>
-<tr><td>MCP URL</td><td>The public address plus /mcp, entered in Claude.</td></tr>
-<tr><td>OAuth access token</td><td>Issued after authorization and sent by Claude on MCP requests. It is separate from the Cloudflare token.</td></tr>
-<tr><td>Browser approval</td><td>Authorizes the browser opening original-document links; it is separate from Claude's authorization.</td></tr>
-</tbody></table>
+<!-- doc: id=configure.chat-clients.claude-remote; audience=administrators; applies_to=RokoRAG pre-release; reviewed=2026-11-26 -->
+
+# Connect Claude through a Cloudflare tunnel
+
+Claude on the web, the Claude mobile apps and Claude Desktop's standard connectors
+reach RokoRAG from Anthropic's cloud, through a Cloudflare tunnel that RokoRAG
+runs. Use this when people use Claude away from your network, or on devices
+where a local extension is not possible. For Claude Desktop on a Windows computer
+that can reach the server directly, the [local extension](claude-local.md) avoids
+the tunnel.
+
+The tunnel publishes a few RokoRAG routes to the internet. RokoRAG authorizes
+every request, but read [deployment choices](../../security/deployment-choices.md)
+for what that exposure means. Claude's model receives search results.
+
+Each numbered step is one action. The stages match the four steps of the Console's
+setup wizard, and each ends with a **Checkpoint**.
+
+## Before you start
+
+- RokoRAG is installed and the Console **Dashboard** shows a **Chat clients**
+  tile. If it does not, your account needs the Pipeline administrator role.
+- The installation uses Personal mode: **Chat clients → Configure chat identity**
+  shows **Active identity mode: Single Windows user**. Enterprise sign-in for
+  this connection has not been validated yet.
+- You have a Cloudflare account with a domain whose DNS Cloudflare manages, and
+  permission to create tunnels.
+- You have chosen a hostname for this connection, for example
+  `claude-rokorag.example.com`. Use a different hostname from any ChatGPT
+  connection.
+- **Chat clients** does not already list a **Claude Remote** connection. Only one
+  is supported; if it exists, select **Resume setup** or **Review setup** on it.
+
+## Open the setup wizard
+
+1. **Console:** on the Dashboard, select **Chat clients**, then
+   **+ Add chat client**.
+2. **Console:** set **Chat application** to **Claude** and **Connection** to
+   **Cloudflare tunnel**.
+   - You should see: **Connection name** filled in as `Claude - Cloudflare`. You
+     can change it.
+3. **Console:** select **Next →**.
+
+**Checkpoint:** the wizard opens at **1. Connect Cloudflare tunnel**.
+
+## 1. Connect Cloudflare tunnel
+
+4. **Cloudflare dashboard:** open **Networking → Tunnels**, then create a
+   remotely managed tunnel or select one reserved for Claude.
+5. **Console:** paste the tunnel's ID into **Cloudflare tunnel ID**.
+6. **Cloudflare dashboard:** open the tunnel's connector installation
+   instructions and copy the installation command into a text editor. Keep only
+   the token: remove `cloudflared.exe service install` and anything else before
+   it.
+7. **Console:** paste the token into **Tunnel token**. Never paste it into a chat.
+   RokoRAG runs the connector; do not install another one.
+8. **Console:** leave **Enable this connection** checked and select
+   **Save and verify**.
+   - If Cloudflare rejects the token: check it belongs to this tunnel ID, then
+     select **Replace token** and paste it again.
+
+**Checkpoint:** **Verification results** reports an authenticated Cloudflare
+connection, and **Next →** is available. A running process alone is not
+success. Select **Next →**.
+
+## 2. Configure and verify the Cloudflare route
+
+9. **Cloudflare dashboard:** in **Networking → Tunnels**, select this tunnel,
+   open **Published application routes**, and add a route (or edit the existing
+   route for your RokoRAG hostname).
+10. **Cloudflare dashboard:** enter the values the wizard shows:
+    - **Hostname:** your chosen subdomain on your Cloudflare-managed domain.
+    - **Service type:** HTTP.
+    - **Service URL:** select **Copy service address** in the wizard and paste it
+      (`mcp-claude:8025`; use `http://mcp-claude:8025` if the field asks for a
+      scheme).
+    - **Path:** select **Copy Path filter** and paste the entire value, replacing
+      any existing expression.
+
+    Save the route. Do not route this hostname to the Console or to Windows
+    Native, and do not put a Cloudflare Access login in front of it: RokoRAG
+    performs its own authorization.
+11. **Console:** enter the HTTPS address of that hostname in **Public address**,
+    for example `https://claude-rokorag.example.com`, without `/mcp`. Check the
+    box confirming that a changed address may require Claude connectors to
+    authorize again.
+12. **Console:** select **Save and verify public address** (or **Verify Public
+    Address** to retry a saved address).
+    - You should see: checks for Native acknowledgement, public DNS, HTTPS routing
+      and OAuth discovery pass.
+    - If verification returns HTTP 404: check the route's hostname, service URL
+      and complete Path filter. If they match, check that the server has been
+      updated to the current release.
+    - HTTP 401 or 403 on the public address usually means an extra access policy
+      in front of the route.
+
+**Checkpoint:** all checks pass and **Next →** is available. Select **Next →**.
+
+## 3. Connect or verify Claude
+
+13. **Console:** if this step shows **Check connection sign-in**, sign-in through
+    this address is not ready yet. After a new or changed public address, run
+    server setup again on the Linux host (`sudo ./setup.sh` in the release
+    folder). Check that the route's Path filter is the complete value from
+    step 2, then select **Check sign-in** until it passes.
+14. **Console:** select **Copy MCP URL**. It is the public address followed by
+    `/mcp`.
+15. **Claude:** open **Settings → Customize**, select **Connectors**, then **+ Add**
+    to add a custom connector. Paste the MCP URL. Where Claude offers them,
+    choose **Sign in now** and **Register automatically**.
+    - For a connector that already exists, refresh its tools or ask it something
+      instead of adding a new one.
+16. **Browser:** when the RokoRAG sign-in page opens, sign in with an account that
+    has Personal approval authority. You return to Claude automatically; there is
+    no code to copy.
+17. **Console:** when **Claude activity detected** appears, select
+    **Yes, that was me** if you made that request.
+
+**Checkpoint:** **Next →** is available, after a successful token exchange or
+your confirmation of a request. Select **Next →**.
+
+If authorization fails or expires, select **Check again** in the wizard, then
+reconnect the connector in Claude and authorize again. **Check again** starts a
+new verification attempt; it does not remove existing access.
+
+## 4. Test search and document links
+
+18. **Claude:** ask Claude to find a document you know is indexed.
+19. **Claude, then the browser:** open the original-document link in Claude's
+    answer (ask for it if none is shown). The browser reuses its RokoRAG sign-in;
+    if it has none, sign in and the document opens.
+20. **Console:** check **Verification results** for search, the original-document
+    link, and delivery. If the expected original file opened correctly, select
+    **Confirm and finish setup**.
+
+**Checkpoint:** the Console shows "Setup complete. Search and document delivery
+were observed, and you confirmed the expected document opened correctly."
+
+## Repair or manage the connection
+
+In **Chat clients**, the **Claude Remote** card offers **Resume setup** (or
+**Review setup**), **Manage connection**, **Disable connection** and **Remove**.
+The wizard shows the failed or incomplete stage. **Technical details** shows
+diagnostics with a **Copy diagnostics** button. **Back** lets you correct earlier
+settings; saving a change invalidates that stage's verification. **Close** keeps
+your progress.
+
+Do not replace credentials just because a later stage fails:
+
+- **Cloudflare connection fails:** if Cloudflare rejects the token, replace it and
+  select **Save and verify**. If the connection stays unconfirmed, check the
+  server's outbound internet access.
+- **Native acknowledgement fails:** check that Native is running and paired. An
+  old acknowledgement does not count.
+- **Public address fails:** check the DNS record, the route's service URL and the
+  complete Path filter. A failed attempt stays labelled as the previous attempt
+  until you verify again.
+- **Claude authorization fails:** check that the MCP URL matches the verified
+  public address. Refresh tools on the existing connector first; reconnect and
+  authorize again if that fails.
+- **Search or document link fails:** a working tunnel does not prove search.
+  Check the document is indexed and readable by Native's service account. A
+  citation showing HTTP 404 usually means an incomplete Path filter.
+
+To make every Claude connector authorize again, for example after a suspected
+misuse, open **Manage connection** and select **Revoke Claude access**. This does
+not affect local or ChatGPT connections.
+
+## What the names mean
+
+| Name | Purpose |
+| --- | --- |
+| Cloudflare tunnel ID and token | Connect RokoRAG's tunnel connector to Cloudflare. The token is stored only by RokoRAG and Native. |
+| Public address | The HTTPS address of this connection, such as `https://claude-rokorag.example.com`. |
+| MCP URL | The public address followed by `/mcp`, entered in Claude. |
+| Access token | Issued after sign-in and sent by Claude with each request. It is separate from the Cloudflare token. |
+| Browser session | Lets a browser open original-document links. It is separate from Claude's access. |

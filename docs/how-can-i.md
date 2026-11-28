@@ -114,9 +114,8 @@ access.
 - For ChatGPT Desktop, see
   [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md).
 - If someone else administers RokoRAG and you want to use it from your own
-  Claude Desktop, ask them to connect you. This task covers the
-  administrator's setup; a task for connecting additional people is not
-  written yet.
+  Claude Desktop, ask them to connect you: see
+  [How can I give more people access?](#how-can-i-give-more-people-access-to-rokorag-from-their-chat-client)
 
 **Before you start, check:**
 
@@ -170,6 +169,283 @@ without Personal approval authority.
 - Connect ChatGPT Desktop:
   [Connect ChatGPT Desktop locally](configure/chat-clients/chatgpt-local.md)
 
+### How can I use RokoRAG from Claude on the web, on my phone, or away from the office?
+
+<!-- assistant: task id goal.connect-claude-remote. Also asked as: "Claude connector"; "custom connector"; "Cloudflare tunnel for Claude"; "use Claude.ai with my documents"; "Claude mobile". Establish whether the user has a Cloudflare account with a Cloudflare-managed domain before starting. Never ask for the tunnel token. -->
+
+Connect Claude to RokoRAG through a Cloudflare tunnel, so it works from any
+device. Claude's requests come from Anthropic's cloud.
+
+**Before you start, check:**
+
+1. The Console **Dashboard** shows a **Chat clients** tile.
+2. **Chat clients → Configure chat identity** shows **Active identity mode:
+   Single Windows user**.
+3. You have a Cloudflare account with a domain whose DNS Cloudflare manages, and
+   can create tunnels there.
+4. **Chat clients** does not already list a **Claude Remote** connection. If it
+   does, select **Resume setup** or **Review setup** on it instead.
+
+**Follow** [Connect Claude through a Cloudflare tunnel](configure/chat-clients/claude-remote.md):
+
+1. [Open the setup wizard](configure/chat-clients/claude-remote.md#open-the-setup-wizard)
+2. [1. Connect Cloudflare tunnel](configure/chat-clients/claude-remote.md#1-connect-cloudflare-tunnel)
+3. [2. Configure and verify the Cloudflare route](configure/chat-clients/claude-remote.md#2-configure-and-verify-the-cloudflare-route)
+4. [3. Connect or verify Claude](configure/chat-clients/claude-remote.md#3-connect-or-verify-claude)
+5. [4. Test search and document links](configure/chat-clients/claude-remote.md#4-test-search-and-document-links)
+
+**You're done when** the Console shows "Setup complete. Search and document
+delivery were observed…".
+
+**If something goes wrong,** see
+[Repair or manage the connection](configure/chat-clients/claude-remote.md#repair-or-manage-the-connection).
+
+### How can I use RokoRAG from ChatGPT Desktop on my Windows PC?
+
+<!-- assistant: task id goal.connect-chatgpt-desktop-local. Also asked as: "ChatGPT plugin"; "RokoRAG Local plugin"; "connect ChatGPT locally"; "install.ps1". Ask whether ChatGPT Desktop is using a local Work thread; the plugin does not work in ChatGPT on the web. -->
+
+Install the RokoRAG plugin in ChatGPT Desktop on a Windows computer that can reach
+the server directly, without a Cloudflare tunnel.
+
+**Before you start, check:**
+
+1. On this computer, the Console opens over HTTPS **without** a certificate
+   warning. If not, first
+   [make your computer trust the server's certificate](#how-can-i-make-my-computer-trust-the-servers-certificate).
+2. The Console **Dashboard** shows a **Chat clients** tile.
+3. **Chat clients → Configure chat identity** shows **Active identity mode:
+   Single Windows user**.
+4. You know whether Windows is x64 or ARM64.
+5. **Chat clients** does not already list a **ChatGPT Local** connection. If it
+   does, select **Resume setup** on it instead.
+
+**Follow** [Connect ChatGPT Desktop to RokoRAG locally](configure/chat-clients/chatgpt-local.md#new-setup):
+
+1. [Open the local setup wizard](configure/chat-clients/chatgpt-local.md#open-the-local-setup-wizard)
+2. [1. HTTPS access](configure/chat-clients/chatgpt-local.md#1-https-access)
+3. [2. Download and install the Windows plugin](configure/chat-clients/chatgpt-local.md#2-download-and-install-the-windows-plugin)
+4. [3. Verify the local connection](configure/chat-clients/chatgpt-local.md#3-verify-the-local-connection)
+5. [4. Test search and document links](configure/chat-clients/chatgpt-local.md#4-test-search-and-document-links)
+
+**You're done when** the Console shows "Setup complete. Your settings and test
+results are saved."
+
+**If something goes wrong,** see
+[Updates and repair](configure/chat-clients/chatgpt-local.md#updates-and-repair).
+
+### How can I use RokoRAG from ChatGPT on the web or away from the office?
+
+<!-- assistant: task id goal.connect-chatgpt-remote. Also asked as: "ChatGPT custom MCP server"; "ChatGPT connector"; "Cloudflare tunnel for ChatGPT". It needs its own tunnel and hostname, separate from Claude's. Never ask for the tunnel token. -->
+
+Connect ChatGPT to RokoRAG through its own Cloudflare tunnel.
+
+**Before you start, check:** the same items as for Claude through a tunnel, with
+a separate tunnel and hostname, and no existing **ChatGPT Remote** connection.
+
+**Follow** [Connect ChatGPT through a Cloudflare tunnel](configure/chat-clients/chatgpt-remote.md),
+stage by stage, from **Open the setup wizard** to **4. Test search and document
+links**.
+
+**You're done when** the Console shows "Setup complete. Search and document
+delivery were observed…".
+
+### How can I connect another MCP client?
+
+<!-- assistant: task id goal.connect-direct. Also asked as: "MCP endpoint"; "/mcp URL"; "connect Cursor/VS Code/other MCP client". Prefer the Claude or ChatGPT Desktop tasks for those apps. -->
+
+Connect any MCP client that supports HTTPS and OAuth sign-in directly to the
+server: follow [Connect another MCP client over direct HTTPS](configure/chat-clients/direct-https.md).
+
+**You're done when** the client lists RokoRAG's tools and a search returns a
+document you know is indexed.
+
+### How can I give more people access to RokoRAG from their chat client?
+
+<!-- assistant: task id goal.connect-more-people. Also asked as: "add a user"; "share RokoRAG with a colleague"; "install the extension on another PC". Before guiding, make sure the user understands that in Personal mode everyone connected reads documents with Native's service account permissions. Ask which chat client and connection type the other person will use. -->
+
+In Personal mode, everyone you connect can read every document Native's service
+account can read. Connect only people who should have that access.
+
+**Before you start, check:**
+
+1. The connection they will use (for example **Claude Local** or **Claude
+   Remote**) already exists and its setup is complete.
+2. You know who will approve their sign-in: an account with Personal approval
+   authority, or their own account once an Identity administrator gives it that
+   role.
+
+**Follow** [Connect more people](configure/chat-clients/personal-sign-in.md#connect-more-people).
+
+**You're done when** the person's chat client finds a document you know is
+indexed.
+
+### Which chat connection should I use?
+
+<!-- assistant: this is a question to answer, not a task to guide. Use the table in the chat clients overview, then offer the matching task. -->
+
+See [Choose a connection](configure/chat-clients/README.md#choose-a-connection): a
+local connection for Claude Desktop or ChatGPT Desktop on a Windows computer that
+can reach the server, a Cloudflare tunnel for use from anywhere, or direct HTTPS
+for other MCP clients.
+
+## Run the installation
+
+### How can I set up backups?
+
+<!-- assistant: task id goal.setup-backups. Also asked as: "back up RokoRAG"; "schedule backups"; "backup encryption key"; "age key". Never ask for or accept the age private key; the Console only needs the public key starting age1. -->
+
+Turn on daily encrypted database backups and copy them to independent storage.
+
+**Before you start, check:**
+
+1. The Console **Dashboard** shows a **Backup exports** tile.
+2. You have a trusted computer with the `age` tools, and somewhere secure to keep
+   the private key away from the server and the backups.
+3. You know how finished backups will be copied to independent hardware.
+
+**Follow** [Set up backups](operate/backup-exports.md#set-up-backups), stages 1
+to 5: check storage, create an encryption key, save backup settings, run the first
+backup, then copy it off the server.
+
+**You're done when** a completed backup exists, the Console says it includes
+encrypted TDE recovery material, and a copy is on independent storage.
+
+**What next:** test a restore, preferably on a non-production installation.
+
+### How can I restore a backup?
+
+<!-- assistant: task id goal.restore-backup. Also asked as: "roll back the database"; "recover from a backup"; "restore.sh". Restoring overwrites the database: quote that warning and get explicit confirmation before stage 2. Never ask for the private key; the user enters it into the restore command themselves. -->
+
+Replace this installation's database with a backup. Changes made since the
+backup are lost, and services stop during the restore.
+
+**Before you start, check:**
+
+1. You are on the Linux host with `sudo`, and the installation's settings and
+   Native pairing are intact.
+2. The backup was made by the same RokoRAG release.
+3. You have the backup's age private key.
+4. People know the service will be unavailable.
+
+**Follow** [Restore a backup](operate/restore-backup.md#restore-the-database):
+choose the backup and key, replace the database, then restart Native and run
+Sync.
+
+**You're done when** you can sign in, Sync has completed and search returns
+results.
+
+**If something goes wrong,** see
+[If a restore fails](operate/restore-backup.md#if-a-restore-fails). Do not
+delete the database volume, settings or keys.
+
+### How can I stop, start or restart RokoRAG?
+
+<!-- assistant: answer from the lifecycle page. Reset deletes data: quote its warning and get explicit confirmation before giving the command. -->
+
+See [Start, stop, restart, reset and uninstall](operate/lifecycle.md). On the
+Linux host, `sudo /opt/rokorag/stop.sh` and `sudo /opt/rokorag/start.sh`; on
+Windows, `stop.ps1` and `start.ps1` in `C:\Program Files\RokoRAG`.
+
+### How can I fix the connection after the Windows host's address changed?
+
+<!-- assistant: task id goal.native-address. Also asked as: "renamed the Windows machine"; "new IP for Native"; "Cannot connect to Native". First confirm Native was not reinstalled; if it was, use goal.native-pair-again. Rule out a stopped Native service and firewall before changing the address. -->
+
+Point the Linux application at the Native host's new name or IP address. The
+pairing is kept; no pairing code is needed.
+
+**Before you start, check:**
+
+1. Native is running on Windows and was not reinstalled.
+2. The Linux host can resolve the new name and reach ports 7444 and 7446.
+3. You can use `sudo` on the Linux host.
+
+**Follow** [Change the Native address](operate/native-pairing.md#change-the-native-address).
+
+**You're done when** the command finishes without "Native maintenance failed"
+and search in a chat client returns results.
+
+**If something goes wrong,** see
+[If setup cannot connect to Native](operate/native-pairing.md#if-setup-cannot-connect-to-native).
+
+### How can I pair Linux with Native again?
+
+<!-- assistant: task id goal.native-pair-again. Also asked as: "replace the pairing"; "reinstalled Native"; "credentials rejected"; "pairing key exposed". Needs both hosts at once: confirm the user can open an administrator PowerShell on Windows and sudo on Linux. Never ask the user to paste the pairing code into the chat. -->
+
+Give the Linux application new Native credentials. Data, watched folders and chat
+settings are kept; chat clients may need to sign in again.
+
+**Before you start, check:**
+
+1. You can use an administrator PowerShell on the Windows Native host and `sudo`
+   on the Linux host at the same time.
+2. The Native service is running.
+
+**Follow** [Pair again](operate/native-pairing.md#pair-again), stages 1 to 3:
+start pairing on Linux, create the code on Windows, then paste it on Linux.
+
+**You're done when** the command finishes without "Native maintenance failed"
+and search in a chat client returns results.
+
+**If something goes wrong,** create a new code and paste it at the prompt. Do
+not delete indexed data or the identity folder.
+
+### How can I disconnect the Linux application from Native?
+
+<!-- assistant: task id goal.native-disconnect. Also asked as: "deregister"; "revoke the pairing". Search stops working until Linux is paired again: say so and get explicit confirmation first. -->
+
+Stop the Linux application using Native at once. Indexed data and Docker volumes
+are kept; reconnecting needs pairing again.
+
+**Follow** [Disconnect the Linux application](operate/native-pairing.md#disconnect-the-linux-application).
+
+**You're done when** you see "Application deregistered."
+
+### How can I rotate or revoke the identity maintenance credential?
+
+<!-- assistant: task id goal.identity-credential. Also asked as: "host maintenance credential exposed"; "rokorag-host-maintenance client"; "state.json leaked". The commands never print the secret; never ask for it. Revoking stops setup and updates changing Keycloak until offline recovery: confirm before giving it. -->
+
+Replace or remove the Linux host's Keycloak maintenance credential. People keep
+signing in throughout.
+
+**Before you start, check:**
+
+1. You can use `sudo` on the Linux host.
+2. For revoking: you accept that setup and updates cannot change Keycloak until
+   you recover with Keycloak stopped.
+
+**Follow** [Find the maintenance runtime](operate/identity-maintenance.md#before-any-task-find-the-maintenance-runtime),
+then [Rotate](operate/identity-maintenance.md#rotate-the-maintenance-credential)
+or [Revoke](operate/identity-maintenance.md#revoke-the-maintenance-credential).
+
+**You're done when**
+[Check identity maintenance](operate/identity-maintenance.md#check-identity-maintenance)
+shows a new generation of age 0, or `revoked` `true`.
+
+**If something goes wrong,** use
+[Recover with Keycloak stopped](operate/identity-maintenance.md#recover-with-keycloak-stopped).
+
+### How can I recover administrator sign-in?
+
+<!-- assistant: task id goal.identity-recover. Also asked as: "Advanced Identity Settings does not work"; "locked out of Keycloak"; "deleted every administrator"; "identity-recovery". Ask what the user sees and use the page's "Which task do I need?" table. A single locked-out person only needs to wait. Offline recovery stops everyone's sign-in: confirm first. -->
+
+Repair Advanced sign-in, restore the maintenance credential, or create a
+replacement administrator. Accounts, passwords and roles are kept.
+
+**Before you start, check:**
+
+1. You can use `sudo` on the Linux host that runs the Console.
+2. You know which problem you have: see
+   [Which task do I need?](operate/identity-maintenance.md#which-task-do-i-need)
+
+**Follow** the task that table names.
+
+**You're done when** people can sign in and **Advanced Identity Settings** opens
+Keycloak.
+
+**If something goes wrong,** do not delete Keycloak data or the
+`identity-maintenance` folder. Remove any leftover `rokorag-recovery-` client once
+sign-in works.
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.
@@ -178,20 +454,13 @@ These tasks have guides but are not yet written in the form above.
 
 | Task | Guide |
 | --- | --- |
-| Start, stop, restart, reset or uninstall | [lifecycle.md](operate/lifecycle.md) |
 | HTTPS reference: command line, status, recovery | [https.md](install/https.md) |
 | Administrator sign-in and roles | [administrator-sign-in.md](configure/administrator-sign-in.md) |
-| Connect Claude through a Cloudflare tunnel | [claude-remote.md](configure/chat-clients/claude-remote.md) |
-| Connect ChatGPT through a Cloudflare tunnel | [chatgpt-remote.md](configure/chat-clients/chatgpt-remote.md) |
-| Connect ChatGPT Desktop locally | [chatgpt-local.md](configure/chat-clients/chatgpt-local.md) |
-| Connect another client over direct HTTPS | [direct-https.md](configure/chat-clients/direct-https.md) |
-| Open documents from citation links | [document-links.md](configure/chat-clients/document-links.md) |
+| Citation link settings, browser sessions, link problems | [document-links.md](configure/chat-clients/document-links.md) |
+| Enterprise identity (Microsoft Entra) for chat clients | [enterprise-identity.md](configure/chat-clients/enterprise-identity.md) |
 | Add AI model providers and models | [model-sources.md](configure/models/model-sources.md) |
 | Document conversion models, audio transcription, offline installs | [document-conversion.md](configure/models/document-conversion.md) |
 | Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |
 | Add watched folders and schedule indexing | [watched-folders.md](configure/watched-folders.md) |
-| Set up backups | [backup-exports.md](operate/backup-exports.md) |
-| Restore a backup | [restore-backup.md](operate/restore-backup.md) |
-| Replace or recover the Native pairing | [native-pairing.md](operate/native-pairing.md) |
 | Check the security audit log | [audit.md](operate/audit.md) |
 | Change a deployment setting | [settings.md](reference/settings.md) |

@@ -176,7 +176,7 @@ access to its configured Windows service account; a Personal approver does not
 supply a different Windows identity. Client tokens and browser document sessions
 are separate from application pairing. See
 [Personal sign-in](../docs/configure/chat-clients/personal-sign-in.md) and
-[chat setup](../docs/configure/chat-clients/native-chat-setup.md) for current setup and validation.
+[chat setup](../docs/configure/chat-clients/README.md) for current setup and validation.
 
 # Source version
 

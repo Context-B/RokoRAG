@@ -140,11 +140,8 @@ application pairings..." Setup continues straight into Stage 3.
 **Checkpoint:** "Windows installation completed successfully." with the pairing
 code shown above it.
 
-To create a new code later, for example because it expired, open PowerShell with
-**Run as administrator** and run
-`& 'C:\Program Files\RokoRAG\scripts\create-pairing-code.ps1'`. It confirms the
-address ("Use this address? [Y/n]") and opens a **Copy Native pairing code**
-window.
+If the code expires, see
+[Create a new pairing code](../operate/native-pairing.md#create-a-new-pairing-code).
 
 ## Stage 4: Set up the Linux host
 

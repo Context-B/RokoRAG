@@ -1,164 +1,263 @@
-# Native pairing protocol 3: single application gateway
+<!-- doc: id=operate.native-pairing; audience=administrator; applies_to=protocol 3; reviewed=2026-11-26 -->
+# Native pairing
 
-The supported topology is Windows Native plus one Linux Swarm host. Rebuild and
-install both applications together. Protocol 2 credentials cannot authorize
-protocol 3 traffic; existing development installations require a new pairing
-code. Application data, watched folders, chat settings and the Native machine
-identity are retained.
+The Linux application can use Windows Native only after the two are paired. You
+pair them once during installation by creating a pairing code on Windows and
+pasting it into Linux setup. Native accepts one paired application at a time.
 
-## Trust boundary
+Pairing again, changing the Native address and disconnecting never delete
+indexed data, watched folders, chat settings or Docker volumes.
 
-The Docker application is one trusted application. Only `native-gateway` holds
-its Native client certificate and private key at runtime. Root-owned setup and
-maintenance retain the same key on the Linux host. There are no per-service
-pairing keys, role tokens or additional RabbitMQ accounts.
+## Which task do I need?
 
-Trusted consumers call `native-gateway:7445` over the private `native-access`
-network, using HTTP or gRPC. Envoy connects to Native using mutual TLS, the saved
-root and stable logical TLS name. The gateway publishes no host ports and does
-not join the general application network. Docling, FastEmbed and audio processing
-services are not attached to its network. Setup checks service membership.
-This is not a claim that all document parsing is sandboxed: the trusted indexing
-worker still parses some formats, and model downloads retain their existing
-network behavior. A compromised trusted application component has application
-access. A compromised gateway or Docker administrator can use the application
-credential.
+<!-- assistant: ask what happened before choosing a task. Do not suggest pairing again for an ordinary connection failure: check the address, firewall and that Native is running first. -->
 
-Envoy allows the application storage API and known gRPC methods; other paths,
-including pairing administration, return 403. Native independently authenticates
-the application and applies its operation checks. End-user tokens, Windows
-consent and file authorization remain required where applicable. Transport
-identity does not authorize a user to read arbitrary Windows files.
+| What happened | Task |
+| --- | --- |
+| The pairing code expired or was lost during installation | [Create a new pairing code](#create-a-new-pairing-code) |
+| The Windows host's name or IP address changed, and Native was not reinstalled | [Change the Native address](#change-the-native-address) |
+| Native was reinstalled or its identity was lost, the Linux host was rebuilt, setup says the credentials were rejected, or you think the pairing key was exposed | [Pair again](#pair-again) |
+| The Linux application must stop using Native | [Disconnect the Linux application](#disconnect-the-linux-application) |
 
-## Provider credentials and shared application authority
+## Create a new pairing code
 
-Provider API keys are stored in Windows Credential Manager under the Native
-service account. The application stores non-secret credential references and
-endpoints. Native binds each provider credential to its purpose, UUID and a hash
-of the exact endpoint; a request cannot select an arbitrary Windows credential.
+**Before you start, check:**
 
-Console normally calls `Store` and `Status`; credential-consuming components
-call `Resolve`. These are application responsibilities, not separately enforced
-service permissions. All trusted consumers reaching the gateway use the same
-paired application identity, which is allowed all three operations. Native does
-not authenticate the originating container or enforce Console-only storage or
-model-gateway-only resolution.
+- You can sign in to the Windows Native host as an administrator.
+- The Native service is running (**RokoRAG Native Agent** in **Services**).
 
-The private network restricts direct gateway reachability, not the operations
-available to each attached service. A compromised trusted component with gateway
-access can attempt to retrieve or replace a provider credential for a known UUID
-and endpoint. Those references are identifiers, not authorization secrets.
-`Resolve` returns raw secret bytes to the caller. Endpoint binding prevents
-lookup under a different endpoint; it cannot constrain where a caller sends a
-key after receiving it.
+1. **Windows Native host:** open PowerShell with **Run as administrator**.
+2. Run `& 'C:\Program Files\RokoRAG\scripts\create-pairing-code.ps1'`.
+   - You should see: "Docker will connect to Native at: …".
+   - If you see "Could not identify one local Native management listener":
+     Native is not running. Start it with `start.ps1` in
+     `C:\Program Files\RokoRAG`, then run the command again.
+3. Check the address. The Linux host must be able to reach it. Answer
+   **Use this address? [Y/n]** with **Y**, or **n** to enter another, for
+   example `https://winhost.example.com:7446`.
+4. If you see "Native is already paired": answer
+   **Authorize replacement? [y/N]** with **y**. The current pairing keeps
+   working until Linux uses the new code.
+   - You should see: a **Copy Native pairing code** window.
+5. Select **Copy code**, and paste the code into Linux setup within 30 minutes.
+   Treat it like a password: do not email it or paste it into a chat.
 
-The application-to-gateway hop uses HTTP/gRPC on the private Docker network.
-The gateway-to-Native hop uses mutual TLS. Only the gateway holds the application
-credential at runtime; root-owned host setup and maintenance also retain it.
-This design intentionally uses the whole application as the security boundary
-to keep enrollment, renewal and recovery simple. It does not provide containment
-between trusted application services or against a compromised Docker host.
+**Checkpoint:** the window says "Copied. Paste into Linux setup."
 
-User authentication and file authorization are separate checks. Sharing the
-gateway identity does not bypass the token and Windows file-permission checks
-required by document operations. Per-service segregation is not implemented or
-required by the current deployment.
+Creating a code changes nothing by itself. Only the latest code works; creating
+another makes earlier unused codes invalid.
 
-## Installation
+## Change the Native address
 
-1. Run elevated Windows setup. It provisions machine identity and starts Native.
-2. Create a code with `scripts/create-pairing-code.ps1`. The script displays the
-   endpoint and asks before authorizing replacement of an existing application.
-3. Run `sudo ./setup.sh` on Linux and paste the `rokorag-pair:v3:...` code.
-4. Setup fetches the public root, checks its SPKI hash, then opens a new verified
-   TLS connection using the logical name before sending the secret. It persists
-   its key and pending authorization before enrolling. Identical retries reuse
-   that key and authorization, including after a lost response or restart.
-5. Before importing the large image payload, setup checks container DNS, both
-   Native TLS ports, and HTTP/gRPC through the generated Envoy gateway. Complete
-   offline bundles include a small separate gateway archive for this check.
-6. Setup deploys the application, verifies topology, configuration synchronization
-   and Native RPCs, then installs the maintenance timer.
+Use this when the same Native installation is now reached at a different name or
+IP address. The pairing is kept; no pairing code is needed.
 
-Native TCP 7444 (gRPC) and 7446 (HTTPS) must be reachable from Linux containers.
-A Linux host's `/etc/hosts` is not inherited by containers. Use an address they
-can resolve, or a reachable IP. The connection check prints the endpoint, logical
-TLS name, resolved addresses and safe failure diagnostics.
+**Before you start, check:**
 
-## Replacement, revocation and recovery
+- Native was not reinstalled. If it was, [pair again](#pair-again) instead.
+- From the Linux host, the new name resolves and ports 7444 and 7446 are open.
+  Use a name in DNS or an IP address: containers do not read the Linux host's
+  `/etc/hosts`.
 
-Interactive Setup shows the saved Native address and pairing status before
-verification. Choose **Change Native hostname/IP** to retain the pairing at a
-new address, or **Enter a new pairing code** to explicitly replace it. A failed
-enrollment or Docker connectivity check returns to these choices; retrying does
-not repeat earlier installation steps or load application images prematurely.
-Setup verifies the saved TLS identity before saving an address change, then
-checks connectivity from Docker. Stopping retains saved settings. Runs with
-`--yes` or without a terminal fail with diagnostics instead of opening this menu.
+1. **Linux host:** run `grep '^root=' /opt/rokorag/start.sh`.
+   - You should see: a line such as `root=/opt/rokorag/runtime-1a2b3c…`. This
+     folder is the maintenance runtime.
+2. Go to that folder, for example `cd /opt/rokorag/runtime-1a2b3c…`.
+3. Run, with your new address:
 
-Native allows one active application pairing. A new unused code supersedes older
-unused codes and captures the pairing it is authorized to replace. Creating it
-leaves the existing application active. Successful enrollment commits the new
-pairing and revokes the old one atomically. A stale code cannot replace a later
-pairing; a consumed code cannot resurrect a revoked application.
+   ```bash
+   sudo .venv/bin/python -m scripts.maintain \
+     --config /var/lib/rokorag/installations/rokorag/settings.json \
+     --native-endpoint https://new-host-or-ip:7446
+   ```
 
-Use the installed Linux maintenance runtime for explicit re-pairing:
+   - You should see: the command finish without "Native maintenance failed".
+   - If you see "Cannot connect to Native at …": the new address cannot be
+     reached. Check DNS, routing and the Windows firewall, then run it again.
+   - If you see "Native identity saved; application remains stopped": see
+     [If the installation was stopped](#if-the-installation-was-stopped).
 
-```bash
-sudo /opt/rokorag/runtime-<installed-version>/.venv/bin/python -m scripts.maintain \
-  --config /var/lib/rokorag/installations/rokorag/settings.json --pair-again
-```
+**Checkpoint:** search in a chat client returns results again.
 
-Run this from that runtime directory. Generate a new code on Windows when asked.
-For a protocol 2 development installation, then run setup from the protocol 3
-bundle to install the new application images. No database or volume reset is
-required. Missing keys require explicit re-pairing; ordinary connection failures
-never cause automatic identity replacement.
+If you are already running `sudo ./setup.sh` from a release folder, you can
+choose **2. Change Native hostname/IP** instead when setup shows the Native
+server and pairing status.
 
-`deregister-application.ps1` explicitly revokes the active pairing after
-confirmation. Native rechecks authorization per request and cancels active
-sessions on revocation. Folder and chat configuration have no pairing owner;
-replacement invalidates old chat sessions without deleting their settings.
-The configuration worker reapplies saved settings using the current pairing.
+## Pair again
 
-## Address changes and renewal
+Pairing again replaces the Linux application's Native credentials. Application
+data, watched folders and chat settings are kept. Chat clients may need to sign
+in again.
 
-An address change is not a new identity. From the maintenance runtime directory:
+**Before you start, check:**
 
-```bash
-sudo .venv/bin/python -m scripts.maintain \
-  --config /var/lib/rokorag/installations/rokorag/settings.json \
-  --native-endpoint https://new-host-or-ip:7446
-```
+- You can open an administrator PowerShell on the Windows Native host and a
+  terminal with `sudo` on the Linux host, at the same time.
+- The Native service is running.
 
-The command verifies the existing pinned identity at the new address, saves it,
-and updates only the gateway. `sudo ./setup.sh --native-endpoint ...` accepts the
-same override during installation. Consumers keep their stable internal address.
+### Stage 1: Start pairing on Linux
 
-The hourly root-owned timer renews the application certificate with the same key
-and updates only the gateway's immutable Swarm secrets/config. It does not rotate
-per-service keys. Interrupted updates retain a pending stack and rollback
-credentials; retries are safe. An explicitly stopped installation stays stopped.
-For a stopped installation, explicit re-pairing or an endpoint override saves the
-new identity without starting services. Run `deploy.py update --config <settings>`
-to apply the saved identity and resume the installation.
+1. **Linux host:** run `grep '^root=' /opt/rokorag/start.sh` and go to the
+   folder it shows, for example `cd /opt/rokorag/runtime-1a2b3c…`.
+2. Run:
 
-Native retains its non-exportable Windows Software KSP root, issuer and serving
-keys; no TPM or machine-clone detector is introduced. Certificate renewal does
-not change the root pin. Loss of Native's identity requires explicit administrator
-re-establishment of trust, not silent regeneration.
+   ```bash
+   sudo .venv/bin/python -m scripts.maintain \
+     --config /var/lib/rokorag/installations/rokorag/settings.json --pair-again
+   ```
 
-## Diagnostics and verification
+   - You should see: "Pair this installation again. Application data and
+     database credentials are preserved." and then
+     **Paste the Native pairing code (input hidden)**.
+3. Leave this terminal waiting.
 
-Gateway logs report upstream address, status, response flags and TLS failure
-reason, without request URLs, headers, tokens or bodies. The configuration worker
-has separate liveness and readiness: dependency failures remain visible and
-retry without a health-triggered restart loop. Setup still fails if configuration
-cannot synchronize; process liveness alone is not installation success.
+**Checkpoint:** Linux is waiting for a pairing code.
 
-Tests cover enrollment replay, stale authorization, single active pairing,
-revocation cancellation, same-key renewal, configuration preservation, interrupted
-maintenance, endpoint pin validation, secret placement and gateway topology.
-An opt-in Docker test exercises actual Envoy with a TLS Native stand-in over
-HTTP and HTTP/2 gRPC, including denial of pairing routes. Full Windows-service
-plus Linux-VM installation, reboot and outage acceptance remains required.
+### Stage 2: Create the code on Windows
+
+4. **Windows Native host:** follow
+   [Create a new pairing code](#create-a-new-pairing-code). Answer **y** when
+   asked to authorize replacement.
+
+**Checkpoint:** you have copied a code beginning `rokorag-pair:v3:`.
+
+### Stage 3: Finish on Linux
+
+5. **Linux host:** paste the code at the waiting prompt and press Enter. Nothing
+   appears while you paste.
+   - You should see: the command finish without "Native maintenance failed".
+   - If you see "Native identity saved; application remains stopped": see
+     [If the installation was stopped](#if-the-installation-was-stopped).
+   - If you see "Saved authorization was rejected": the code was old or a newer
+     one was created. Create another code and paste it.
+   - If you see "Replacement authorization is for a different Native identity":
+     the code came from a different Native installation. Create the code on the
+     Windows host this installation should use.
+
+**Checkpoint:** search in a chat client returns results. The old pairing stopped
+working when the new one was accepted.
+
+If you are already running `sudo ./setup.sh` from a release folder, you can
+choose **3. Enter a new pairing code** instead, then type **Y** at
+**Replace the saved pairing?**.
+
+## Disconnect the Linux application
+
+This stops the Linux application using Native immediately. Indexed data and
+Docker volumes are kept. Reconnecting needs [pairing again](#pair-again).
+
+1. **Windows Native host:** open PowerShell with **Run as administrator**.
+2. Run `& 'C:\Program Files\RokoRAG\scripts\deregister-application.ps1'`.
+   - You should see: "Selected application: …".
+   - If you see "No active Docker applications are paired": there is nothing to
+     disconnect.
+3. Answer **Are you sure you want to deregister this application? [y/N]** with
+   **y**.
+
+**Checkpoint:** "Application deregistered."
+
+## If the installation was stopped
+
+If the installation was stopped with `stop.sh`, pairing again or changing the
+address saves the new details but leaves it stopped. `start.sh` would start it
+with the old details, so apply them with an update instead:
+
+1. **Linux host:** in the maintenance runtime folder, run:
+
+   ```bash
+   sudo .venv/bin/python -m scripts.deploy update \
+     --config /var/lib/rokorag/installations/rokorag/settings.json
+   ```
+
+**Checkpoint:** the update finishes and search in a chat client returns results.
+
+## If setup cannot connect to Native
+
+When `sudo ./setup.sh` cannot reach Native, it shows the saved address and
+pairing status and offers **1. Verify connection / retry**, **2. Change Native
+hostname/IP**, **3. Enter a new pairing code** and **4. Stop setup**.
+
+- For name, routing or firewall problems, fix them and choose **1**, or choose
+  **2** if the address changed.
+- Choose **3** only if Native rejected the credentials or was reinstalled.
+- **4** stops setup and keeps saved settings. Earlier setup steps are not
+  repeated when you run it again.
+
+Setup and maintenance never replace the pairing on their own after a connection
+failure. Do not delete indexed data or the identity folder to repair pairing.
+
+## How pairing works
+
+### What is paired
+
+The whole Linux application is one paired client of Native. Only one container,
+`native-gateway`, holds its Native certificate and private key while running.
+Other trusted services reach Native through it at `native-gateway:7445` on a
+private Docker network. The gateway publishes no host ports. It connects to
+Native over mutual TLS: TCP 7444 for gRPC and 7446 for HTTPS. Root-owned setup
+and maintenance on the Linux host keep the same key in
+`/var/lib/rokorag/installations/rokorag/identity/`.
+
+The gateway forwards only the application's known operations; pairing
+administration and other paths return 403. Native checks the pairing on every
+request. Signing in to a chat client and Windows file permissions are separate
+checks: being paired does not let anyone read arbitrary Windows files.
+
+Docling, FastEmbed and audio services are not on the gateway's network, and setup
+checks which services are. This does not mean all document parsing is sandboxed:
+the trusted indexing worker still parses some formats.
+
+### What a compromised component could do
+
+The whole application is the security boundary. This keeps pairing, renewal and
+recovery simple, but there is no containment between trusted services:
+
+- A compromised trusted component with gateway access has application access to
+  Native.
+- A compromised gateway or Docker administrator can use the application
+  credential.
+- AI provider API keys are stored in Windows Credential Manager under the Native
+  service account. Each is tied to its purpose, ID and exact endpoint. Any
+  trusted component can ask Native to store, check or return a key for a known
+  ID and endpoint; these identifiers are not secrets. Once returned, Native cannot
+  control where the key is sent.
+
+### Codes, replacement and revocation
+
+A pairing code begins `rokorag-pair:v3:` and expires after 30 minutes. It
+contains the Native address, a fingerprint of Native's root certificate and a
+one-time authorization. Linux checks the fingerprint and Native's TLS name before
+sending the authorization.
+
+A code created while a pairing exists records which pairing it may replace. When
+Linux enrolls with it, Native switches to the new pairing and revokes the old one
+in one step. A stale code cannot replace a later pairing, and a used code cannot
+restore a revoked one. Retrying after a lost response reuses the same key and
+authorization.
+
+Disconnecting revokes the pairing at once and ends active sessions. Replacing a
+pairing ends old chat sessions but keeps their settings; the configuration worker
+reapplies saved settings using the new pairing.
+
+### Certificate renewal
+
+The hourly `rokorag-maintain-rokorag.timer` on the Linux host renews the
+application certificate with the same key and updates only the gateway. Renewal
+needs no pairing code. Revoked applications cannot renew. Interrupted updates are
+safe to retry. A stopped installation stays stopped: maintenance waits until it is
+started.
+
+Native keeps its root, issuer and serving keys as non-exportable Windows keys.
+Renewing certificates does not change the root fingerprint. If Native's identity
+is lost, an administrator must pair again; Native never silently creates a new
+one.
+
+### Diagnostics
+
+The connection check prints the endpoint, TLS name, resolved addresses and the
+reason for a failure. Gateway logs show the upstream address, status and TLS
+failure reason, without URLs, headers, tokens or request bodies. Setup fails if
+configuration cannot be synchronised, even if every process is running.
+
+For the protocol, the files on each host and the renewal sequence, see
+[Native trust and enrollment](../reference/native-protocol/enrollment.md).

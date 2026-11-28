@@ -3,7 +3,7 @@
 See [security considerations](../../security/deployment-choices.md) for tunnel exposure, browser authorization,
 public or shared browser risks, and the Console's administrative trust boundary.
 For desktop proxy identity and why a citation needs its own browser session, see
-[Windows MCP architecture](windows-mcp-authentication.md#citation-links-and-the-separate-browser-session).
+[Windows MCP architecture](personal-sign-in.md).
 
 Update both the Windows Native app and the Docker app, then run Docker setup/update
 to apply the configuration migration and gateway changes.

@@ -26,6 +26,21 @@ stack was removed with `scripts/stop.py --mode remove`, redeploy it with
 `scripts/deploy.py update --config <saved settings file>`. Missing credentials or
 failed readiness need a repair: run server setup again.
 
+### What reset keeps
+
+Reset requires typing the exact `reset <stack>` confirmation and deletes the
+installation's application data and local credentials. Exported backup files are
+kept, and scheduling is disabled. Native keeps the installation's database
+encryption key indefinitely. Before deleting anything, reset saves the old
+installation ID, Native's public identity and the key purpose in
+`retained-keys/<installation ID>.json` beside the installation state. Keep that
+file: it contains no secret, but identifies the key needed to recover older
+backups. A fresh setup afterwards uses a new installation ID and key.
+
+If setup finds a missing key or ambiguous existing data, it stops without
+replacing or deleting anything: restore Native access and rerun setup, or reset
+explicitly.
+
 ## Windows Native host
 
 In PowerShell opened with **Run as administrator**, in `C:\Program Files\RokoRAG`:

@@ -43,7 +43,7 @@ provider configuration and acceptance requirements. The local Go bridge is shipp
 and uses browser OAuth in Personal mode. Neither cloud-provider login nor application
 pairing substitutes for document authorization.
 
-Use [chat setup](../configure/chat-clients/native-chat-setup.md), [Direct HTTPS](../configure/chat-clients/direct-https.md), and
+Use [chat setup](../configure/chat-clients/README.md), [Direct HTTPS](../configure/chat-clients/direct-https.md), and
 [Personal authorization](../configure/chat-clients/personal-sign-in.md) for current steps and
 connection-origin rules. Copy Cloudflare's route filter from the wizard.
 
@@ -601,7 +601,7 @@ establish that its managed flow supplies an Entra token usable for OBO. See
 #### Real Entra acceptance environment
 
 Use an isolated Entra workforce tenant with the app registrations and delegated
-Graph `User.Read` consent described in [enterprise chat setup](../configure/chat-clients/native-chat-setup.md#enterprise-chat-identity).
+Graph `User.Read` consent described in [enterprise chat setup](../configure/chat-clients/enterprise-identity.md).
 First validate Claude's browser authorization, RokoRAG-audience token delivery,
 Native OBO, and Graph `/me` identity lookup. Cloud-only users can exercise that
 protocol, but cannot prove Windows SID resolution: `onPremisesSecurityIdentifier`
@@ -631,7 +631,7 @@ automatically deleted or converted into production credentials.
 
 An installation paired with the normal Native identity can reuse that pairing.
 An installation paired with the former test identity can explicitly replace its
-pairing through the [local recovery prompt](../operate/pairing-initialization.md#recovering-a-changed-local-native-identity).
+pairing by [pairing again](../operate/native-pairing.md#pair-again).
 This is limited to local Windows development: the protected Native pipe authenticates
 the process, the operator approves the displayed identity change, and Docker verifies
 a new pairing before application rollout. Pending replacement state supports retries;

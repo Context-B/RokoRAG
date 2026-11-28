@@ -35,7 +35,7 @@ RokoRAG task needs them in a chat.
 | If you are… | Start with |
 | --- | --- |
 | Installing RokoRAG | [Install RokoRAG](install/install.md), [HTTPS and certificates](install/https.md), [Start, stop and reset](operate/lifecycle.md) |
-| Managing sign-in and roles | [Administrator sign-in](configure/administrator-sign-in.md) |
+| Managing sign-in and roles | [Administrator sign-in](configure/administrator-sign-in.md), [Identity maintenance and sign-in recovery](operate/identity-maintenance.md) |
 | Connecting chat clients | [How can I…: Connect chat clients](how-can-i.md#connect-chat-clients) |
 | Managing models and indexing | [Model sources](configure/models/model-sources.md), [Embedding models](configure/models/embedding-models.md), [Watched folders](configure/watched-folders.md) |
 | Operating an installation | [Backups](operate/backup-exports.md), [Restore](operate/restore-backup.md), [Native pairing](operate/native-pairing.md), [Security audit](operate/audit.md) |

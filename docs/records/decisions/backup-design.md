@@ -1,5 +1,9 @@
 # PostgreSQL backup and recovery strategy
 
+> Historical design record, including the retired Databasus implementation. Not
+> instructions: see [Backups](../../operate/backup-exports.md) and
+> [Restore a backup](../../operate/restore-backup.md).
+
 Setup generates a unique binary Percona keyring for each installation and stores
 it once in Native's Windows Credential Manager. Application databases share its
 principal key; `postgres` tables remain plain heap. The keyring is delivered to a
@@ -31,7 +35,7 @@ Continuous WAL archiving, PITR and incremental backups are outside this first
 version. **Optional encrypted exports with configurable local staging and local
 or mounted CIFS/NFS destinations, in-place restore, and encrypted TDE keyring
 inclusion in new backups are implemented. Replacement-installation recovery
-remains deferred.** See [Backup exports](backup-exports.md)
+remains deferred.** See [Backup exports](../../operate/backup-exports.md)
 for setup, capacity, rollover and customer sweep responsibilities. Databasus is no longer
 deployed; its host manager and browser controls are disabled. The legacy code
 and documentation below remain for a separate cleanup.
@@ -310,7 +314,7 @@ Run `./scriptrunner.ps1 -Category Backups`, or select **Backups** from the menu.
 **All** includes it. GitHub CI has a `backup-recovery` job. Missing Docker or
 unavailable pinned images fail the category rather than silently skipping it.
 
-The category runs backup contracts/security tests and `../../server/scripts/test_backups.py`.
+The category runs backup contracts/security tests and `../../../server/scripts/test_backups.py`.
 That script creates disposable PostgreSQL/Databasus fixtures, checks rejection of
 a missing remote mount, provisions the restricted role twice, takes a physical
 backup and performs real PITR/pgvector recovery. Its backup destination is a
