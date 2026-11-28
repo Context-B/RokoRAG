@@ -121,6 +121,7 @@ certificate trust in plain language. Identify choices that belong under
 
 ## Repository references
 
+- [UI/UX design proposal](windows-installer-ux-design.md)
 - [Requirements Traceability Matrix](requirements-traceability.md)
 - [Current installation guide](../install/install.md)
 - [Installer acceptance scenarios](../develop/acceptance-scenarios.md)
