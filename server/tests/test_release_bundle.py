@@ -1249,6 +1249,8 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertIn('native/win-x64/RokoRAG.Agent.Host.dll', bundle.namelist())
                 self.assertIn('setup.ps1', bundle.namelist())
                 self.assertIn('uninstall.ps1', bundle.namelist())
+                self.assertIn('clear-configuration-and-restart.ps1', bundle.namelist())
+                self.assertIn('clear-configuration-and-restart.ps1', native_manifest['files'])
                 self.assertNotIn('setup.sh', bundle.namelist())
                 self.assertIn('scripts/create-pairing-code.ps1', bundle.namelist())
                 self.assertIn('scripts/deregister-application.ps1', bundle.namelist())

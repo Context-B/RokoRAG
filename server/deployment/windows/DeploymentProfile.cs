@@ -1,0 +1,109 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Json.Schema;
+
+namespace RokoRAG.Deploy;
+
+internal sealed record DeploymentProfile(string Name, string Storage, uint Memory, uint? Cpus, JsonObject Document)
+{
+    public int HttpsPort => (int?)Document["ingress"]?["port"] ?? 443;
+
+    public static DeploymentProfile Read(string filename)
+    {
+        var profile = JsonNode.Parse(File.ReadAllText(filename))?.AsObject()
+            ?? throw new InvalidDataException("Expected a deployment profile.");
+        return Validate(profile);
+    }
+
+    static DeploymentProfile Validate(JsonObject profile)
+    {
+        if (profile["runtime"]?.GetValue<string>() != "wsl-containers")
+            throw new InvalidDataException("This profile selects Linux Swarm. Use its existing setup command.");
+        var schema = JsonSchema.FromFile(Path.Combine(AppContext.BaseDirectory, "deployment.schema.json"));
+        var evaluation = schema.Evaluate(profile, new EvaluationOptions { OutputFormat = OutputFormat.List });
+        if (!evaluation.IsValid)
+        {
+            var fields = evaluation.Details.Where(x => !x.IsValid && x.HasErrors)
+                .Select(x => x.InstanceLocation.ToString()).Distinct();
+            throw new InvalidDataException("Invalid deployment profile. Check fields: " + string.Join(", ", fields));
+        }
+        string name = (string)profile["stack"]!;
+        if (!Regex.IsMatch(name, @"^[a-z][a-z0-9-]{0,30}$"))
+            throw new InvalidDataException("Use up to 31 lowercase letters, digits and hyphens, starting with a letter.");
+        var settings = profile["settings"]!.AsObject();
+        if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
+            (bool)profile["observability"]! || (string?)profile["ingress"]?["mode"] != "generated" ||
+            profile["backup_storage"] is not null ||
+            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true" ||
+            new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }.Any(k => !string.IsNullOrEmpty((string?)settings[k])))
+            throw new InvalidDataException("Select generated HTTPS, Native and CPU processing. Audio, observability and Linux backup storage are unsupported in this deployment path.");
+        if ((string?)settings["MCP_ENABLED"] == "true" &&
+            ((string?)settings["MCP_CLAUDE_ENABLED"] != "true" || (string?)settings["MCP_OPENAI_ENABLED"] != "false" ||
+             (string?)settings["MCP_IDENTITY_MODE"] != "native_single_user"))
+            throw new InvalidDataException("Windows MCP supports Claude through Cloudflare in Personal mode. Set MCP_CLAUDE_ENABLED to true, MCP_OPENAI_ENABLED to false, and MCP_IDENTITY_MODE to native_single_user.");
+        var wsl = profile["wsl_containers"]!;
+        string storage = (string)wsl["storage_path"]!;
+        if (!Path.IsPathFullyQualified(storage) || storage.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new InvalidDataException("Choose an absolute Windows storage directory on a local drive.");
+        return new(name, Path.GetFullPath(storage), (uint?)wsl["memory_mb"] ?? 8192, (uint?)wsl["cpu_count"], profile);
+    }
+
+    // The guide only creates a profile. The release planner and executor also accept
+    // hand-edited profiles and do not require answering the questions again.
+    public static void Configure(string destination, string template, string source)
+    {
+        if (File.Exists(destination)) throw new IOException("Choose a new filename to preserve your existing settings.");
+        var profile = JsonNode.Parse(File.ReadAllText(template))!.AsObject();
+        if ((int?)profile["version"] != 1)
+            throw new InvalidDataException("Choose the deployment JSON produced by Linux setup as the starting profile.");
+        string Ask(string prompt, string fallback)
+        {
+            Console.Write($"{prompt} [{fallback}]: ");
+            var answer = Console.ReadLine() ?? throw new EndOfStreamException("Setup input ended before the profile was saved.");
+            return string.IsNullOrWhiteSpace(answer) ? fallback : answer.Trim();
+        }
+        var name = Ask("Installation name", (string?)profile["stack"] ?? "rokorag");
+        var host = Ask("Console HTTPS hostname", (string?)profile["ingress"]?["hostname"] ?? "rokorag.localhost");
+        if (Uri.CheckHostName(host) == UriHostNameType.Unknown)
+            throw new InvalidDataException("Enter a hostname or IP address without a scheme, port or path.");
+        if (!int.TryParse(Ask("Console HTTPS port", "443"), out int port) || port is < 1 or > 65535)
+            throw new InvalidDataException("Enter an HTTPS port from 1 to 65535.");
+        var storage = Ask("Windows directory for container storage", Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "wsl"));
+        var memory = uint.Parse(Ask("Session memory in MiB", "8192"));
+        var claude = Ask("Enable Claude through Cloudflare (yes/no)", "no").ToLowerInvariant();
+        if (claude is not ("yes" or "no"))
+            throw new InvalidDataException("Enter yes or no for Claude through Cloudflare.");
+        foreach (var key in new[] { "$schema", "_instructions", "docker_context", "wsl_distribution", "wsl_runtime_sid", "backup_storage" })
+            profile.Remove(key);
+        profile["stack"] = name;
+        profile["version"] = 2;
+        profile["runtime"] = "wsl-containers";
+        profile["wsl_containers"] = new JsonObject { ["memory_mb"] = memory, ["storage_path"] = storage };
+        profile["ingress"] = new JsonObject
+        {
+            ["version"] = 1,
+            ["hostname"] = host,
+            ["port"] = port,
+            ["mode"] = "generated",
+            ["revision"] = Guid.NewGuid().ToString("N")
+        };
+        profile["native_agent"] = true;
+        profile["insecure_local_development"] = false;
+        profile["observability"] = false;
+        var settings = profile["settings"]!.AsObject();
+        settings["STACK_NAME"] = name;
+        settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
+        foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED", "DOCLING_AUDIO_ENABLED" }) settings[key] = "false";
+        foreach (string key in new[] { "MCP_ENABLED", "MCP_CLAUDE_ENABLED" }) settings[key] = claude == "yes" ? "true" : "false";
+        if (claude == "yes") settings["MCP_IDENTITY_MODE"] = "native_single_user";
+        foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] = "";
+        string normalized = Commands.Run(Path.Combine(source, ".venv", "Scripts", "python.exe"),
+            ["-m", "scripts.deployment.windows_plan", "normalize", destination], source, profile.ToJsonString());
+        profile = JsonNode.Parse(normalized)!.AsObject();
+        Validate(profile);
+        using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        System.Text.Json.JsonSerializer.Serialize(file, profile, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        Console.WriteLine($"Saved CPU deployment profile to {destination}.");
+    }
+}

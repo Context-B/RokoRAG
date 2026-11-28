@@ -3,9 +3,11 @@ from pathlib import Path
 import shlex
 
 ACTIONS = ('start', 'stop', 'restart', 'reset')
+WINDOWS_ACTIONS = (*ACTIONS, 'clear-configuration-and-restart')
 
 
 def write_launchers(destination, runtime=None):
+    """Write release launchers or Linux-only launchers for an installed runtime."""
     destination = Path(destination)
     if runtime is None:
         (destination / 'uninstall.ps1').write_text(
@@ -25,9 +27,10 @@ def write_launchers(destination, runtime=None):
         shell.write_text(f'#!/usr/bin/env bash\nset -euo pipefail\n{root}\n'
                          f'exec bash {command} "$@"\n', newline='\n')
         shell.chmod(0o755)
-        if runtime is None and action != 'restore':
+    if runtime is None:
+        for action in WINDOWS_ACTIONS:
             (destination / f'{action}.ps1').write_text(
-                f'& (Join-Path $PSScriptRoot "scripts/lifecycle.ps1") -Action {action}\nexit $LASTEXITCODE\n')
+                f'& (Join-Path $PSScriptRoot "scripts/lifecycle.ps1") -Action \'{action}\'\nexit $LASTEXITCODE\n')
 
 
 if __name__ == '__main__':

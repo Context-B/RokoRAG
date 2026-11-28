@@ -22,7 +22,7 @@ function setup(address = false, activityStep = false, storage = new Map(), login
     'verification-events', 'wizard-log', 'wizard-copy', 'verify-address'].map(id => [id, element()]));
   if (activityStep) for (const id of ['activity-dialog', 'activity-review', 'activity-dismiss',
     'activity-accept', 'activity-reject', 'activity-evidence', 'activity-summary', 'activity-description', 'activity-error', 'activity-progress']) ids[id] = element();
-  if (activityStep === 4) for (const id of ['document-confirm', 'document-confirmation', 'finish-reason', 'document-next-action', 'wizard-complete']) ids[id] = element();
+  if (activityStep === 4) for (const id of ['finish-reason', 'wizard-complete', 'wizard-complete-attempt']) ids[id] = element();
   const page = ids['claude-wizard']; page.dataset = {client: 'client-a', step: '1'}; page.isConnected = true;
   page.dataset.loginReady = String(loginReady);
   const form = ids['wizard-save'], token = element(), submit = element();
@@ -58,7 +58,7 @@ function setup(address = false, activityStep = false, storage = new Map(), login
         });
         return {ok: decisionOK, json: async () => ({confirmed: options.body.get('decision') === 'accept'})};
       }
-      return {ok: true, json: async () => evidence};
+      return {ok: !evidence.unavailable, json: async () => evidence};
     },
     setTimeout: fn => { callback = fn; },
   });
@@ -97,22 +97,23 @@ const candidateEvidence = (attempt = 'attempt-a', event = 'event-a') => ({maximu
   checks: [], events: {}, message: '', attempt,
   activity: {id: event, operation: 'tools/list', at: '2026-10-31T03:00:00Z'}});
 
-// Require delivery evidence for the current attempt and preserve a matching user
-// confirmation across polls.
-test('Finish requires matching delivery and confirmation; polling does not clear it', async () => {
+// The finish action submits the attempt that passed verification.
+test('Finish follows the current checks and submits their attempt', async () => {
   const ui = setup(false, 4); await ui.settled();
-  assert.equal(ui.ids['document-confirmation'].hidden, true);
-  const evidence = {...candidateEvidence(), maximum: 4, activity: null, document_delivered: true,
-    complete_allowed: true, confirmation_binding: 'connection-a', next_action: 'Confirm your document', events: {document: {at: '2026-10-31T03:00:00Z'}}};
-  await ui.poll(evidence);
-  assert.equal(ui.ids['document-confirmation'].hidden, false);
   assert.equal(ui.ids['wizard-complete'].disabled, true);
-  ui.ids['document-confirm'].checked = true; ui.ids['document-confirm'].emit('change');
+  const evidence = {...candidateEvidence(), maximum: 4, activity: null, document_delivered: true,
+    complete_allowed: true, next_action: 'Confirm your document', events: {document: {at: '2026-10-31T03:00:00Z'}}};
+  await ui.poll(evidence);
   assert.equal(ui.ids['wizard-complete'].disabled, false);
-  await ui.poll({...evidence, events: {document: {at: '2026-10-31T03:00:05Z'}}});
-  assert.equal(ui.ids['document-confirm'].checked, true);
-  await ui.poll({...evidence, attempt: 'new-attempt'});
-  assert.equal(ui.ids['document-confirm'].checked, false);
+  assert.equal(ui.ids['wizard-complete-attempt'].value, 'attempt-a');
+  assert.equal(ui.ids['finish-reason'].textContent, 'Confirm your document');
+  await ui.poll({unavailable: true});
+  assert.equal(ui.ids['wizard-complete'].disabled, true);
+  assert.equal(ui.ids['wizard-complete-attempt'].value, '');
+  assert.match(ui.ids['verification-state'].textContent, /Cannot refresh verification/);
+  await ui.poll({...evidence, attempt: 'new-attempt', complete_allowed: false, next_action: 'Test the new attempt'});
+  assert.equal(ui.ids['wizard-complete-attempt'].value, '');
+  assert.equal(ui.ids['finish-reason'].textContent, 'Test the new attempt');
   assert.equal(ui.ids['wizard-complete'].disabled, true);
 });
 

@@ -8,7 +8,7 @@ from shared.public_urls import URL_PATHS, public_urls, settings_for
 def validate(value):
     if not isinstance(value, dict) or value.get('version') != 1:
         raise ValueError('Unsupported HTTPS configuration version.')
-    allowed = {'version', 'hostname', 'mode', 'challenge', 'email', 'staging', 'revision', 'validity_days', 'identity_origin'}
+    allowed = {'version', 'hostname', 'port', 'mode', 'challenge', 'email', 'staging', 'revision', 'validity_days', 'identity_origin'}
     if set(value) - allowed:
         raise ValueError('Unknown HTTPS configuration field.')
     value = dict(value)
@@ -24,6 +24,8 @@ def validate(value):
         if (len(hostname) > 253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', p) for p in hostname.split('.'))):
             raise ValueError('Enter a hostname or IP address without a scheme, port, or path.')
     value['hostname'] = hostname
+    if 'port' in value and (type(value['port']) is not int or not 1 <= value['port'] <= 65535):
+        raise ValueError('HTTPS port must be a whole number from 1 to 65535.')
     if value.get('mode') not in {'manual', 'acme', 'generated'}:
         raise ValueError('Choose ACME, a provided certificate, or a generated certificate.')
     if value['mode'] == 'generated':

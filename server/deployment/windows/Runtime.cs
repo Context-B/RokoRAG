@@ -1,0 +1,420 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.WSL.Containers;
+
+namespace RokoRAG.Deploy;
+
+internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
+    JsonObject stack, string stateDirectory, Func<string, string?, string> helper)
+{
+    readonly string owner = profile.Name;
+    readonly JsonObject services = stack["services"]!.AsObject();
+    string Name(string resource) => $"{owner}-{resource}";
+    string Volume(string key) => (string)stack["volumes"]![key]!["name"]!;
+    string Network(string key) => Name(key);
+    string KeyVolume => Name("volatile-keys");
+
+    public static void Validate(JsonObject stack)
+    {
+        foreach (var (name, node) in stack["services"]!.AsObject())
+        {
+            if (name is not ("postgres" or "one-time-db-migrate") && !ServiceOrder.Contains(name))
+                throw new InvalidDataException($"Unsupported Windows service {name}.");
+            var spec = node!.AsObject();
+            foreach (var field in spec.Select(x => x.Key))
+                if (field is not ("image" or "command" or "entrypoint" or "environment" or "user" or "hostname" or "labels"
+                    or "deploy" or "volumes" or "configs" or "secrets" or "networks" or "ports" or "healthcheck"))
+                    throw new InvalidDataException($"{name}: unsupported service setting {field}.");
+            var deploy = spec["deploy"]!.AsObject();
+            foreach (var field in deploy.Select(x => x.Key))
+                if (field is not ("replicas" or "labels" or "placement" or "restart_policy" or "update_config" or "resources"))
+                    throw new InvalidDataException($"{name}: unsupported deployment setting {field}.");
+            if (deploy["placement"] is JsonObject placement &&
+                (placement.Count != 1 || placement["constraints"] is not JsonArray constraints ||
+                constraints.Any(c => (string?)c != "node.role == manager" &&
+                    (string?)c != "node.labels.rokorag.installation == " + (string?)deploy["labels"]?["com.stowers.rokorag.managed"])))
+                throw new InvalidDataException($"{name}: unsupported placement constraint.");
+            if (deploy["restart_policy"] is JsonObject restart && (restart.Count != 2 ||
+                (string?)restart["condition"] != "any" || (string?)restart["delay"] != "5s"))
+                throw new InvalidDataException($"{name}: unsupported restart policy.");
+            if (deploy["update_config"] is JsonObject update && (update.Count != 4 ||
+                (int?)update["parallelism"] != 1 || (string?)update["failure_action"] != "pause" ||
+                (string?)update["monitor"] is not ("15s" or "60s") ||
+                (string?)update["order"] is not ("stop-first" or "start-first")))
+                throw new InvalidDataException($"{name}: unsupported update policy.");
+            if (spec["healthcheck"] is JsonObject health &&
+                (health.Any(f => f.Key is not ("test" or "interval" or "timeout" or "start_period" or "retries")) ||
+                 health["test"] is not JsonArray test || test.Count < 2 || (string?)test[0] is not ("CMD" or "CMD-SHELL")))
+                throw new InvalidDataException($"{name}: unsupported health check.");
+            if (spec["networks"] is JsonObject networks &&
+                networks.Any(n => n.Value!.AsObject().Any(f => f.Key != "aliases")))
+                throw new InvalidDataException($"{name}: unsupported network attachment options.");
+            if (deploy["resources"] is JsonObject limits &&
+                (limits.Any(x => x.Key != "limits") || limits["limits"]!.AsObject().Any(x => x.Key != "memory")))
+                throw new InvalidDataException($"{name}: unsupported resource reservation.");
+            foreach (var mount in spec["volumes"]?.AsArray() ?? [])
+            {
+                if (mount!.AsObject().Any(f => f.Key is not ("type" or "source" or "target" or "read_only" or "bind")) ||
+                    mount["bind"] is JsonObject bind && (bind.Count != 1 || (string?)bind["propagation"] != "rprivate"))
+                    throw new InvalidDataException($"{name}: unsupported mount options.");
+                if ((string?)mount["type"] == "volume") continue;
+                var target = (string?)mount["target"];
+                if ((string?)mount["type"] != "bind" || target is not ("/var/lib/rokorag/models" or "/run/rokorag-keys"
+                    or "/run/rokorag-exports" or "/run/rokorag-ingress" or "/etc/traefik/dynamic" or "/etc/traefik/certificates"
+                    or "/run/rokorag-ca"))
+                    throw new InvalidDataException($"{name}: unsupported host mount {target}.");
+            }
+        }
+    }
+
+    void EnsureVolume(string name, bool volatileKeys = false)
+    {
+        if (commands.Inspect("volume", name) is JsonObject existing)
+        {
+            if ((string?)existing["Labels"]?["rokorag.installation"] != owner)
+                throw new InvalidDataException($"Volume {name} belongs to a different installation.");
+            return;
+        }
+        var args = new List<string> { "volume", "create", "-l", $"rokorag.installation={owner}" };
+        if (volatileKeys) args.AddRange(["-d", "guest", "-o", "type=tmpfs", "-o", "device=tmpfs", "-o", "o=noswap"]);
+        args.Add(name);
+        commands.Wsl(args.ToArray());
+    }
+
+    public void Apply()
+    {
+        ApplyDatabase();
+        ReconcileReplicaCounts();
+        VerifyPrivateNetwork();
+        // The default Docling CPU pipeline needs its verified OCR weights before workers accept jobs.
+        commands.Wsl("run", "--rm", "-u", "0", "-v", $"{Name("models")}:/var/lib/rokorag/models",
+            "--entrypoint", "/app/.venv/bin/python", (string)services["rokorag"]!["image"]!,
+            "-c", "from shared.docling_models import prepare; prepare('rapidocr-latin')");
+        foreach (string service in ServiceOrder.Where(services.ContainsKey))
+        {
+            RunService(service);
+            // Realm discovery must succeed before the OIDC proxies can become healthy.
+            if (service == "keycloak") helper("administrator", null);
+            if (service == "console") helper("verify-gateway", null);
+        }
+    }
+
+    public void RemoveDisabledClaudeServices()
+    {
+        // The tunnel manager owns the outbound connector. Stop it first when
+        // the deployment profile no longer enables Claude.
+        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude" })
+        {
+            if (services.ContainsKey(service)) continue;
+            string name = Name(service);
+            if (commands.Inspect("container", name) is JsonObject existing)
+                RemoveOwned(name, existing);
+        }
+    }
+
+    // Bridge membership grants access to the mTLS gateway. Refuse a drifted session
+    // before starting the gateway or handing it application credentials.
+    void VerifyPrivateNetwork()
+    {
+        var allowed = new HashSet<string>();
+        foreach (var (service, spec) in services)
+        {
+            bool attached = spec!["networks"] is JsonObject mappings
+                ? mappings.ContainsKey("native-access")
+                : spec["networks"]!.AsArray().Any(n => (string?)n == "native-access");
+            if (!attached) continue;
+            int replicas = (int?)spec["deploy"]?["replicas"] ?? 1;
+            for (int i = 1; i <= replicas; i++) allowed.Add(ReplicaName(service, i));
+        }
+        var network = commands.Inspect("network", Network("native-access"))
+            ?? throw new InvalidDataException("Missing Native access network.");
+        foreach (var (_, endpoint) in network["Containers"]?.AsObject() ?? new JsonObject())
+        {
+            string container = (string)endpoint!["Name"]!;
+            if (!allowed.Contains(container) ||
+                (string?)commands.Inspect("container", container)?["Config"]?["Labels"]?["rokorag.installation"] != owner)
+                throw new InvalidDataException($"Unexpected container on the Native access network: {container}.");
+        }
+        var gateway = commands.Inspect("container", Name("native-gateway"));
+        if (gateway != null && (gateway["NetworkSettings"]!["Networks"]!.AsObject().Count != 1 ||
+            gateway["NetworkSettings"]!["Networks"]![Network("native-access")] == null ||
+            gateway["HostConfig"]?["PortBindings"] is JsonObject ports && ports.Count != 0))
+            throw new InvalidDataException("Existing Native gateway has unexpected network attachments or published ports.");
+    }
+
+    void ReconcileReplicaCounts()
+    {
+        // Labels bind each replica to its service, so scale-down cannot remove a
+        // similarly named container owned by another service or installation.
+        string ids = commands.Wsl("container", "list", "--all", "-q", "--filter", $"label=rokorag.installation={owner}");
+        foreach (string id in ids.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var info = JsonNode.Parse(commands.Wsl("container", "inspect", id))![0]!.AsObject();
+            var labels = info["Config"]!["Labels"]!;
+            if ((string?)labels["rokorag.service"] is not string service || !services.ContainsKey(service)) continue;
+            int desired = (int?)services[service]!["deploy"]?["replicas"] ?? 1;
+            if (int.TryParse((string?)labels["rokorag.replica"], out var replica) && replica > desired)
+                RemoveOwned(id, info);
+        }
+    }
+
+    string ReplicaName(string service, int replica) => Name(service) + (replica == 1 ? "" : $"-{replica}");
+
+    internal void ApplyDatabase()
+    {
+        var databaseVolume = Volume("postgres_data");
+        var ledgerPath = Path.Combine(stateDirectory, "runtime.json");
+        var ledger = File.Exists(ledgerPath) ? JsonNode.Parse(File.ReadAllText(ledgerPath))!.AsObject() : new JsonObject();
+        void Save() => Installation.Write(ledgerPath, ledger.ToJsonString());
+        var job = services["one-time-db-migrate"]!;
+        string migration = Fingerprint(job);
+        if (ledger["migration"] != null && (string?)ledger["migration"] != migration)
+            throw new InvalidOperationException("Release upgrades require backup and migration support. The installed database has been preserved.");
+        var recordedVolume = commands.Inspect("volume", databaseVolume);
+        bool hasVolume = recordedVolume != null;
+        if (ledger["databaseCreated"] != null && (string?)recordedVolume?["CreatedAt"] != (string?)ledger["databaseCreated"])
+            throw new InvalidDataException("The saved PostgreSQL volume has been replaced.");
+        if (ledger.ContainsKey("database") && (!hasVolume || (string?)ledger["database"] != databaseVolume))
+            throw new InvalidDataException("Saved PostgreSQL volume is missing or its identity changed.");
+        if (!ledger.ContainsKey("id"))
+        {
+            if (hasVolume) throw new InvalidDataException("Existing database has no matching installation identity.");
+            ledger["id"] = Guid.NewGuid().ToString();
+            Save();
+        }
+        foreach (var network in stack["networks"]!.AsObject())
+        {
+            string name = Network(network.Key);
+            var found = commands.Inspect("network", name);
+            if (found == null) commands.Wsl("network", "create", "--label", $"rokorag.installation={owner}", name);
+            else if ((string?)found["Labels"]?["rokorag.installation"] != owner)
+                throw new InvalidDataException($"Network {name} belongs to a different installation.");
+        }
+        foreach (var spec in services.Select(x => x.Value!))
+            foreach (var mount in spec["volumes"]?.AsArray() ?? [])
+                if ((string?)mount!["type"] == "volume") EnsureVolume(Volume((string)mount["source"]!));
+        EnsureVolume(Name("models"));
+        EnsureVolume(KeyVolume, true);
+        ledger["database"] = databaseVolume;
+        ledger["databaseCreated"] = (string?)commands.Inspect("volume", databaseVolume)!["CreatedAt"];
+        Save();
+        string image = (string)services["postgres"]!["image"]!;
+        PrepareKey(image, ledger, Save);
+        RunService("postgres");
+        VerifyDatabase();
+        if ((string?)ledger["migration"] != migration)
+        {
+            string name = Name("one-time-db-migrate");
+            var previous = commands.Inspect("container", name);
+            if (previous != null && (string?)previous["State"]?["Status"] == "exited" &&
+                (int?)previous["State"]?["ExitCode"] != 0) RemoveOwned(name, previous);
+            Start("one-time-db-migrate", job, name, true);
+            Wait(name, true);
+            VerifyDatabase();
+            ledger["migration"] = migration;
+            Save();
+        }
+    }
+
+    static readonly string[] ServiceOrder = {"native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","bifrost",
+            "oauth2-proxy","signoz-authz","native-configuration-worker","keycloak-audit-worker",
+            "rokorag","mcp-claude","mcp-tunnel-manager","console","docling-model-worker","indexing-worker","scan-worker"};
+
+    static string Fingerprint(JsonNode value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value.ToJsonString())));
+
+    void VerifyDatabase()
+    {
+        var env = services["postgres"]!["environment"]!;
+        string answer = commands.Wsl("exec", "-u", "postgres", Name("postgres"), "psql", "-XAt",
+            "-v", "ON_ERROR_STOP=1", "-U", (string)env["POSTGRES_USER"]!, "-d", (string)env["POSTGRES_DB"]!,
+            "-c", "SELECT current_setting('pg_tde.wal_encrypt')::bool AND current_setting('pg_tde.enforce_encryption')::bool AND current_setting('server_encoding')='UTF8' AND current_setting('default_table_access_method')='tde_heap' AND NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_am a ON a.oid=c.relam WHERE c.relkind='r' AND c.relpersistence='p' AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND a.amname <> 'tde_heap'); SELECT pg_tde_verify_default_key();");
+        if (answer.Split('\n')[0].Trim() != "t") throw new InvalidDataException("Database encryption verification failed.");
+    }
+
+    void PrepareKey(string image, JsonObject ledger, Action save)
+    {
+        // Another mount must hold the tmpfs alive until postgres starts.
+        string holder = Name("key-loader");
+        if (commands.Inspect("container", holder) is not JsonObject found)
+            commands.Wsl("run", "-d", "--name", holder, "--label", $"rokorag.installation={owner}", "--network", "none",
+                "-u", "0", "-v", $"{KeyVolume}:/key", "--entrypoint", "/bin/sleep", image, "infinity");
+        else
+        {
+            if ((string?)found["Config"]?["Labels"]?["rokorag.installation"] != owner)
+                throw new InvalidDataException("Key loader ownership mismatch.");
+            if ((bool?)found["State"]?["Running"] != true) commands.Wsl("start", holder);
+        }
+        commands.Wsl("exec", holder, "sh", "-ec", "findmnt -n -M /key -o FSTYPE,OPTIONS | grep -E '^tmpfs .*noswap'");
+        string Request(string? candidate) => helper("key", new JsonObject
+        {
+            ["installation_id"] = (string?)ledger["id"],
+            ["candidate"] = candidate
+        }.ToJsonString());
+        string key = Request(null);
+        if (key == "missing")
+        {
+            var files = commands.Wsl("run", "--rm", "--network", "none", "-v", $"{Volume("postgres_data")}:/check:ro", "--entrypoint", "ls", image, "-A", "/check");
+            if (files.Length != 0 || ledger.ContainsKey("creationAttempted"))
+                throw new InvalidDataException("Missing Native key for previously initialized data. Restore the original key.");
+            // Windows Python writes CRLF to stdout. Bash needs LF, including in the SQL heredoc.
+            string generate = helper("generator", null).ReplaceLineEndings("\n");
+            // Keep the generator's PGDATA and candidate entirely on verified no-swap tmpfs.
+            string workspace = "/key/generate-" + Guid.NewGuid().ToString("N");
+            commands.Wsl("exec", holder, "install", "-d", "-o", "postgres", "-g", "postgres", workspace);
+            commands.Wsl("exec", "-u", "postgres", holder, "bash", "-ec", generate.Replace("/work", workspace));
+            string candidate = commands.Wsl("exec", holder, "base64", "-w0", workspace + "/tde.keyring");
+            ledger["creationAttempted"] = true;
+            save();
+            key = Request(candidate);
+        }
+        // Never replace a live, different key. The private pipe keeps key bytes out of argv.
+        Commands.Run("wslc", ["--session",owner,"exec","-i",holder,"sh","-ec",
+            "umask 077; base64 -d >/key/incoming; chown postgres:postgres /key/incoming; if test -f /key/tde.keyring; then a=$(sha256sum /key/incoming); b=$(sha256sum /key/tde.keyring); rm /key/incoming; test \"${a%% *}\" = \"${b%% *}\"; else mv /key/incoming /key/tde.keyring; fi"], input: key);
+    }
+
+    void RunService(string service)
+    {
+        var spec = services[service]!;
+        int replicas = (int?)spec["deploy"]?["replicas"] ?? 1;
+        for (int i = 1; i <= replicas; i++)
+        {
+            string name = ReplicaName(service, i);
+            var replicaSpec = spec;
+            // The shared template uses Swarm's one-based slot to select a file queue.
+            // Resolve it before hashing so previously created workers are replaced.
+            if ((string?)spec["environment"]?["PIPELINE_SLOT"] == "{{.Task.Slot}}")
+            {
+                replicaSpec = spec.DeepClone();
+                replicaSpec["environment"]!["PIPELINE_SLOT"] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Start(service, replicaSpec, name, false, i);
+            Wait(name, false, DirectHealthCommand(spec));
+        }
+    }
+
+    void RemoveOwned(string name, JsonObject existing)
+    {
+        if ((string?)existing["Config"]?["Labels"]?["rokorag.installation"] != owner)
+            throw new InvalidDataException($"Refusing to replace unowned container {name}.");
+        commands.Wsl("remove", "-f", name);
+    }
+
+    void Start(string service, JsonNode spec, string name, bool job, int replica = 1)
+    {
+        string hash = Fingerprint(spec);
+        if (DirectHealthCommand(spec) != null) hash += "-direct-health";
+        var current = commands.Inspect("container", name);
+        if (current != null)
+        {
+            if ((string?)current["Config"]?["Labels"]?["rokorag.installation"] == owner &&
+                (string?)current["Config"]?["Labels"]?["rokorag.spec"] == hash)
+            {
+                if ((bool?)current["State"]?["Running"] == true || job && (string?)current["State"]?["Status"] == "exited") return;
+                if ((string?)current["State"]?["Status"] == "created")
+                {
+                    // Creation may have been interrupted before all private networks were attached.
+                    RemoveOwned(name, current);
+                }
+                else
+                {
+                    commands.Wsl("start", name);
+                    return;
+                }
+            }
+            else RemoveOwned(name, current);
+        }
+        var args = new List<string>{"create","--name",name,"--label",$"rokorag.installation={owner}",
+            "--label",$"rokorag.spec={hash}","--label",$"rokorag.service={service}","--label",$"rokorag.replica={replica}","--restart",job ? "no":"always"};
+        var networks = spec["networks"] is JsonObject named
+            ? named.Select(pair => pair.Key).ToArray()
+            : spec["networks"]!.AsArray().Select(x => (string)x!).ToArray();
+        IEnumerable<string> Aliases(string network) =>
+            spec["networks"] is JsonObject mappings && mappings[network]?["aliases"] is JsonArray extra
+                ? extra.SelectMany(alias => new[] { "--network-alias", (string)alias! }) : [];
+        args.AddRange(["--network", Network(networks[0]), "--network-alias", service]);
+        args.AddRange(Aliases(networks[0]));
+        foreach (var (key, value) in spec["environment"]!.AsObject())
+            args.AddRange(["-e", $"{key}={value}"]);
+        foreach (var field in new[] { ("user", "--user"), ("hostname", "--hostname") })
+            if (spec[field.Item1] != null) args.AddRange([field.Item2, (string)spec[field.Item1]!]);
+        if (spec["deploy"]?["resources"]?["limits"]?["memory"] is JsonNode memory)
+            args.AddRange(["--memory", (string)memory!]);
+        foreach (var port in spec["ports"]?.AsArray() ?? [])
+        {
+            // Model replicas are addressed by service DNS; only the first gets a debug port.
+            if (name == Name(service))
+                args.AddRange(["-p", $"{(service == "traefik" ? "0.0.0.0" : "127.0.0.1")}:{port!["published"]}:{port["target"]}/{port["protocol"]}"]);
+        }
+        foreach (var m in spec["volumes"]?.AsArray() ?? [])
+        {
+            string target = (string)m!["target"]!;
+            string source = (string)m["source"]!;
+            if ((string?)m["type"] == "volume") source = Volume(source);
+            else if (target == "/run/rokorag-keys") source = KeyVolume;
+            else if (target == "/var/lib/rokorag/models") source = Name("models");
+            else if (!File.Exists(source) && !Directory.Exists(source))
+                throw new InvalidDataException($"Missing mount for {service}: {target}.");
+            args.AddRange(["-v", $"{source}:{target}" + ((bool?)m["read_only"] == true ? ":ro" : "")]);
+        }
+        if (DirectHealthCommand(spec) != null)
+            args.Add("--no-healthcheck");
+        else if (spec["healthcheck"] is JsonObject health)
+        {
+            var test = health["test"]!.AsArray().Select(x => (string)x!).ToArray();
+            string cmd = test[0] == "CMD-SHELL" ? test[1] : string.Join(" ", test.Skip(1).Select(x => "'" + x.Replace("'", "'\"'\"'") + "'"));
+            args.AddRange(["--health-cmd", cmd]);
+            foreach (var field in new[] { "interval", "timeout", "retries", "start_period" })
+                if (health[field] != null) args.AddRange(["--health-" + field.Replace('_', '-'), health[field]!.ToString()]);
+        }
+        string[] entry = spec["entrypoint"]?.AsArray().Select(x => (string)x!).ToArray() ?? [];
+        if (entry.Length > 0) args.AddRange(["--entrypoint", entry[0]]);
+        var command = spec["command"]?.AsArray().Select(x => (string)x!).ToArray() ?? [];
+        if (entry.Length == 0 && spec["entrypoint"] != null && command.Length > 0)
+        {
+            args.AddRange(["--entrypoint", command[0]]);
+            command = command[1..];
+        }
+        args.Add((string)spec["image"]!);
+        args.AddRange(entry.Skip(1));
+        args.AddRange(command);
+        commands.Wsl(args.ToArray());
+        foreach (string network in networks.Skip(1)) commands.Wsl(["network", "connect", "--network-alias", service, .. Aliases(network), Network(network), name]);
+        using var container = session.OpenContainer(name, ProcessOutputMode.Discard);
+        container.Start();
+    }
+
+    // WSL's health flag wraps commands in /bin/sh. The release's distroless
+    // OAuth proxy needs its configuration check executed directly.
+    static string[]? DirectHealthCommand(JsonNode spec) =>
+        spec["healthcheck"]?["test"] is JsonArray test &&
+        (string?)test[0] == "CMD" && (string?)test[1] == "/bin/oauth2-proxy"
+            ? test.Skip(1).Select(arg => (string)arg!).ToArray()
+            : null;
+
+    void Wait(string name, bool job, string[]? directCheck = null)
+    {
+        // Allow initial CPU model loading and Keycloak schema initialization.
+        var deadline = DateTime.UtcNow.AddMinutes(5);
+        do
+        {
+            var info = JsonNode.Parse(commands.Wsl("inspect", name))![0]!["State"]!;
+            if ((string?)info["Status"] == "exited")
+            {
+                if (job && (int?)info["ExitCode"] == 0) return;
+                throw new InvalidOperationException($"{name} exited with {info["ExitCode"]}. Inspect its logs before retrying.");
+            }
+            string? health = (string?)info["Health"]?["Status"];
+            if (health == "unhealthy") throw new InvalidOperationException($"{name} is unhealthy.");
+            if (!job && (bool?)info["Running"] == true && health is null or "healthy")
+            {
+                if (directCheck != null)
+                    commands.Wsl(["exec", name, .. directCheck]);
+                return;
+            }
+            Thread.Sleep(1000);
+        } while (DateTime.UtcNow < deadline);
+        throw new TimeoutException($"Timed out waiting for {name}.");
+    }
+}

@@ -8,6 +8,8 @@ host indexes documents and serves search to the **Console** and to chat clients
 such as Claude and ChatGPT. See [Terms](reference/terms.md) for the names used
 throughout.
 
+The development branch also includes a single-workstation Windows deployment. See the [WSL Containers developer setup](../server/deployment/windows/README.md).
+
 The documentation is being reorganised. Guides not yet rewritten in the task
 format are listed under [Other tasks](how-can-i.md#other-tasks).
 

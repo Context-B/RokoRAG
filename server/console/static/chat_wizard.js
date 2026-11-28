@@ -33,7 +33,7 @@
   const form = document.getElementById('wizard-save');
   const next = document.getElementById('wizard-next');
   const finish = document.getElementById('wizard-complete');
-  const documentConfirm = document.getElementById('document-confirm');
+  const finishAttempt = document.getElementById('wizard-complete-attempt');
   const step = Number(page.dataset.step);
   for (const name of ['htmx:responseError', 'htmx:sendError', 'htmx:timeout']) {
     page.addEventListener(name, () => {
@@ -41,23 +41,14 @@
     });
   }
   let dirty = false, evidence;
-  let deliveryEvidence = '';
   const csrfHeaders = () => ({'X-CSRF-Token': document.querySelector?.('meta[name="csrf-token"]')?.content || ''});
   function updateFinish() {
     if (!finish) return;
-    const delivered = !!evidence?.document_delivered;
-    const signature = delivered ? evidence.attempt + ':' + (evidence.confirmation_binding || '') : '';
-    if (documentConfirm) {
-      if (signature !== deliveryEvidence) documentConfirm.checked = false;
-      document.getElementById('document-confirmation').hidden = !delivered;
-    }
-    deliveryEvidence = signature;
-    finish.disabled = !evidence?.complete_allowed || !documentConfirm?.checked;
-    const reason = document.getElementById('finish-reason');
-    if (reason) reason.textContent = !evidence ? 'Waiting for current verification. Finish is unavailable until the server responds.' :
-      !evidence.complete_allowed ? evidence.next_action : !documentConfirm?.checked ? 'Confirm that the expected document opened correctly to enable Finish setup.' : 'All checks passed. You can finish setup.';
+    const attempt = evidence?.complete_allowed ? evidence.attempt : '';
+    finishAttempt.value = attempt || '';
+    finish.disabled = !attempt;
+    document.getElementById('finish-reason').textContent = evidence?.next_action || '';
   }
-  documentConfirm?.addEventListener('change', updateFinish);
   let trackingStarted = step !== 3, activity, deciding = false;
   const dialog = document.getElementById('activity-dialog');
   const shown = new Set();
@@ -111,7 +102,7 @@
       if (!response.ok) throw new Error(result.error || 'Could not confirm this request. Check the current evidence and retry.');
       if (result.confirmed !== (decision === 'accept')) throw new Error();
       dialog.close(); activity = null; evidence = null; canContinue();
-      if (finish) finish.disabled = true;
+      updateFinish();
       document.getElementById('activity-evidence').hidden = true;
       document.getElementById('verification-state').textContent = decision === 'accept' ?
         'Request confirmed. Refreshing verification…' : 'Waiting for another successful authenticated request.';
@@ -216,8 +207,6 @@
         const position = log.scrollTop; log.value = evidence.message; log.scrollTop = position;
         document.getElementById('wizard-copy').dataset.copyValue = evidence.message;
       }
-      const action = document.getElementById('document-next-action');
-      if (action) action.textContent = evidence.next_action;
       updateFinish();
       canContinue();
     } catch {

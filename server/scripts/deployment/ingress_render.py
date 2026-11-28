@@ -34,11 +34,12 @@ def configure(config, stack, assets):
     services = stack['services']
     edge = services['traefik']
     commands = [c for c in edge['command'] if not c.startswith(('--entrypoints.', '--ping.entrypoint', '--providers.file.filename', '--api.basepath'))]
-    commands += ['--entrypoints.websecure.address=:443', '--entrypoints.health.address=:8082',
+    port = profile.get('port', 443)
+    commands += [f'--entrypoints.websecure.address=:{port}', '--entrypoints.health.address=:8082',
                  '--ping.entrypoint=health', '--providers.file.directory=/etc/traefik/dynamic',
                  '--api.basepath=' + route_path('TRAEFIK_DASHBOARD_PUBLIC_URL'), '--entrypoints.certificate-probe.address=:8443']
     edge['command'] = commands
-    edge['ports'] = [dict(target=443, published=443, protocol='tcp', mode='host')]
+    edge['ports'] = [dict(target=port, published=port, protocol='tcp', mode='host')]
     # Databasus's pinned UI requires a web root; give it a separate HTTPS
     # listener on the same hostname/certificate instead of rewriting its assets.
     if 'databasus' in services:

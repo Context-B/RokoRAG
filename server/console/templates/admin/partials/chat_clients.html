@@ -1,7 +1,7 @@
 {# SPDX-License-Identifier: GPL-3.0-only #}
 {# Copyright (c) 2026 Context B LLC #}
 
-<div id="chat-clients" {% if not editing and not picker %}hx-get="/admin/chat-clients/status" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %} class="space-y-4">
+<div id="chat-clients" {% if not editing and not picker %}hx-get="/admin/chat-clients/status" hx-trigger="every 5s" hx-swap="outerHTML" data-preserve-copy-selection{% endif %} class="space-y-4">
 {% if error %}<p role="alert" class="text-red-700">{{ error }}</p>{% endif %}
 {% for local, label, base in [(local_setup, 'Claude Local', '/admin/chat-clients/local'), (chatgpt_local_setup, 'ChatGPT Local', '/admin/chat-clients/local-chatgpt')] %}
 {% if local %}<article class="rounded-lg border bg-white p-4 space-y-2">

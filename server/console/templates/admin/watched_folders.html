@@ -24,6 +24,7 @@
       {% if discovery_error %}<p class="mt-2 text-xs font-medium text-amber-800">{{ discovery_error }}</p>{% endif %}
     </div>
     <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">Refresh sources</button>
+    <div id="watched-folder-add-status" role="status" class="text-sm font-medium text-emerald-800"></div>
     <div id="storage-source-list" hx-get="/admin/storage-sources/list" hx-trigger="load" hx-swap="outerHTML" hx-sync="this:drop" hx-request='{"timeout":45000}' class="space-y-5">
       <p data-locations-loading role="status" class="rounded-md bg-blue-50 p-4 text-sm text-blue-900">Loading locations and checking the Native Agent connection… You can continue using the page while this completes.</p>
     </div>
@@ -43,5 +44,6 @@
 </dialog>
 <div id="folder-status-poll" hx-get="/admin/storage-sources/status" hx-trigger="every 10s [!document.querySelector('#storage-source-list [data-locations-loading]')]" hx-sync="this:drop" hx-swap="none"></div>
 <script src="/static/watched-folder-status.js"></script>
+<script src="/static/watched-folder-dialog.js"></script>
 <script src="/static/location-connectivity.js"></script>
 {% endblock %}

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
+"""Serve authenticated document tools and report returned citations to chat setup.
+
+The API routes read authorized content via the document services and record
+verification evidence in PostgreSQL for active chat setup attempts.
+"""
 import logging
 import os
 
@@ -12,7 +17,7 @@ from app.services.document_listing_service import DocumentListingService, Invali
 from app.services.native_storage_service import NativeStorageError
 from app.services.source_document_service import add_citations, SourceDocuments
 from shared.source_documents import SourceDocumentInput, SourceDocumentResult
-from shared import search_trace
+from shared import chat_setup, search_trace
 from shared.document_listing import DocumentListInput, DocumentListResult
 from shared.document_retrieval import DocumentGetInput, DocumentGetResult
 from shared.collections import CollectionListInput, CollectionListResult
@@ -25,16 +30,28 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+def _record_citations(result, provider, token, attempts):
+    """Record original links from an authorized listing or retrieval result, if any."""
+    documents = chat_setup.citation_documents(result)
+    if documents:
+        chat_setup.observe(provider, 'source', token=token, documents=documents, attempts=attempts)
+
+
 @router.post('/api/v1/documents/get', response_model=DocumentGetResult)
 def get_document(request: DocumentGetInput, authorization: str = Header(default=''),
                  x_rokorag_chat_provider: str = Header(default='openai'),
                  x_rokorag_search_trace: str = Header(default='')):
+    """Return indexed text and observe only original citations issued by this request."""
+    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider) if x_rokorag_chat_provider in ('claude', 'openai') else []
     with search_trace.scope(x_rokorag_chat_provider, x_rokorag_search_trace):
         try:
             if os.environ.get('MCP_AUTH_MODE', 'native_single_user') != 'native_single_user':
                 raise HTTPException(503, 'Supported chat authorization is required')
             auth, token = native_identity(authorization, x_rokorag_chat_provider)
-            return add_citations(DocumentRetrievalService().get_authorized(request, token, auth), provider=x_rokorag_chat_provider)
+            result = add_citations(DocumentRetrievalService().get_authorized(request, token, auth), provider=x_rokorag_chat_provider)
+            if attempts:
+                _record_citations(result, x_rokorag_chat_provider, token, attempts)
+            return result
         except HTTPException:
             raise
         except DocumentUnavailable:
@@ -56,13 +73,18 @@ def get_document(request: DocumentGetInput, authorization: str = Header(default=
 def list_documents(request: DocumentListInput, authorization: str = Header(default=''),
                    x_rokorag_chat_provider: str = Header(default='openai'),
                    x_rokorag_search_trace: str = Header(default='')):
+    """Return authorized document metadata and observe original citations in the result."""
+    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider) if x_rokorag_chat_provider in ('claude', 'openai') else []
     with search_trace.scope(x_rokorag_chat_provider, x_rokorag_search_trace):
         try:
             if os.environ.get('MCP_AUTH_MODE', 'native_single_user') != 'native_single_user':
                 raise HTTPException(503, 'Supported chat authorization is required')
             auth, token = native_identity(authorization, x_rokorag_chat_provider)
             auth.trace_files = False
-            return add_citations(DocumentListingService().list_authorized(request, token, auth), provider=x_rokorag_chat_provider)
+            result = add_citations(DocumentListingService().list_authorized(request, token, auth), provider=x_rokorag_chat_provider)
+            if attempts:
+                _record_citations(result, x_rokorag_chat_provider, token, attempts)
+            return result
         except HTTPException:
             raise
         except InvalidListingCursor as error:
@@ -104,14 +126,12 @@ def list_collections(request: CollectionListInput, authorization: str = Header(d
 def get_source_document(request: SourceDocumentInput, authorization: str = Header(default=''),
                         x_rokorag_chat_provider: str = Header(default='openai'),
                         x_rokorag_local_client: str = Header(default='claude')):
-    from shared.chat_setup import observation_attempts
     local_client = 'chatgpt' if x_rokorag_local_client == 'chatgpt' else 'claude'
-    attempts = observation_attempts(x_rokorag_chat_provider, local_client)
+    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider, local_client)
     auth, token = native_identity(authorization, x_rokorag_chat_provider)
     try:
         result = SourceDocuments().lookup(request.document_id, token, auth)
-        from shared.chat_setup import observe
-        observe(x_rokorag_chat_provider, 'source', token=token, document=str(request.document_id), attempts=attempts, local_client=local_client)
+        chat_setup.observe(x_rokorag_chat_provider, 'source', token=token, document=str(request.document_id), attempts=attempts, local_client=local_client)
         return result
     except DocumentUnavailable:
         raise HTTPException(404, 'Document unavailable') from None

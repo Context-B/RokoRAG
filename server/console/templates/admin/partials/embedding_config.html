@@ -20,8 +20,8 @@
     {% if pending_change.replace_pending %}<p class="mt-2 text-amber-800">This replaces the pending operation and discards its staged vectors. Searches keep using the existing index.</p>{% endif %}
     <p class="mt-2 text-sm font-medium text-slate-700">Proceed? The default is No.</p>
     <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-      <button type="button" autofocus hx-get="/admin/ai/embedding" hx-target="#embedding-config" hx-swap="innerHTML" class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-slate-700">No, keep current configuration</button>
-      <form hx-post="/admin/ai/embedding/apply" hx-target="#embedding-config" hx-swap="innerHTML">
+      <button type="button" data-embedding-decline autofocus hx-get="/admin/ai/embedding" hx-target="#embedding-config" hx-swap="innerHTML" class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-slate-700 disabled:opacity-50">No, keep current configuration</button>
+      <form data-embedding-apply hx-post="/admin/ai/embedding/apply" hx-target="#embedding-config" hx-swap="innerHTML">
         <input type="hidden" name="confirm_change" value="yes">
         {% if pending_change.replace_pending %}<input type="hidden" name="replace_pending" value="yes">{% endif %}
         <input type="hidden" name="route_type" value="{{ pending_change.route_type }}">
@@ -34,9 +34,10 @@
         {% endif %}
         <input type="hidden" name="embedding_batch_size" value="{{ pending_change.embedding_batch_size }}">
         <input type="hidden" name="chunk_target_tokens" value="{{ pending_change.chunk_target_tokens | default(400) }}">
-        <button type="submit" class="w-full rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 sm:w-auto">Yes, apply configuration</button>
+        <button type="submit" class="w-full rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 sm:w-auto">Yes, apply configuration</button>
       </form>
     </div>
+    {% include 'admin/partials/embedding_apply_feedback.html' %}
   </section>
 </div>
 {% endif %}
@@ -99,10 +100,10 @@
     Changing models re-embeds stored chunks without parsing the files again.
   </div>
   {% if message %}
-  <div class="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>
+  <div role="status" class="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</div>
   {% endif %}
   {% if error %}
-  <div class="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ error }}</div>
+  <div role="alert" class="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{{ error }}</div>
   {% endif %}
   {% if cloud_selection_warning %}
   <div class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{{ cloud_selection_warning }}</div>
@@ -120,6 +121,7 @@
     {% set form_local_selection = chosen_local_selection if chosen_local_selection is defined else saved_local_selection %}
     <form
       id="embedding-configuration-form"
+      data-embedding-apply
       data-default-local-batch-size="{{ local_batch_default }}"
       data-default-cloud-batch-size="{{ cloud_batch_default }}"
       data-saved-route="{{ chosen_route if chosen_route is defined else active_route or '' }}"
@@ -136,9 +138,7 @@
       data-saved-local-chunk-target="{{ form_local_selection.chunk_target_tokens if form_local_selection else 400 }}"
       hx-post="/admin/ai/embedding/apply"
       hx-target="#embedding-config"
-      hx-swap="innerHTML"
-      hx-disabled-elt="#apply-embedding-configuration"
-      hx-indicator="#embedding-apply-progress">
+      hx-swap="innerHTML">
       <div class="flex flex-col gap-4 p-4 md:flex-row md:items-end md:justify-between">
         <div>
           <h4 class="font-medium">Embedding source</h4>
@@ -229,7 +229,7 @@
       <div class="flex items-center justify-between gap-4 border-t border-slate-200 bg-slate-50 px-4 py-3">
         <div>
           <p id="saved-embedding-configuration" class="text-sm text-slate-600">Saved configuration: <span class="font-medium text-slate-900">{% if active_route == 'local_fastembed' %}Local · FastEmbed{% elif active_route == 'cloud_bifrost' %}Cloud · Bifrost{% else %}Not configured{% endif %}</span></p>
-          <p id="embedding-apply-progress" class="htmx-indicator mt-1 text-xs text-blue-700">Downloading if needed, validating, and applying…</p>
+          {% include 'admin/partials/embedding_apply_feedback.html' %}
         </div>
         <button id="apply-embedding-configuration" type="submit" disabled class="rounded-md bg-blue-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-600 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none">Apply configuration</button>
       </div>
@@ -292,7 +292,7 @@
   };
   window.updateEmbeddingApplyState = function () {
     const form = document.getElementById('embedding-configuration-form');
-    if (!form) return;
+    if (!form || form.dataset.applying === 'true') return;
     const route = document.getElementById('embedding_route').value;
     const target = document.getElementById('chunk_target_tokens');
     if (target.dataset.route && target.dataset.route !== route) {

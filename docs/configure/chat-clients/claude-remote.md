@@ -41,7 +41,7 @@
 <li>In a conversation using the connector, ask Claude to search for a known indexed document.</li>
 <li>Open an original-document link in Claude's search results.</li>
 <li>The browser reuses its RokoRAG sign-in. If it has no valid session, sign in and the document opens automatically.</li>
-<li>Wait for search and document-delivery evidence. Confirm that the expected document opened correctly, then select Finish setup.</li>
+<li>Check Verification results for the search, original-document link, and delivery. Select <strong>Confirm and finish setup</strong> once the expected original file opens correctly.</li>
 </ol>
 <p>Back lets you correct previous settings. Close or Save and close lets you resume later. Saving changed configuration invalidates its prior verification.</p>
 <h2 id="repair">Repair an existing connection</h2>

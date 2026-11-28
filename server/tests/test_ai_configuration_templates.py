@@ -377,6 +377,8 @@ class AiConfigurationTemplateTests(unittest.TestCase):
         self.assertIn('name="cloud_model_id"', rendered)
         self.assertIn("text-embedding-3-small", rendered)
         self.assertIn("Apply configuration", rendered)
+        self.assertIn('data-embedding-progress role="status"', rendered)
+        self.assertIn('data-embedding-request-error role="alert"', rendered)
 
 
 class EmbeddingModelFilterTests(unittest.TestCase):
@@ -774,6 +776,8 @@ class ApplyEmbeddingConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("No, keep current configuration", rendered)
         self.assertIn("autofocus", rendered)
         self.assertIn("Yes, apply configuration", rendered)
+        self.assertIn('data-embedding-decline autofocus', rendered)
+        self.assertEqual(rendered.count('data-embedding-progress role="status"'), 2)
 
 
 if __name__ == "__main__":

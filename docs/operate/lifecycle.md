@@ -33,6 +33,7 @@ In PowerShell opened with **Run as administrator**, in `C:\Program Files\RokoRAG
 | Command | What it does |
 | --- | --- |
 | `.\stop.ps1`, `.\start.ps1`, `.\restart.ps1` | Stop, start or restart the `RokoRAGNativeAgent` Windows service. |
+| `.\clear-configuration-and-restart.ps1` | Clears Native's in-memory storage configuration by restarting the service. Type `clear-configuration-and-restart` to confirm. File access is briefly interrupted while the paired app sends its saved configuration again. Pairing, encryption keys, application data and source files are preserved. |
 | `.\reset.ps1` | Only explains that resetting the Docker installation happens on the Linux host. It never deletes Native's identity. |
 | `.\uninstall.ps1` | Removes Native (see below). |
 

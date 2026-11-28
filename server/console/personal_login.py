@@ -1,4 +1,9 @@
-"""Personal login broker behind the fixed MCP routes, not a Console session."""
+"""Broker Personal login through the fixed MCP routes.
+
+The personal_login endpoint handles authorizations and callbacks. The wizard
+uses remote_login_status to check Keycloak discovery and the host's provisioning
+record in PostgreSQL before offering sign-in.
+"""
 import os
 import re
 import json
@@ -28,6 +33,10 @@ HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
 
 class PersonalRoutingError(OidcAuthError):
     pass
+
+
+class PersonalProvisioningPending(PersonalRoutingError):
+    """The deployment host has yet to record a Keycloak client for this origin."""
 
 
 def verify_public_issuer(public):
@@ -62,21 +71,27 @@ def provisioned_personal_client(provider, origin):
     except psycopg.Error:
         raise PersonalRoutingError('Personal sign-in provisioning state is unavailable. Check the database.') from None
     if not row or row[0] != origin:
-        raise PersonalRoutingError('Personal sign-in is not provisioned for this connection address. '
-                                   'Rerun server setup on the deployment host.')
+        raise PersonalProvisioningPending('Personal sign-in is not provisioned for this connection address. '
+                                          'Rerun server setup on the deployment host.')
     return 'rokorag-personal-' + provider
 
 
 def remote_login_status(provider):
+    """Return wizard readiness and a safe message for the saved provider origin."""
     try:
         state = IdentityBootstrapService.from_environment().get_state()
         if state.setup_required:
             raise PersonalRoutingError('Complete identity setup before connecting the remote client.')
         if state.identity_mode != 'local' or os.environ.get('MCP_IDENTITY_MODE', 'native_single_user') != 'native_single_user':
             return {'ready': True, 'message': '', 'url': ''}
-        public = origin_for(provider) + '/identity'
+        origin = origin_for(provider)
+        public = origin + '/identity'
         verify_public_issuer(public)
-        return {'ready': True, 'message': 'Keycloak is using the public sign-in address.', 'url': public}
+        try:
+            provisioned_personal_client(provider, origin)
+        except PersonalProvisioningPending:
+            return {'ready': False, 'message': 'Waiting for the deployment host to provision Personal sign-in for this address.', 'url': ''}
+        return {'ready': True, 'message': 'Personal sign-in is ready.', 'url': public}
     except (OidcAuthError, IdentityBootstrapError, KeyError, ValueError, ModelSourceError) as error:
         return {'ready': False, 'message': str(error) if isinstance(error, PersonalRoutingError) else 'Sign-in configuration is unavailable. Check identity setup and retry.', 'url': ''}
 

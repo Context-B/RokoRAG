@@ -1296,6 +1296,7 @@ def watched_folder_detail(request: Request, folder_id: UUID) -> HTMLResponse:
 
 @app.post("/admin/folders", response_class=HTMLResponse)
 async def create_watched_folder(request: Request) -> HTMLResponse:
+    """Verify and save the selected folder, returning dialog feedback or the inline editor."""
     form = await request.form()
     values = watched_folder_input(form)
     is_dialog = form.get("presentation") == "dialog"
@@ -1309,7 +1310,12 @@ async def create_watched_folder(request: Request) -> HTMLResponse:
             )
         return watched_folder_form_response(request, values=values, errors=errors)
     if is_dialog:
-        response = HTMLResponse("")
+        from html import escape
+        label = saved.folder_path if saved.folder_path != "." else "Source root"
+        response = HTMLResponse(
+            '<div id="watched-folder-add-status" hx-swap-oob="innerHTML">'
+            f'Added and verified: {escape(label)}</div>'
+        )
         response.headers["HX-Trigger"] = "foldersChanged"
         return response
     response = watched_folder_form_response(

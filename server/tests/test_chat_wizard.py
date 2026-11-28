@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from console import chat_clients, chat_wizard
-from shared.chat_setup import SetupStore, allowed_step, digest, observe
+from shared.chat_setup import SetupStore, allowed_step, digest, observe, request_evidence
 from shared.chat_setup_probe import ProbeFailure, public_addresses, verify
 
 ORIGIN = 'https://rag.example.com'
@@ -98,7 +98,7 @@ def test_candidate_does_not_verify_until_confirmed_and_hashes_are_private(row, s
     setup['events'] = {'activity_confirmed': {k: v for k, v in activity.items() if k != 'token_hash'}}
     assert allowed_step(row, setup) == 4
     assert not chat_wizard.evidence(row, setup, 4)['complete_allowed']
-    setup['events'].update(search={'message': 'ok'}, document={'message': 'ok'})
+    setup['events'].update(search={'message': 'ok'}, source={'message': 'ok'}, document={'message': 'ok'})
     assert chat_wizard.evidence(row, setup, 4)['complete_allowed']
 
 
@@ -305,9 +305,13 @@ def test_document_test_and_completion_do_not_check_login_configuration(ui, row, 
         assert 'data-step="4"' in page.text
         status = client.get(f'/admin/chat-clients/{row["id"]}/wizard/status?step=4').json()
         assert status['complete_allowed'] and status['document_delivered']
-        response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/complete', data={'confirm': 'on'}, follow_redirects=False)
+        url = f'/admin/chat-clients/{row["id"]}/wizard/complete'
+        stale = client.post(url, data={'confirm': 'on', 'attempt': str(uuid4())})
+        assert 'Verification changed' in stale.text
+        store.complete.assert_not_called()
+        response = client.post(url, data={'confirm': 'on', 'attempt': setup['attempt']}, follow_redirects=False)
         assert response.status_code == 303
-        store.complete.assert_called_once_with(row)
+        store.complete.assert_called_once_with(row, setup['attempt'])
 
 
 def test_tracking_existing_activity_does_not_require_login_reconfiguration(ui, row, setup):
@@ -350,11 +354,11 @@ def test_full_page_gates_and_preserves_form_during_polling(ui, row, setup):
     assert 'rows="10"' in page and 'Copy diagnostics' in page
     setup['events'] = {'token': {'message': 'issued'}}
     page = client.get(f'/admin/chat-clients/{row["id"]}/edit').text
-    assert 'data-step="4"' in page and 'Finish setup' in page
+    assert 'data-step="4"' in page and 'Confirm and finish setup' in page
     assert 'browser-approval-form' not in page and 'wizard/browser-approve' not in page
-    assert 'browser reuses its RokoRAG sign-in' in page
     assert '/admin/chat-clients/citations' not in page
-    assert 'id="document-confirmation" class="block" hidden' in page
+    assert page.index('Verification results') < page.index('Confirm and finish setup') < page.index('Technical details')
+    assert 'id="document-confirmation"' not in page
 
 
 def test_wizard_approval_uses_shared_handler_without_marking_delivery(ui, row, setup):
@@ -409,7 +413,7 @@ def test_actions_cannot_skip_failed_verification(ui, row, setup):
     assert 'Verify the public address' in response.text
     store.begin_authorization.assert_not_called()
     response = client.post(f'/admin/chat-clients/{row["id"]}/wizard/complete', data={'confirm': 'on'})
-    assert 'successful search and document delivery' in response.text
+    assert 'Verify search and document delivery' in response.text
     store.complete.assert_not_called()
 
 
@@ -601,6 +605,39 @@ def test_backend_document_delivery_requires_successful_stream_completion(fail):
             record.assert_called_once_with('claude', 'document', document=str(identifier), attempts=['attempt'])
 
 
+@pytest.mark.parametrize('listing', [True, False])
+def test_document_tool_citation_preserves_delivery_when_search_happens_later(row, setup, listing):
+    """GIVEN an authenticated tool citation, WHEN its original opens before search, THEN both checks pass once search arrives."""
+    from app.api.routes import documents
+    identifier = uuid4()
+    citation = SimpleNamespace(document_id=identifier, source_url=f'{ORIGIN}/d/{identifier}')
+    payload = SimpleNamespace(results=[citation, SimpleNamespace(document_id=uuid4(), source_url=None)]) if listing else citation
+    route = documents.list_documents if listing else documents.get_document
+    store = 'DocumentListingService' if listing else 'DocumentRetrievalService'
+    method = 'list_authorized' if listing else 'get_authorized'
+    setup['events'] = {'token': {'at': 'issued'}}
+
+    def record(provider, event, *, token, documents, attempts):
+        """Apply observations only for the test's active Claude attempt."""
+        if provider == 'claude' and attempts == [setup['attempt']]:
+            setup['events'].update(request_evidence(setup, event, token, None, documents) or {})
+
+    with patch.object(documents, 'native_identity', return_value=(Mock(), 'access-a')), \
+         patch.object(documents, 'add_citations', return_value=payload), \
+         patch.object(documents, store) as service, \
+         patch('shared.chat_setup.observation_attempts', return_value=[setup['attempt']]), \
+         patch('shared.chat_setup.observe', side_effect=record):
+        getattr(service.return_value, method).return_value = payload
+        assert route(Mock(), 'Bearer access-a', 'claude', '') is payload
+    assert setup['events']['_documents'] == [digest(str(identifier))]
+    assert request_evidence(setup, 'document', None, str(uuid4()), []) is None
+    setup['events'].update(request_evidence(setup, 'document', None, str(identifier), []))
+    assert chat_wizard.evidence(row, setup, 4)['document_delivered']
+    assert not chat_wizard.evidence(row, setup, 4)['complete_allowed']
+    setup['events'].update(request_evidence(setup, 'search', 'access-a', None, []))
+    assert chat_wizard.evidence(row, setup, 4)['complete_allowed']
+
+
 def test_worker_does_not_run_duplicate_checks(row, setup):
     """
     GIVEN the chat wizard case configured with manager and pending.
@@ -665,6 +702,7 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
     assert store.get_setup(row)['status'] == 'pending'
     store.finish_probe(second, [{'label': 'HTTPS verified', 'ok': True}], True)
     store.begin_authorization(row)
+    current_attempt = store.get_setup(row)['attempt']
     with patch('shared.chat_setup.SetupStore', return_value=store):
         observe('claude', 'register', client='client-a')
         observe('claude', 'token', client='client-b', token='wrong-token')
@@ -672,12 +710,15 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
         observe('claude', 'token', client='client-a', token='good-token')
         observe('claude', 'search', token='wrong-token')
         assert 'search' not in store.get_setup(row)['events']
-        observe('claude', 'search', token='good-token')
-        observe('claude', 'source', token='good-token', document='doc-a')
+        observe('claude', 'source', token='good-token', documents=['doc-a'])
         observe('claude', 'document', document='doc-b')
-        assert not store.complete(row)
+        assert not store.complete(row, current_attempt)
         observe('claude', 'document', document='doc-a')
-    assert store.complete(row)
+        assert 'document' in store.get_setup(row)['events']
+        assert not store.complete(row, current_attempt)
+        observe('claude', 'search', token='good-token')
+    assert not store.complete(row, first['attempt'])
+    assert store.complete(row, current_attempt)
     assert store.get(row['id'])['setup_status'] == 'complete'
 
     # Repair an existing connector without issuing a new OAuth token.
@@ -689,7 +730,7 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
     candidate = store.get_setup(row)['events']['activity']
     assert 'existing-token' not in json.dumps(candidate)
     assert candidate['token_hash'] == digest('existing-token')
-    assert not store.complete(row)
+    assert not store.complete(row, active['attempt'])
     store.record_activity(active['attempt'], 'other-token', 'tools/call')
     assert store.get_setup(row)['events']['activity']['id'] == candidate['id']
     assert store.decide_activity(row, active['attempt'], candidate['id'], False)
@@ -709,7 +750,7 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
         observe('claude', 'authorize', client='other-client')
         observe('claude', 'token', client='other-client', token='other-token')
         assert store.get_setup(row)['token_hash'] == digest('existing-token')
-    assert store.complete(row)
+    assert store.complete(row, active['attempt'])
     store.begin_authorization(row)
     assert not store.record_activity(active['attempt'], 'existing-token', 'tools/list')
     assert not store.decide_activity(row, active['attempt'], candidate['id'], True)
@@ -723,15 +764,15 @@ def test_persisted_attempts_ignore_stale_results_and_unrelated_traffic(row):
         candidate = pending['events']['activity']
         assert 'search' in candidate['evidence']
         assert digest('result-a') in candidate['documents']
-        assert not store.complete(row)
+        assert not store.complete(row, pending['attempt'])
         assert store.decide_activity(row, pending['attempt'], candidate['id'], True)
         promoted = store.get_setup(row)
         assert 'search' in promoted['events'] and 'source' in promoted['events']
         assert 'token_hash' not in promoted['events']['activity_confirmed']
         observe('claude', 'document', document='unrelated', attempts=snapshot)
-        assert not store.complete(row)
+        assert not store.complete(row, pending['attempt'])
         observe('claude', 'document', document='result-b', attempts=snapshot)
-        assert store.complete(row)
+        assert store.complete(row, pending['attempt'])
         store.begin_authorization(row)
         observe('claude', 'search', token='repair-token', documents=['result-a'], attempts=snapshot)
         assert not store.get_setup(row)['events']
@@ -751,5 +792,5 @@ def test_document_delivery_guidance_uses_browser_login(row, setup):
     """
     setup.update(status='verified', events={'token': {'at': 'now'}, 'search': {'at': 'now'}, 'source': {'at': 'now'}})
     instruction = chat_wizard.evidence(row, setup, 4)['next_action']
-    assert 'sign in to RokoRAG' in instruction
+    assert 'Sign in to RokoRAG' in instruction
     assert 'paste' not in instruction

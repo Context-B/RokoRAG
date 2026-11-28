@@ -1,4 +1,8 @@
-"""Live Claude setup page and revision-bound verification controls."""
+"""Render remote chat setup and verify progress against the current attempt.
+
+install registers wizard routes that read and update setup state in PostgreSQL.
+Public address and sign-in checks also consult the configured identity services.
+"""
 import asyncio
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -44,6 +48,7 @@ def render(request, editing, error='', message='', step=None):
 
 
 def evidence(row, setup, step=None):
+    """Return the live checklist, next action and completion eligibility for the current revision."""
     if setup and setup['revision'] != row['revision']:
         setup = None
     maximum = allowed_step(row, setup)
@@ -76,7 +81,7 @@ def evidence(row, setup, step=None):
         keys = ('discovery', 'register', 'authorize', 'approval', 'token', 'activity_confirmed', 'oauth_error', 'registration_error', 'discovery_error') if step == 3 else ('search', 'source', 'document')
         events = {key: value for key, value in all_events.items() if key in keys}
         required = [] if step == 3 else [
-            ('search', 'Search completed'), ('source', 'Document link returned'), ('document', 'Document delivered')]
+            ('search', 'Search completed'), ('source', 'Original-document link returned'), ('document', 'Document delivered')]
         checks = [{'label': label, 'ok': bool(all_events.get(key)), 'at': all_events.get(key, {}).get('at')} for key, label in required]
         if step == 3:
             checks = [{'label': ('ChatGPT' if row['provider'] == 'openai' else 'Claude') + ' authorization or confirmed authenticated request', 'ok': connection_verified(setup)}]
@@ -93,8 +98,8 @@ def evidence(row, setup, step=None):
         next_action = (f'Ask {name} to search for a known indexed document using this connection. If you searched before this attempt, repeat the search.'
             if not all_events.get('search') else
             f'Search succeeded. Ask {name} for an original-document link from these results.' if not all_events.get('source') else
-            'Open a document link from these results and sign in to RokoRAG in your browser if prompted.' if not all_events.get('document') else
-            'Document delivery was observed. Confirm that the expected document opened correctly, then finish setup.')
+            f'Open the original-document link in {name}’s answer. Sign in to RokoRAG if prompted, then return here once the file opens.' if not all_events.get('document') else
+            'Select Confirm and finish setup only if the expected original file opened correctly.')
         if all_events.get('activity'):
             next_action = 'A request from an unconfirmed connection was detected. Confirm this request before its search and document evidence can count.'
     candidate = all_events.get('activity') if step in (3, 4) and not prerequisite and (setup or {}).get('status') == 'verified' else None
@@ -106,7 +111,7 @@ def evidence(row, setup, step=None):
             'confirmation_binding': all_events.get('activity_confirmed', {}).get('id') or all_events.get('token', {}).get('at', ''),
             'previous_attempt': step == 2 and status == 'failed',
             'checked_at': (setup or {}).get('updated_at'),
-            'complete_allowed': (setup or {}).get('status') == 'verified' and maximum == 4 and all(key in all_events for key in ('search', 'document')),
+            'complete_allowed': (setup or {}).get('status') == 'verified' and maximum == 4 and all(key in all_events for key in ('search', 'source', 'document')),
             'attempt': str((setup or {}).get('attempt', ''))}
 
 
@@ -177,8 +182,11 @@ def install(router):
                         raise ValueError('Verification changed. Verify the address again.')
                 elif operation == 'complete':
                     step = 'test'
-                    if allowed_step(row, setup) < 4 or form.get('confirm') != 'on' or not store.complete(row):
-                        raise ValueError('A successful search and document delivery must be observed, and you must confirm the document opened correctly.')
+                    current = evidence(row, setup, 4)
+                    if not current['complete_allowed'] or form.get('confirm') != 'on':
+                        raise ValueError('Verify search and document delivery, then confirm that the expected file opened.')
+                    if form.get('attempt') != current['attempt'] or not store.complete(row, current['attempt']):
+                        raise ValueError('Verification changed. Review the current results before finishing setup.')
                     return RedirectResponse('/admin/chat-clients', status_code=303)
                 elif operation == 'browser-approve':
                     from console.browser_approval import approve

@@ -45,6 +45,7 @@
   });
   // Do not replace a copy fallback or selected value during status polling.
   document.addEventListener('htmx:beforeSwap', event => {
+    if (!event.detail.requestConfig?.elt?.hasAttribute('data-preserve-copy-selection')) return;
     const target = event.detail.target;
     const selection = window.getSelection();
     if (target && (target.contains(document.activeElement) && document.activeElement.matches('[data-copy-fallback]') ||

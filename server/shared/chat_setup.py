@@ -1,4 +1,8 @@
-"""Revision-bound evidence for the live Claude setup wizard. No raw tokens stored."""
+"""Persist revision-bound verification evidence for remote chat setup.
+
+SetupStore advances attempts and observe records authenticated tool and browser
+activity in PostgreSQL. The store hashes tokens and document identifiers.
+"""
 import hashlib
 import json
 import logging
@@ -41,12 +45,13 @@ class SetupStore(ChatClientStore):
             WHERE client_id=%s AND revision=%s AND status IN ('verified','complete') RETURNING *''',
             (str(uuid4()), row['id'], row['revision']))
 
-    def complete(self, row):
+    def complete(self, row, attempt):
+        """Complete only the submitted attempt if its connection and checks are current."""
         return self.query('''UPDATE ai.chat_setup SET status='complete',phase='test',updated_at=now()
-            WHERE client_id=%s AND revision=%s AND events ? 'search' AND events ? 'document'
+            WHERE client_id=%s AND revision=%s AND attempt=%s AND events ?& ARRAY['search','source','document']
             AND (events ? 'token' OR events ? 'activity_confirmed') AND status='verified'
-            AND revision=(SELECT revision FROM ai.chat_clients WHERE id=%s) RETURNING *''',
-            (row['id'], row['revision'], row['id']))
+            AND revision=(SELECT revision FROM ai.chat_clients WHERE id=%s AND enabled) RETURNING *''',
+            (row['id'], row['revision'], attempt, row['id']))
 
     def activity_attempts(self, provider):
         return self.query('''SELECT s.attempt FROM ai.chat_setup s JOIN ai.chat_clients c ON c.id=s.client_id
@@ -117,9 +122,10 @@ def observation_attempts(provider, local_client='claude'):
 
 def citation_documents(result):
     """Only returned original-document links count, never arbitrary query/body data."""
-    values = result.get('results', []) if isinstance(result, dict) else getattr(result, 'results', [])
+    values = result.get('results', [result]) if isinstance(result, dict) else getattr(result, 'results', [result])
     found = []
-    for item in values[:20]:
+    # A listing can return up to 100 results, any of which may be opened.
+    for item in values[:100]:
         source = item.get('source', item) if isinstance(item, dict) else getattr(item, 'source', item)
         url = source.get('source_url') if isinstance(source, dict) else getattr(source, 'source_url', None)
         identifier = item.get('document_id') if isinstance(item, dict) else getattr(item, 'document_id', None)
@@ -158,9 +164,9 @@ def request_evidence(setup, event, token, document, documents):
     recorded[event] = {'message': 'Observed successfully', 'at': datetime.now(timezone.utc).isoformat()}
     known = list(candidate.get('documents', [])) if pending else list(events.get('_documents', []))
     if event in {'search', 'source'}:
-        new = documents if event == 'search' else [document] if document else []
+        new = documents or ([document] if document else [])
         # Keep a bounded recent history so an earlier search link still qualifies.
-        known = list(dict.fromkeys([digest(str(value)) for value in new[:20]] + known))[:100]
+        known = list(dict.fromkeys([digest(str(value)) for value in new[:100]] + known))[:100]
         if event == 'source' or documents:
             recorded['source'] = {'message': 'Original-document link returned', 'at': recorded[event]['at']}
     if pending:

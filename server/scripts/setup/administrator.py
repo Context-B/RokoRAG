@@ -135,17 +135,30 @@ def recovery_command(argv=None):
 
 
 def ensure_administrator(docker, config, *, unattended=False, read=None, password=None):
-    read = read or input
-    password = password or getpass.getpass
+    """Locate the Swarm Console and run the shared administrator setup conversation."""
     containers = docker.run('ps', '--filter', 'label=com.docker.swarm.service.name=' + config['stack'] + '_console',
                             '--filter', 'status=running', '--format', '{{.ID}}').split()
     if len(containers) != 1:
         raise ValueError('Cannot locate one running Console container. Rerun setup on its Docker node after services are ready.')
 
+    from scripts.deployment.identity_maintenance import call
+    return configure_administrator(config, lambda action, values: call(docker, config, action, values),
+                                   unattended=unattended, read=read, password=password)
+
+
+def configure_administrator(config, maintenance, *, unattended=False, read=None, password=None):
+    """Guide the operator through first sign-in using the selected runtime's maintenance job.
+
+    The callback exchanges action names and JSON objects. Existing identities and
+    federation follow the same recovery and role-selection rules on either host.
+    """
+    read = read or input
+    password = password or getpass.getpass
+
     def exchange(action, values=None):
+        """Return a recognized account state or stop before modifying another identity."""
         try:
-            from scripts.deployment.identity_maintenance import call
-            result = call(docker, config, action, values)
+            result = maintenance(action, values)
             status = result['status']
         except (ValueError, KeyError, TypeError):
             raise ValueError('Unable to verify administrator setup. Check Keycloak and database availability, then rerun setup.') from None

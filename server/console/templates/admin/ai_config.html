@@ -61,10 +61,10 @@
   </div>
   <section id="embedding-config" hx-get="/admin/ai/embedding"
     hx-trigger="load, modelsChanged from:body, embeddingModelsChanged from:body"
-    hx-on::before-swap="if (event.detail.requestConfig?.elt?.id === 'embedding-rebuild-status' &amp;&amp; (document.getElementById('embedding-rebuild-errors')?.open || document.getElementById('embedding-configuration-form')?.dataset.dirty === 'true')) event.detail.shouldSwap = false"
     hx-swap="innerHTML" class="rounded-lg border border-slate-200 bg-white shadow-sm">
     <p class="p-6 text-sm text-slate-500">Loading embedding configuration…</p>
   </section>
+  <script src="/static/embedding-apply.js"></script>
   {% elif active_tab == 'models' %}
   <div>
     <h3 class="text-lg font-semibold">Available models</h3>

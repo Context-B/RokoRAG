@@ -577,6 +577,8 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         self.assertIn("/admin/folders/tree?source_id=source-1", rendered)
         self.assertIn('type="hidden" name="source_id" value="source-1"', rendered)
         self.assertNotIn('type="text" name="folder_path"', rendered)
+        self.assertIn('type="submit" disabled', rendered)
+        self.assertEqual(rendered.count('data-folder-dismiss hx-get="/admin/folders/dialog/close"'), 2)
 
 
 if __name__ == "__main__":

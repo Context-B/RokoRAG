@@ -102,11 +102,17 @@ def setting_help(key: str) -> str:
 
 
 def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
+    """Read a Swarm profile and reject profiles owned by a different runtime."""
     try:
         document = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
         raise DeploymentError(f'{path}: invalid JSON at line {error.lineno}, column {error.colno}. Check commas and double quotes; JSON does not allow comments. See docs/reference/settings.md.') from None
     if not isinstance(document,dict): raise DeploymentError(f'{path}: expected a JSON object')
+    runtime = document.pop('runtime', 'linux-swarm')
+    if runtime == 'wsl-containers':
+        raise DeploymentError('Use rokorag-deploy apply --config on Windows for this WSL Containers profile.')
+    if runtime != 'linux-swarm':
+        raise DeploymentError(f'{path}: unrecognized deployment runtime')
     unknown = set(document) - set(EDITABLE_FIELDS) - {'$schema','_instructions','wsl_distribution','wsl_runtime_sid','image_repository_prefix','ingress','backup_storage'}
     if unknown: raise DeploymentError(f'{path}: unexpected fields {", ".join(sorted(unknown))}; deployment bookkeeping belongs in the state file')
     missing = set(EDITABLE_FIELDS) - set(document)
@@ -116,6 +122,8 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
         from .export_storage import validate_paths
         config['backup_storage'] = validate_paths(document['backup_storage'])
     if document.get('ingress'):
+        if isinstance(document['ingress'], dict) and 'port' in document['ingress']:
+            raise DeploymentError('A custom HTTPS port is supported only by the Windows deployment.')
         from shared.ingress import validate
         config['ingress'] = validate(document['ingress'])
     if 'image_repository_prefix' in document:
@@ -150,6 +158,16 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
     for key in ('stack','docker_context'):
         if not isinstance(config[key],str) or not config[key].strip():
             raise DeploymentError(f'{path}: {key} must be a non-empty string. {setting_help(key)}')
+    validate_profile_settings(config, path)
+    return config
+
+
+def validate_profile_settings(config: dict, path: Path) -> None:
+    """Check normalized application settings and derive consistent Native and stack defaults.
+
+    Both executors pass their common service configuration here before rendering.
+    Invalid literal values or contradictory feature selections stop the deployment.
+    """
     validate_config(config)
     schema = json.loads(SCHEMA.read_text(encoding='utf-8'))
     for key, value in config['settings'].items():
@@ -170,7 +188,6 @@ def read_settings(path: Path, *, identity_mode: str | None = None) -> dict:
         if config['settings'].get(key,expected) != expected:
             raise DeploymentError(f'{path}: {key} conflicts with the installation options. {setting_help(key)}')
         config['settings'][key] = expected
-    return config
 
 
 def load_configuration(path: Path, *, identity_mode: str | None = None) -> dict:
@@ -380,7 +397,15 @@ def linux_bind(path: str, distribution: str | None = None, runtime_sid: str | No
     return path
 
 
-def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
+def render(config: dict, *, defer_native_credentials: bool = False, release_root: Path | None = None,
+           include_direct_mcp: bool = True) -> tuple[dict, dict, dict[str, bytes]]:
+    """Resolve a saved installation into services, builds and mounted config bytes.
+
+    Windows can validate the service graph before enrollment by deferring the
+    gateway identity. The executor must attach that identity before deployment.
+    Runtimes that do not publish the local extension can omit its MCP service.
+    """
+    root = release_root or ROOT
     from shared.ingress import settings_for
     config = dict(config, settings=settings_for(config))
     validate_config(config)
@@ -388,10 +413,11 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
     parsing_replicas, parsing_workers = replica_layout(config['settings'].get('PARSING_CONCURRENCY', '1'))
     parsing_gpu = config['settings'].get('DOCLING_GPU_UUID', '')
     try:
-        load_docling_overrides(ROOT / 'deployment/docling.toml')
+        load_docling_overrides(root / 'deployment/docling.toml')
     except ValueError as error:
         raise DeploymentError(f'deployment/docling.toml: {error}') from None
-    stack = interpolate(json.loads(TEMPLATE.read_text(encoding='utf-8')), config['settings'])
+    template = root / 'deployment/swarm/stack.template.json' if release_root else TEMPLATE
+    stack = interpolate(json.loads(template.read_text(encoding='utf-8')), config['settings'])
     from scripts.deployment.identity_maintenance import directory, read
     identity_state = read(directory(config))
     # Console never receives administrator credentials, including during setup.
@@ -409,7 +435,8 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
     stack['networks']['rokorag']['name'] = config['stack'] + '_swarm'
     stack['networks']['native-access']['name'] = config['stack'] + '_native_access'
     for name in list(stack['services']):
-        if name == 'mcp-direct' and not (config.get('ingress') and config['native_agent'] and config['settings'].get('MCP_ENABLED') == 'true'):
+        if name == 'mcp-direct' and not (include_direct_mcp and config.get('ingress') and config['native_agent']
+                                        and config['settings'].get('MCP_ENABLED') == 'true'):
             del stack['services'][name]
             continue
         if name == 'docling-audio' and config['settings'].get('DOCLING_AUDIO_ENABLED', 'false') != 'true':
@@ -559,7 +586,7 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
                     or templates != {key: '@@SECRET:' + str(value) + '@@' for key, value in script_secrets.items()}):
                 raise DeploymentError(f'{name}: startup script secret mapping does not match the environment')
             if (f'./swarm/{name}-start.sh:/run/configs/rokorag-{name}-start.sh:ro' not in service.get('volumes', [])
-                    or not (ROOT / 'deployment/swarm' / f'{name}-start.sh').is_file()):
+                    or not (root / 'deployment/swarm' / f'{name}-start.sh').is_file()):
                 raise DeploymentError(f'{name}: required secret startup script is missing')
         if templates and 'entrypoint' in service and script_secrets is None:
             raise DeploymentError(f'{name}: entrypoint override bypasses the secret environment adapter; use command instead')
@@ -590,7 +617,7 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
         service['environment'] = {k: str(v).lower() if isinstance(v, bool) else str(v) for k,v in env.items()}
         volumes, configs = [], []
         if name in {'rokorag', 'indexing-worker', 'scan-worker'}:
-            defaults = json.loads((ROOT / 'deployment/indexing.json').read_text())
+            defaults = json.loads((root / 'deployment/indexing.json').read_text())
             patterns = parse_exclude_patterns(config['settings'].get(
                 'INDEXING_EXCLUDE_PATTERNS', json.dumps(defaults['exclude_patterns'])))
             content = json.dumps(validate_scan_settings({**defaults, 'exclude_patterns': patterns}), sort_keys=True).encode()
@@ -608,9 +635,9 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
             if mount['type'] == 'bind' and mount['source'] != '/var/run/docker.sock':
                 source = Path(mount['source'])
                 if mount['target'] == '/run/rokorag/native-agent-tls':
-                    source = runtime_directory(ROOT) / 'native-agent-tls'
+                    source = runtime_directory(root) / 'native-agent-tls'
                 if not source.is_absolute():
-                    source = ROOT / 'deployment' / source
+                    source = root / 'deployment' / source
                 if source.is_file():
                     content = source.read_bytes()
                     if source.suffix == '.sh':
@@ -639,13 +666,14 @@ def render(config: dict) -> tuple[dict, dict, dict[str, bytes]]:
         volume['name'] = volume.get('name', f'{config["stack"]}_{key}')
         volume['external'] = True
     from deployment.swarm.native_credentials import attach_runtime
-    attach_runtime(config, stack, assets)
+    if not defer_native_credentials:
+        attach_runtime(config, stack, assets)
     from scripts.deployment.ingress_render import configure as configure_ingress
     configure_ingress(config, stack, assets)
     from scripts.deployment.release_artifacts import is_release, select_images
-    if is_release(ROOT):
+    if is_release(root):
         try:
-            select_images(ROOT, config, stack)
+            select_images(root, config, stack)
         except ValueError as error:
             raise DeploymentError(str(error)) from error
     return stack, builds, assets

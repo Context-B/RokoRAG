@@ -1,0 +1,106 @@
+"""Regression coverage for the Windows deployment adapter.
+
+These tests use temporary files to check image selection and file-provider
+ingress rendering. They run without a WSL session or Native identity.
+"""
+import io
+import json
+import tarfile
+from pathlib import Path
+
+from scripts.deployment import docker_operations as ops
+from scripts.deployment.installation_paths import installation_base
+from scripts.deployment.windows_images import write_archive
+from scripts.deployment.windows_ingress import configure
+from shared.public_urls import settings_for
+from scripts.deployment.ingress_render import dynamic
+from scripts.deployment.windows_plan import gateway_endpoint
+
+
+def test_import_includes_only_selected_tags_and_their_layers(tmp_path):
+    """GIVEN a mixed CPU/GPU bundle WHEN CPU is selected THEN GPU-only layers stay on the host."""
+    source = tmp_path / 'images.tar'
+    output = tmp_path / 'cpu.tar'
+    entries = [dict(RepoTags=[variant + ':1'], Config=variant, Layers=['shared', variant + '-layer'])
+               for variant in ('cpu', 'gpu')]
+    with tarfile.open(source, 'w') as bundle:
+        for name in ('cpu', 'gpu', 'shared', 'cpu-layer', 'gpu-layer', 'manifest.json'):
+            content = json.dumps(entries).encode() if name == 'manifest.json' else name.encode()
+            header = tarfile.TarInfo(name)
+            header.size = len(content)
+            bundle.addfile(header, io.BytesIO(content))
+    write_archive(source, output, ['cpu:1'])
+    with tarfile.open(output) as filtered:
+        assert set(filtered.getnames()) == {'cpu', 'cpu-layer', 'shared', 'manifest.json'}
+        assert json.load(filtered.extractfile('manifest.json')) == [entries[0]]
+        assert filtered.extractfile('cpu-layer').read() == b'cpu-layer'
+
+
+def test_https_routes_use_internal_aliases_and_preserve_authentication():
+    """GIVEN a routed service WHEN adapting Swarm labels THEN HTTPS keeps its upstream and auth middleware."""
+    edge = dict(deploy=dict(labels={}), command=['--providers.swarm=true', '--providers.file.watch=true'],
+                volumes=[dict(target='/var/run/docker.sock')], networks=['rokorag'])
+    labels = {'traefik.http.routers.ui.entrypoints': 'websecure',
+              'traefik.http.routers.ui.rule': 'Host(`app.example.test`)',
+              'traefik.http.routers.ui.middlewares': 'auth@swarm',
+              'traefik.http.routers.ui.tls': 'true',
+              'traefik.http.services.ui.loadbalancer.server.port': '8010'}
+    edge['ports'] = [dict(published=9443)]
+    stack = dict(services={'traefik': edge, 'console': dict(deploy=dict(labels=labels))})
+    for internal in ('postgres', 'fastembed', 'docling'):
+        stack['services'][internal] = dict(deploy=dict(labels={}), ports=[dict(published=5001)])
+    profile = dict(version=1, mode='generated', hostname='app.example.test', revision='a' * 32)
+    http = configure(dict(ingress=profile), stack)['http']
+    assert http['routers']['ui']['middlewares'] == ['auth@file']
+    assert http['routers']['ui']['entryPoints'] == ['websecure']
+    assert http['services']['ui']['loadBalancer']['servers'] == [dict(url='http://console:8010')]
+    assert edge['networks'] == {'rokorag': {'aliases': ['app.example.test']}}
+    assert edge['volumes'] == []
+    assert edge['command'] == ['--providers.file.watch=true']
+    assert {name: spec['ports'] for name, spec in stack['services'].items() if 'ports' in spec} == {
+        'traefik': [dict(published=9443)],
+    }
+
+
+def test_custom_https_port_is_used_for_identity_origin():
+    """GIVEN a Windows HTTPS port WHEN resolving identity THEN URLs and proxy headers use it."""
+    profile = dict(version=1, mode='generated', hostname='192.0.2.10', revision='a' * 32)
+    assert settings_for(dict(ingress=profile, settings={}))['CONSOLE_PUBLIC_URL'] == 'https://192.0.2.10'
+    profile['port'] = 9443
+    settings = settings_for(dict(ingress=profile, settings={}))
+    assert settings['CONSOLE_PUBLIC_URL'] == 'https://192.0.2.10:9443'
+    assert settings['KEYCLOAK_PUBLIC_URL'] == 'https://192.0.2.10:9443/identity'
+    assert settings['OAUTH2_PROXY_WHITELIST_DOMAINS'] == '192.0.2.10:9443'
+    headers = json.loads(dynamic(profile))['http']['middlewares']['identity-origin']['headers']['customRequestHeaders']
+    assert headers['X-Forwarded-Host'] == '192.0.2.10:9443'
+    assert headers['X-Forwarded-Port'] == '9443'
+
+
+def test_same_host_native_endpoint_uses_wsl_loopback():
+    """GIVEN local and remote Native addresses WHEN rendering the gateway THEN only local traffic uses host loopback."""
+    local = ['192.0.2.10']
+    assert gateway_endpoint('https://192.0.2.10:7446', local) == 'https://host.wslc.internal:7446'
+    assert gateway_endpoint('https://192.0.2.11:7446', local) == 'https://192.0.2.11:7446'
+
+
+def test_claude_cloudflare_services_preserve_the_native_boundary(tmp_path):
+    """GIVEN Personal Claude settings WHEN rendering Windows THEN only the tunnel manager can reach Native."""
+    source = Path(__file__).resolve().parents[1] / 'deployment/swarm/development.json'
+    config = json.loads(source.read_text(encoding='utf-8'))
+    config.update(insecure_local_development=False, observability=False, images={}, secrets={},
+                  _backup_staging_ready=False,
+                  ingress=dict(version=1, mode='generated', hostname='app.example.test', revision='a' * 32))
+    config['settings'].update(MCP_ENABLED='true', MCP_CLAUDE_ENABLED='true', MCP_OPENAI_ENABLED='false',
+                              MCP_IDENTITY_MODE='native_single_user', DOCLING_GPU_UUID='', FASTEMBED_GPU_UUID='')
+    with installation_base(tmp_path):
+        stack, _, _ = ops.render(config, defer_native_credentials=True, include_direct_mcp=False)
+        routes = configure(config, stack)
+    services = stack['services']
+    assert {name for name in services if name.startswith('mcp')} == {'mcp-claude', 'mcp-tunnel-manager'}
+    assert services['console']['environment']['MCP_ENABLED'] == 'true'
+    assert services['mcp-claude']['networks'] == ['rokorag']
+    assert set(services['mcp-tunnel-manager']['networks']) == {'rokorag', 'native-access'}
+    assert all(not services[name].get('ports') for name in ('mcp-claude', 'mcp-tunnel-manager'))
+    assert 'mcp-direct' not in routes['http']['routers']
+    runtime = next(mount for mount in services['mcp-claude']['volumes'] if mount['target'] == '/run/rokorag-chat')
+    assert runtime['read_only'] is True

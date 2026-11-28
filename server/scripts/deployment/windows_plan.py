@@ -1,0 +1,226 @@
+"""Bridge the Windows SDK executor to the shared RokoRAG deployment rules.
+
+The C# entry point calls main with a profile, release and isolated state root.
+Planning reads only files. Enrollment contacts Native and persists credentials.
+Preparation writes scoped mounts for the executor. Secrets never enter the plan.
+"""
+from urllib.parse import urlsplit, urlunsplit
+import argparse
+import json
+import base64
+import ipaddress
+import secrets
+import socket
+import sys
+from pathlib import Path
+
+from scripts.deployment import docker_operations as ops
+from scripts.deployment import release_artifacts
+from scripts.deployment.installation_paths import installation_base
+from shared.ingress import validate, settings_for
+from shared.native_enrollment import ensure_controller, atomic_write
+from scripts.deployment.native_compatibility import check_remote
+from scripts.deployment.swarm_credentials import generated_secret
+from scripts.deployment import windows_ingress
+
+
+def normalize_profile(config, path):
+    """Normalize a validated Windows profile for the existing service resolver."""
+    config = dict(config)
+    if config.get('version') != 2 or config.get('runtime') != 'wsl-containers':
+        raise ValueError('Expected a version 2 WSL Containers profile.')
+    # The common renderer checks the version of its original settings contract.
+    config.update(version=1, images={}, secrets={}, _backup_staging_ready=False)
+    config['ingress'] = validate(config['ingress'])
+    config['settings'] = settings_for(config)
+    config['settings']['STACK_NAME'] = config['stack']
+    ops.validate_profile_settings(config, path)
+    return config
+
+
+def load_profile(path):
+    """Read a saved Windows profile and return settings for the shared resolver."""
+    return normalize_profile(json.loads(path.read_text(encoding='utf-8-sig')), path)
+
+
+def gateway_endpoint(endpoint, local_addresses):
+    """Use WSL's host loopback alias when the saved endpoint identifies this Windows host."""
+    parsed = urlsplit(endpoint)
+    local = {ipaddress.ip_address(value.split('%')[0]) for value in local_addresses}
+    try:
+        addresses = {ipaddress.ip_address(parsed.hostname.split('%')[0])}
+    except ValueError:
+        if parsed.hostname == 'localhost':
+            addresses = {ipaddress.ip_address('127.0.0.1')}
+        else:
+            try:
+                addresses = {ipaddress.ip_address(result[4][0].split('%')[0])
+                             for result in socket.getaddrinfo(parsed.hostname, None)}
+            except socket.gaierror:
+                return endpoint
+    if addresses and all(address.is_loopback or address in local for address in addresses):
+        return urlunsplit(parsed._replace(netloc=f'host.wslc.internal:{parsed.port or 443}'))
+    return endpoint
+
+
+def resolve(config, release, state, *, paired=False, local_addresses=()):
+    """Return rendered stack and config bytes, selecting matching release recipes."""
+    if paired:
+        identity = json.loads((state / 'identity/identity.json').read_text())
+        # Windows uses the enrollment endpoint directly. Containers reach that same
+        # listener through the SDK host-loopback alias while retaining the pinned TLS name.
+        identity['endpoint'] = gateway_endpoint(identity['endpoint'], local_addresses)
+        config['native_pairing'] = dict(protocol_version=3, identity=identity,
+                                        credential={'key': 'native_key', 'certificate': 'native_certificate'})
+    stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release,
+                                  include_direct_mcp=False)
+    return stack, assets
+
+
+def enroll(config, release, state):
+    """Enroll or renew the installation identity with a hidden pairing input."""
+    ensure_controller(state / 'identity', compatibility=lambda identity: check_remote(release, identity))
+
+
+def materialize(config, state, stack, assets):
+    """Publish config bytes and authorized per-service mounts in the private state root."""
+    for key, content in assets.items():
+        path = state / 'configs' / key
+        if not path.exists():
+            atomic_write(path, content)
+    files = {}
+    for key in stack['secrets']:
+        if key in ('native_application_certificate', 'native_application_key'):
+            # Renewal atomically replaces the file. Include its digest in the
+            # gateway spec so replacement attaches the new inode at the same path.
+            path = state / 'identity' / ('client.pem' if key.endswith('certificate') else 'key.pem')
+            stack['services']['native-gateway']['deploy']['labels'][key] = ops.digest(path.read_bytes())
+            files[key] = str(path)
+            continue
+        if key not in ops.SECRET_KEYS:
+            raise ValueError(f'Unmapped secret: {key}')
+        path = state / 'secrets' / key
+        if not path.exists():
+            if (state / 'runtime.json').exists():
+                raise ValueError(f'Saved deployment secret is missing: {key}')
+            atomic_write(path, generated_secret(key))
+        files[key] = str(path)
+    for service in stack['services'].values():
+        mounts = service.setdefault('volumes', [])
+        for item in service.pop('configs', []):
+            mounts.append(dict(type='bind', source=str(state / 'configs' / item['source']),
+                               target=item['target'], read_only=True))
+        for item in service.pop('secrets', []):
+            mounts.append(dict(type='bind', source=files[item['source']],
+                               target='/run/secrets/' + item['target'], read_only=True))
+    return stack
+
+
+def database_key(config, state):
+    """Resolve the Native TDE key or store a new Percona key for a verified empty volume.
+
+    The executor supplies its installation UUID and optional candidate on stdin.
+    The base64 result goes only to the executor's redirected pipe.
+    """
+    from scripts.deployment.encryption_keys import EncryptionKeys
+    from rokorag.native.v1.encryption_key_pb2 import DATABASE_TDE_KEYRING
+    config['native_pairing'] = {'identity': json.loads((state / 'identity/identity.json').read_text())}
+    request = json.load(sys.stdin)
+    keys = EncryptionKeys(config, request['installation_id'])
+    if not keys.status(DATABASE_TDE_KEYRING):
+        if not request.get('candidate'):
+            print('missing')
+            return
+        candidate = base64.b64decode(request['candidate'], validate=True)
+        keys.store_once(DATABASE_TDE_KEYRING, candidate)
+        if keys.resolve(DATABASE_TDE_KEYRING) != candidate:
+            raise ValueError('Native TDE key read-back failed.')
+    print(base64.b64encode(keys.resolve(DATABASE_TDE_KEYRING)).decode())
+
+
+def main():
+    """Read command-line paths and send a non-secret resolved stack to stdout."""
+    if sys.argv[1:2] == ['normalize'] and len(sys.argv) == 3:
+        from shared.public_urls import persistent_configuration
+        profile = persistent_configuration(json.load(sys.stdin))
+        normalize_profile(profile, Path(sys.argv[2]))
+        print(json.dumps(profile))
+        return
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
+                                          'verify-gateway', 'images', 'reconcile-claude-signin'])
+    for arg in ('profile', 'release', 'base'):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument('--local-address', action='append', default=[])
+    args = parser.parse_args()
+    config = load_profile(args.profile)
+    state = args.base / config['stack']
+    with installation_base(args.base):
+        if args.action == 'reconcile-claude-signin':
+            from scripts.deployment.windows_identity import reconcile_claude
+            print(reconcile_claude(config, state))
+            return
+        if args.action == 'images':
+            from scripts.deployment.windows_images import write_archive
+            archive = release_artifacts.read_manifest(args.release)['imageArchive']
+            request = json.load(sys.stdin)
+            write_archive(args.release / archive['path'], request['destination'], request['references'])
+            return
+        if args.action == 'verify-gateway':
+            import subprocess
+            from deployment.swarm.native_credentials import check_gateway_transport
+            def probe(program):
+                """Run the Console probe and preserve its status lines if verification fails."""
+                result = subprocess.run(
+                    ['wslc', '--session', config['stack'], 'exec', config['stack'] + '-console', 'python', '-c', program],
+                    check=True, capture_output=True, text=True)
+                if result.stdout.strip().splitlines()[-1:] != ['READY']:
+                    print(result.stdout.strip(), file=sys.stderr)
+                return result.stdout
+            check_gateway_transport(probe)
+            return
+        if args.action == 'generator':
+            from scripts.deployment.tde import GENERATE_KEYRING
+            print(GENERATE_KEYRING)
+            return
+        if args.action == 'key':
+            database_key(config, state)
+            return
+        if args.action == 'enroll':
+            release_artifacts.verify_files(args.release)
+            enroll(config, args.release, state)
+            return
+        if args.action == 'prepare':
+            (state / 'backup-exports/control').mkdir(parents=True, exist_ok=True)
+            windows_ingress.prepare(config, state, args.release)
+        stack, assets = resolve(config, args.release, state, paired=args.action in ('prepare', 'administrator'),
+                                local_addresses=args.local_address)
+        from deployment.swarm.native_credentials import APPLICATION_CLIENTS
+        for name, spec in stack['services'].items():
+            memberships = set(spec['networks'])
+            if ('native-access' in memberships) != (name in APPLICATION_CLIENTS or name == 'native-gateway'):
+                raise ValueError(f'Unexpected Native network membership for {name}.')
+            if name == 'native-gateway' and (memberships != {'native-access'} or spec.get('ports')):
+                raise ValueError('Native gateway requires an isolated network and no published ports.')
+            if name != 'native-gateway' and any(item['source'].startswith('native_application_')
+                                                for item in spec.get('secrets', [])):
+                raise ValueError(f'Unexpected Native credential mount for {name}.')
+        routes = windows_ingress.configure(config, stack)
+        if args.action == 'administrator':
+            from scripts.deployment.windows_identity import initialize
+            initialize(config, state, materialize(config, state, stack, assets))
+            return
+        if args.action == 'prepare':
+            proof = state / 'ingress/control/bootstrap'
+            if not proof.exists():
+                atomic_write(proof, secrets.token_hex(32))
+            routes['http']['middlewares']['https-management']['headers']['customRequestHeaders'][
+                'X-RokoRAG-HTTPS-Bootstrap'] = proof.read_text()
+            import yaml
+            atomic_write(state / 'ingress/dynamic/routes.yml', yaml.safe_dump(routes))
+            materialize(config, state, stack, assets)
+        print(json.dumps(stack))
+
+
+if __name__ == '__main__':
+    main()

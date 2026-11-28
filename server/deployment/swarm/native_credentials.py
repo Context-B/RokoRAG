@@ -46,6 +46,14 @@ def verify_gateway(docker, config):
                            config['stack'] + '_console').split()
     if not consumers:
         raise EnrollmentError('Cannot verify the gateway: Console is not running. Start the application and retry maintenance.')
+    check_gateway_transport(lambda program: docker.run('exec', consumers[0], 'python', '-c', program))
+    # The same deployed-application checks used by setup include a confirmed audit write.
+    from scripts.deployment.docker_operations import verify_native
+    verify_native(docker, config)
+
+
+def check_gateway_transport(execute):
+    """Verify HTTP and gRPC reach Native through the gateway from the running Console."""
     program = '''import grpc
 from shared.native_gateway import GatewayClient
 from grpc_health.v1 import health_pb2, health_pb2_grpc
@@ -61,12 +69,9 @@ try:
 except Exception as error:
     print('Gateway check failed:', error.code().name if isinstance(error, grpc.RpcError) else type(error).__name__, flush=True)
 '''
-    output = docker.run('exec', consumers[0], 'python', '-c', program)
+    output = execute(program)
     if output.strip().splitlines()[-1:] != ['READY']:
         raise EnrollmentError('Native gateway verification failed. Check native-gateway logs for the upstream address and TLS/network failure.')
-    # The same deployed-application checks used by setup include a confirmed audit write.
-    from scripts.deployment.docker_operations import verify_native
-    verify_native(docker, config)
 
 
 def identity_directory(config):

@@ -63,6 +63,8 @@ def public_urls(profile):
     profile = validate(profile)
     host = profile['hostname']
     origin = 'https://' + (f'[{host}]' if ':' in host else host)
+    if profile.get('port', 443) != 443:
+        origin += f":{profile['port']}"
     urls = {name: normalize(name, origin + path) for name, path in URL_PATHS.items()}
     return urls
 
@@ -72,7 +74,7 @@ def settings_for(config):
     if config.get('ingress'):
         settings.update(public_urls(config['ingress']))
         settings['OAUTH2_PROXY_COOKIE_SECURE'] = 'true'
-        settings['OAUTH2_PROXY_WHITELIST_DOMAINS'] = config['ingress']['hostname']
+        settings['OAUTH2_PROXY_WHITELIST_DOMAINS'] = urlsplit(settings['CONSOLE_PUBLIC_URL']).netloc
     else:
         for name in URL_PATHS.keys() & settings.keys():
             settings[name] = normalize(name, settings[name])

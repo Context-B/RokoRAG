@@ -48,7 +48,17 @@ for (const available of [true, false]) {
 test('status polling preserves selected values', () => {
   const {handlers, window} = setup();
   window.getSelection = () => ({isCollapsed: false, anchorNode: {}});
-  const event = {detail: {target: {contains: node => !!node}, shouldSwap: true}};
+  const event = {detail: {target: {contains: node => !!node}, shouldSwap: true,
+    requestConfig: {elt: {hasAttribute: name => name === 'data-preserve-copy-selection'}}}};
   handlers['htmx:beforeSwap'](event);
   assert.equal(event.detail.shouldSwap, false);
+});
+
+test('selected text does not suppress a user-initiated dialog swap', () => {
+  const {handlers, window} = setup();
+  window.getSelection = () => ({isCollapsed: false, anchorNode: {}});
+  const event = {detail: {target: {contains: node => !!node}, shouldSwap: true,
+    requestConfig: {elt: {hasAttribute: () => false}}}};
+  handlers['htmx:beforeSwap'](event);
+  assert.equal(event.detail.shouldSwap, true);
 });
