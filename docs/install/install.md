@@ -271,5 +271,4 @@ unchanged, so the mirror must hold exactly the same images.
 
 Native and the Docker application must come from the same release. Linux setup
 checks Native's version over the paired connection and stops if they do not
-match. To update, install the new release on Windows first, then rerun Linux
-setup with the new TAR.
+match. To update, see [Update to a new release](../operate/update.md).

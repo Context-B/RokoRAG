@@ -38,6 +38,6 @@ RokoRAG task needs them in a chat.
 | Managing sign-in and roles | [Administrator sign-in](configure/administrator-sign-in.md), [Identity maintenance and sign-in recovery](operate/identity-maintenance.md) |
 | Connecting chat clients | [How can I…: Connect chat clients](how-can-i.md#connect-chat-clients) |
 | Managing models and indexing | [Model sources](configure/models/model-sources.md), [Embedding models](configure/models/embedding-models.md), [Watched folders](configure/watched-folders.md) |
-| Operating an installation | [Backups](operate/backup-exports.md), [Restore](operate/restore-backup.md), [Native pairing](operate/native-pairing.md), [Security audit](operate/audit.md) |
+| Operating an installation | [Backups](operate/backup-exports.md), [Restore](operate/restore-backup.md), [Native pairing](operate/native-pairing.md), [Security audit](operate/audit.md), [Update to a new release](operate/update.md) |
 | Assessing security | [Deployment security](security/deployment-choices.md), [Security architecture](security/security-architecture.md) |
 | Writing documentation | [Writing RokoRAG documentation](develop/writing-documentation.md) |

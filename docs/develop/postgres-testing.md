@@ -61,3 +61,22 @@ CI runs this command in a separate `postgres-integration` job and uploads result
 on success or failure. The ordinary unit job retains its coverage threshold.
 These tests do not replace Native, RabbitMQ, identity-provider, or live chat-client
 acceptance testing.
+
+## Search acceleration tests
+
+`tests/test_search_acceleration.py` uses a disposable PostgreSQL database whose
+name starts with `rokorag_pipeline_test_`, supplied by `PIPELINE_TEST_DATABASE_URL`.
+It resets the indexing and crawl schemas. Never point it at an application database.
+
+The 12,000-vector, 64-dimension fixture achieved about 99% mean recall@10 against
+exact search. A local run measured database p95 around 66 ms exact and 25 ms HNSW.
+Those are fixture results, not a customer performance guarantee. Acceptance on
+the deployed corpus should compare exact and accelerated results and timings,
+aiming for at least 95% recall@10 and twice the database speed, while checking
+authorization and total latency. Disk speed, dimensions, permissions, cache warmth
+and query distribution all affect the outcome.
+
+Running `scripts/search_index_diagnostics.py` from source, rather than in a
+deployed container, requires `DATABASE_URL` in the environment and the server
+Python environment. See [Database search indexes](../operate/search-indexes.md)
+for the behaviour under test.

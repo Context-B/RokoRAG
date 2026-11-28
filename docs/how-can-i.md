@@ -346,6 +346,30 @@ See [Start, stop, restart, reset and uninstall](operate/lifecycle.md). On the
 Linux host, `sudo /opt/rokorag/stop.sh` and `sudo /opt/rokorag/start.sh`; on
 Windows, `stop.ps1` and `start.ps1` in `C:\Program Files\RokoRAG`.
 
+### How can I update RokoRAG to a new release?
+
+<!-- assistant: task id goal.update. Also asked as: "upgrade"; "install a newer version"; "Native version is incompatible". Windows first, then Linux. Make sure the user takes a backup first and that both files come from the same release. -->
+
+Run setup from the new release on Windows, then on Linux. Settings, pairing,
+data and accounts are kept.
+
+**Before you start, check:**
+
+1. You have the Windows ZIP and Linux TAR from the same new release.
+2. You have a recent backup.
+3. People know search may be unavailable until both hosts are updated.
+
+**Follow** [Update to a new release](operate/update.md), stages 1 to 4: check the
+downloads, update Native, update the Linux application, then check the
+installation.
+
+**You're done when** Linux setup reports "RokoRAG Linux setup complete" and
+search returns results.
+
+**If something goes wrong,** see
+[If something goes wrong](operate/update.md#if-something-goes-wrong). Updating
+never needs a new pairing code.
+
 ### How can I fix the connection after the Windows host's address changed?
 
 <!-- assistant: task id goal.native-address. Also asked as: "renamed the Windows machine"; "new IP for Native"; "Cannot connect to Native". First confirm Native was not reinstalled; if it was, use goal.native-pair-again. Rule out a stopped Native service and firewall before changing the address. -->
@@ -446,6 +470,46 @@ Keycloak.
 `identity-maintenance` folder. Remove any leftover `rokorag-recovery-` client once
 sign-in works.
 
+### How can I check or fix the security audit log?
+
+<!-- assistant: task id goal.audit. Also asked as: "AUDIT_UNAVAILABLE"; "AUDIT_OUTCOME_UNCONFIRMED"; "Event Viewer RokoRAG"; "audit readiness requires administrator attention"; "Keycloak audit forwarding". Use the page's "Which task do I need?" table. Never suggest clearing the log. -->
+
+Read audit events, or repair recording when sensitive operations are refused.
+
+**Before you start, check:**
+
+1. You can open Event Viewer and PowerShell as an administrator on the Windows
+   Native host.
+2. You know what you see: see
+   [Which task do I need?](operate/audit.md#which-task-do-i-need)
+
+**Follow** the task that table names.
+
+**You're done when** `--audit-status` reports `"available": true` and the event
+you expect appears in **RokoRAG > Audit**.
+
+**If something goes wrong,** after `AUDIT_OUTCOME_UNCONFIRMED` check whether the
+change happened before retrying.
+
+### How can I find out why search is slow or missing results?
+
+<!-- assistant: task id goal.search-indexes. Also asked as: "database search indexes"; "index build failed"; "HNSW"; "exact k-NN". Indexes still building are normal. If the exact search override is turned on, remind the user to turn it off afterwards. -->
+
+Check that the database search indexes are ready and see which stage of a search
+takes the time.
+
+**Before you start, check:** you can sign in to the Console and open
+**Indexing**.
+
+**Follow** [Database search indexes](operate/search-indexes.md#which-task-do-i-need)
+and the task its table names.
+
+**You're done when** every index is `ready` or `exact-search-only`, and you know
+which search stage is slow.
+
+**If something goes wrong,** a failed build shows its reason and a **Retry**
+button. Search keeps working meanwhile.
+
 ## Other tasks
 
 These tasks have guides but are not yet written in the form above.
@@ -462,5 +526,4 @@ These tasks have guides but are not yet written in the form above.
 | Document conversion models, audio transcription, offline installs | [document-conversion.md](configure/models/document-conversion.md) |
 | Choose or change the embedding model | [embedding-models.md](configure/models/embedding-models.md), [index-rebuilds.md](configure/models/index-rebuilds.md) |
 | Add watched folders and schedule indexing | [watched-folders.md](configure/watched-folders.md) |
-| Check the security audit log | [audit.md](operate/audit.md) |
 | Change a deployment setting | [settings.md](reference/settings.md) |
