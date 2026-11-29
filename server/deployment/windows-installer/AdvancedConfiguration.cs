@@ -61,7 +61,7 @@ internal static class AdvancedConfiguration
         ApplyProfile(candidate, release);
     }
 
-    internal static void ApplyResources(SetupInstallation.Resources resources, SetupRelease release)
+    internal static void ApplyResources(SetupInstallation.Resources resources, SetupRelease release, IProgress<string> progress)
     {
         using var operation = MaintenanceStop.UpdateLock();
         if (SetupRelease.Active != release || UpgradeCoordinator.Pending != null || Pending ||
@@ -69,10 +69,10 @@ internal static class AdvancedConfiguration
             throw new InvalidOperationException("The installation changed. Reopen Setup to review its current settings.");
         var candidate = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
         resources.Apply(candidate);
-        ApplyProfile(candidate, release);
+        ApplyProfile(candidate, release, progress);
     }
 
-    static void ApplyProfile(JsonObject candidate, SetupRelease release)
+    static void ApplyProfile(JsonObject candidate, SetupRelease release, IProgress<string>? progress = null)
     {
         using (var startup = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
@@ -83,14 +83,16 @@ internal static class AdvancedConfiguration
         }
         try
         {
+            progress?.Report("Stopping the current RokoRAG session…");
             UpgradeCoordinator.StopRuntime();
+            progress?.Report("Saving settings and starting RokoRAG…");
             Installation.Write(SetupInstallation.ProfilePath, candidate.ToJsonString());
-            RestartWith(release);
+            RestartWith(release, progress);
             File.Delete(RollbackPath);
         }
         catch (Exception failure)
         {
-            try { RecoverCore(release); }
+            try { RecoverCore(release, progress); }
             catch (Exception recovery)
             {
                 throw new InvalidOperationException($"Could not apply settings: {failure.Message}\n\nPrevious settings need recovery: {recovery.Message}", recovery);
@@ -114,17 +116,24 @@ internal static class AdvancedConfiguration
         RecoverCore(release);
     }
 
-    static void RecoverCore(SetupRelease release)
+    static void RecoverCore(SetupRelease release, IProgress<string>? progress = null)
     {
+        progress?.Report("Stopping RokoRAG to restore the previous settings…");
         UpgradeCoordinator.StopRuntime();
         Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(RollbackPath));
-        RestartWith(release);
+        progress?.Report("Restarting with the previous settings…");
+        RestartWith(release, progress == null ? null : new RecoveryProgress(progress));
         File.Delete(RollbackPath);
     }
 
-    static void RestartWith(SetupRelease release)
+    sealed class RecoveryProgress(IProgress<string> progress) : IProgress<string>
+    {
+        public void Report(string detail) => progress.Report($"Restoring previous settings: {detail}");
+    }
+
+    static void RestartWith(SetupRelease release, IProgress<string>? progress)
     {
         SetupInstallation.Start(new(), release);
-        UpgradeCoordinator.WaitFor("ready");
+        UpgradeCoordinator.WaitFor("ready", progress);
     }
 }

@@ -807,23 +807,23 @@ public partial class SetupWindow : Window
                 {
                     var resources = read();
                     busy = updating = true;
-                    Next.IsEnabled = Cancel.IsEnabled = Fields.IsEnabled = false;
-                    Feedback.Text = "Applying settings and waiting for RokoRAG to become ready…";
+                    Heading.Text = "Applying settings";
+                    Description.Text = "Keep Setup open while RokoRAG restarts and checks its services.";
+                    var (progress, timer) = ShowProgress("Checking the installed settings…");
                     try
                     {
-                        await Task.Run(() => AdvancedConfiguration.ApplyResources(resources, release));
+                        await Task.Run(() => AdvancedConfiguration.ApplyResources(resources, release, progress));
                         ShowSetupCompletion("Setup is complete", $"RokoRAG {release.Version} is ready with your resource settings.");
                     }
                     catch (Exception error)
                     {
-                        if (AdvancedConfiguration.Pending) ShowInstalledSetup();
+                        ShowInstalledSetup();
                         Feedback.Text = error.Message;
                     }
                     finally
                     {
                         busy = updating = false;
-                        Cancel.IsEnabled = Fields.IsEnabled = true;
-                        if (!AdvancedConfiguration.Pending) Next.IsEnabled = true;
+                        timer.Stop();
                     }
                 });
                 return;
@@ -1217,6 +1217,37 @@ public partial class SetupWindow : Window
         finally { busy = updating = false; }
     }
 
+    (IProgress<string>, DispatcherTimer) ShowProgress(string initialActivity)
+    {
+        WizardScroll.ScrollToTop();
+        Fields.Children.Clear();
+        Fields.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 7 });
+        Feedback.Text = "";
+        var line = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var elapsed = new TextBlock { Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(elapsed, Dock.Right);
+        line.Children.Add(elapsed);
+        var detail = new TextBlock { Text = initialActivity, TextWrapping = TextWrapping.Wrap };
+        line.Children.Add(detail);
+        Fields.Children.Add(line);
+        var clock = Stopwatch.StartNew();
+        void ShowElapsed() => elapsed.Text = $"{(int)clock.Elapsed.TotalMinutes}:{clock.Elapsed.Seconds:00} elapsed";
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => ShowElapsed();
+        ShowElapsed();
+        timer.Start();
+        Back.IsEnabled = Cancel.IsEnabled = Next.IsEnabled = false;
+        var progress = new Progress<string>(message =>
+        {
+            if (!timer.IsEnabled || detail.Text == message) return;
+            detail.Text = message;
+            detail.ToolTip = message;
+            clock.Restart();
+            ShowElapsed();
+        });
+        return (progress, timer);
+    }
+
     async Task UpdateInstallation(bool resume, (SetupRelease Previous, SetupRelease Target)? reviewed = null,
         SetupInstallation.Resources? resources = null)
     {
@@ -1238,31 +1269,7 @@ public partial class SetupWindow : Window
             lastFailure = imagePreflightDetails = null;
             Heading.Text = resume ? "Resuming the RokoRAG update" : "Updating RokoRAG";
             Description.Text = "Keep Setup open until the update or recovery finishes.";
-            Fields.Children.Clear();
-            Fields.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 7 });
-            Feedback.Text = "";
-            var line = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-            var elapsed = new TextBlock { Margin = new Thickness(8, 0, 0, 0) };
-            DockPanel.SetDock(elapsed, Dock.Right);
-            line.Children.Add(elapsed);
-            var detail = new TextBlock { Text = "Checking the installed release…", TextTrimming = TextTrimming.CharacterEllipsis };
-            line.Children.Add(detail);
-            Fields.Children.Add(line);
-            var clock = Stopwatch.StartNew();
-            void ShowElapsed() => elapsed.Text = $"{(int)clock.Elapsed.TotalMinutes}:{clock.Elapsed.Seconds:00} elapsed";
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            timer.Tick += (_, _) => ShowElapsed();
-            ShowElapsed();
-            timer.Start();
-            Back.IsEnabled = Cancel.IsEnabled = Next.IsEnabled = false;
-            var progress = new Progress<string>(message =>
-            {
-                if (!timer.IsEnabled || detail.Text == message) return;
-                detail.Text = message;
-                detail.ToolTip = message;
-                clock.Restart();
-                ShowElapsed();
-            });
+            var (progress, timer) = ShowProgress("Checking the installed release…");
             try
             {
                 await Task.Run(() => UpgradeCoordinator.Execute(progress, reason =>

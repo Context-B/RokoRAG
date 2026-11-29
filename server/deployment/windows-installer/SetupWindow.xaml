@@ -9,7 +9,7 @@
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <TextBlock x:Name="Rail" Margin="0,10,15,0" FontSize="14" LineHeight="30"/>
-    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="WizardScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="8,3,12,16">
         <TextBlock x:Name="Heading" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <TextBlock x:Name="Description" TextWrapping="Wrap" Margin="0,12,0,16"/>
