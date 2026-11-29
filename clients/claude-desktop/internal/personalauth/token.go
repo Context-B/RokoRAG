@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"rokorag/claude-desktop/internal/desktophttp"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +53,7 @@ func New(endpoint, client string) (*Source, error) {
 	}
 	key := sha256.Sum256([]byte(endpoint + "\n" + client))
 	s := &Source{endpoint: endpoint, origin: "https://" + u.Host, client: client, path: filepath.Join(base, "RokoRAG", "oauth", hex.EncodeToString(key[:])+".bin"),
-		http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		http: desktophttp.New(u, 30*time.Second)}
 	raw, err := os.ReadFile(s.path)
 	if err == nil {
 		plain, e := unprotect(raw)
@@ -103,7 +104,7 @@ func (s *Source) request(ctx context.Context, path, kind string, body io.Reader,
 	req.Header.Set("Content-Type", kind)
 	response, err := s.http.Do(req)
 	if err != nil {
-		return errors.New("RokoRAG sign-in service is unavailable")
+		return fmt.Errorf("RokoRAG sign-in service is unavailable: %w", err)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 65537))

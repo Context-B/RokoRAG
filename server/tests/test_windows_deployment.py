@@ -17,7 +17,7 @@ from scripts.deployment.windows_images import write_archive
 from scripts.deployment.windows_ingress import configure, generate_revision, import_revision, prepare
 from shared.public_urls import settings_for
 from scripts.deployment.ingress_render import dynamic
-from scripts.deployment.windows_plan import enroll, gateway_endpoint
+from scripts.deployment.windows_plan import enroll, gateway_endpoint, resolve
 
 
 def test_installer_pairing_retries_require_fresh_authorization(tmp_path):
@@ -184,8 +184,8 @@ def test_same_host_native_endpoint_uses_wsl_loopback():
     assert gateway_endpoint('https://192.0.2.11:7446', local) == 'https://192.0.2.11:7446'
 
 
-def test_claude_cloudflare_services_preserve_the_native_boundary(tmp_path):
-    """GIVEN Personal Claude settings WHEN rendering Windows THEN only the tunnel manager can reach Native."""
+def test_claude_local_and_cloudflare_routes_preserve_the_native_boundary(tmp_path):
+    """GIVEN Personal Claude settings WHEN planning Windows THEN local OAuth and MCP reach the private direct service."""
     source = Path(__file__).resolve().parents[1] / 'deployment/swarm/development.json'
     config = json.loads(source.read_text(encoding='utf-8'))
     config.update(insecure_local_development=False, observability=False, images={}, secrets={},
@@ -194,14 +194,17 @@ def test_claude_cloudflare_services_preserve_the_native_boundary(tmp_path):
     config['settings'].update(MCP_ENABLED='true', MCP_CLAUDE_ENABLED='true', MCP_OPENAI_ENABLED='false',
                               MCP_IDENTITY_MODE='native_single_user', DOCLING_GPU_UUID='', FASTEMBED_GPU_UUID='')
     with installation_base(tmp_path):
-        stack, _, _ = ops.render(config, defer_native_credentials=True, include_direct_mcp=False)
+        stack, _ = resolve(config, None, tmp_path)
         routes = configure(config, stack)
     services = stack['services']
-    assert {name for name in services if name.startswith('mcp')} == {'mcp-claude', 'mcp-tunnel-manager'}
+    assert {name for name in services if name.startswith('mcp')} == {'mcp-claude', 'mcp-direct', 'mcp-tunnel-manager'}
     assert services['console']['environment']['MCP_ENABLED'] == 'true'
     assert services['mcp-claude']['networks'] == ['rokorag']
     assert set(services['mcp-tunnel-manager']['networks']) == {'rokorag', 'native-access'}
-    assert all(not services[name].get('ports') for name in ('mcp-claude', 'mcp-tunnel-manager'))
-    assert 'mcp-direct' not in routes['http']['routers']
+    assert all(not services[name].get('ports') for name in ('mcp-claude', 'mcp-direct', 'mcp-tunnel-manager'))
+    assert services['mcp-direct']['networks'] == ['rokorag']
+    router = routes['http']['routers']['mcp-direct']
+    assert 'Path(`/oauth/register`)' in router['rule'] and 'Path(`/mcp`)' in router['rule']
+    assert routes['http']['services'][router['service']]['loadBalancer']['servers'] == [{'url': 'http://mcp-direct:8025'}]
     runtime = next(mount for mount in services['mcp-claude']['volumes'] if mount['target'] == '/run/rokorag-chat')
     assert runtime['read_only'] is True

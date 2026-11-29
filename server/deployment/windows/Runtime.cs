@@ -83,7 +83,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 throw new InvalidDataException($"{name}: unsupported restart policy.");
             if (deploy["update_config"] is JsonObject update && (update.Count != 4 ||
                 (int?)update["parallelism"] != 1 || (string?)update["failure_action"] != "pause" ||
-                (string?)update["monitor"] is not ("15s" or "60s") ||
+                (string?)update["monitor"] is not ("10s" or "15s" or "60s") ||
                 (string?)update["order"] is not ("stop-first" or "start-first")))
                 throw new InvalidDataException($"{name}: unsupported update policy.");
             if (spec["healthcheck"] is JsonObject health &&
@@ -139,7 +139,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             "-c", "from shared.docling_models import prepare; prepare('rapidocr-latin')");
         foreach (string service in ServiceOrder.Where(services.ContainsKey))
         {
-            if (maintenancePort.HasValue && service is "mcp-claude" or "mcp-tunnel-manager") continue;
+            if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
             RunService(service);
             // Realm discovery must succeed before the OIDC proxies can become healthy.
             if (service == "keycloak")
@@ -160,7 +160,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     {
         maintenancePort = null;
         RunService("traefik");
-        foreach (string name in new[] { "mcp-claude", "mcp-tunnel-manager" }.Where(services.ContainsKey))
+        foreach (string name in new[] { "mcp-direct", "mcp-claude", "mcp-tunnel-manager" }.Where(services.ContainsKey))
             RunService(name);
     }
 
@@ -202,7 +202,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     {
         // The tunnel manager owns the outbound connector. Stop it first when
         // the deployment profile no longer enables Claude.
-        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude" })
+        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude", "mcp-direct" })
         {
             if (services.ContainsKey(service)) continue;
             string name = Name(service);
@@ -318,7 +318,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     static readonly string[] ServiceOrder = {"native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","bifrost",
             "oauth2-proxy","signoz-authz","native-configuration-worker","keycloak-audit-worker",
-            "rokorag","mcp-claude","mcp-tunnel-manager","console","docling-model-worker","indexing-worker","scan-worker"};
+            "rokorag","mcp-direct","mcp-claude","mcp-tunnel-manager","console","docling-model-worker","indexing-worker","scan-worker"};
 
     static string Fingerprint(JsonNode value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value.ToJsonString())));

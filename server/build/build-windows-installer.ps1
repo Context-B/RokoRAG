@@ -1,8 +1,9 @@
 #Requires -Version 7.4
-# Assemble the Windows evaluation bundle from a coordinated Native and registry release.
+# Build the working-tree release and package it for Windows.
 [CmdletBinding(DefaultParameterSetName = 'Config')]
 param(
     [Parameter(ParameterSetName = 'Config')][string]$ConfigPath = (Join-Path $PSScriptRoot 'windows-installer.local.json'),
+    [Parameter(ParameterSetName = 'Config')][switch]$UsePreparedRelease,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$NativeRelease,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$ApplicationRelease,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$PythonRuntimeZip,
@@ -24,10 +25,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Config') {
     $configFile = Get-Item -LiteralPath $ConfigPath
     $settings = Get-Content -LiteralPath $configFile.FullName -Raw | ConvertFrom-Json -AsHashtable
     if ($settings -isnot [System.Collections.IDictionary]) { throw "Expected a JSON object in $($configFile.FullName)." }
-    $paths = 'NativeRelease', 'ApplicationRelease', 'PythonRuntimeZip', 'Wix'
+    $paths = @('PythonRuntimeZip', 'Wix')
+    if ($UsePreparedRelease) { $paths += 'NativeRelease', 'ApplicationRelease' }
     $required = $paths + @('PythonRuntimeSha256', 'Version')
     foreach ($key in $settings.Keys) {
-        if ($key -notin ($required + @('UpgradeFrom', 'UpgradeFromManifest'))) {
+        if ($key -notin ($required + @('NativeRelease', 'ApplicationRelease', 'ReleaseBuildConfig', 'UpgradeFrom', 'UpgradeFromManifest'))) {
             throw "Unknown installer build setting '$key' in $($configFile.FullName)."
         }
     }
@@ -36,7 +38,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Config') {
             throw "Set '$key' to a nonempty string in $($configFile.FullName)."
         }
     }
-    foreach ($key in $paths + 'UpgradeFromManifest') {
+    foreach ($key in $paths + @('UpgradeFromManifest', 'ReleaseBuildConfig')) {
         if ($settings[$key]) {
             if ($settings[$key] -isnot [string]) { throw "Set '$key' to a path in $($configFile.FullName)." }
             $settings[$key] = [IO.Path]::GetFullPath($settings[$key], $configFile.DirectoryName)
@@ -159,10 +161,30 @@ function Write-UserComponents([string]$Source, [string]$Destination) {
     } finally { $writer.Dispose() }
 }
 
+if ($PSCmdlet.ParameterSetName -eq 'Config' -and !$UsePreparedRelease) {
+    # Only consume archives produced by this invocation. A failed build must
+    # never fall back to a previous release directory or a shared dist archive.
+    $releaseConfig = $settings.ReleaseBuildConfig ?? (Join-Path $PSScriptRoot 'windows-release.json')
+    $label = "windows-$Version-" + [guid]::NewGuid().ToString('N')
+    $archives = Join-Path $stage 'archives'
+    Write-Host "Building application images and Native from the working tree ($label)."
+    & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/build_release.py') --working-tree --publish --config $releaseConfig --version $label --output-directory $archives
+    $zip = Join-Path $archives "rokorag-native-$label-win-x64.zip"
+    if (!$UnsignedForTesting) {
+        & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/sign_native.py') --zip-path $zip
+        $zip = Join-Path $archives "rokorag-native-$label-win-x64-signed.zip"
+    }
+    $NativeRelease = Join-Path $stage 'native-release'
+    $ApplicationRelease = Join-Path $stage 'application-release'
+    New-Item -ItemType Directory -Path $NativeRelease,$ApplicationRelease | Out-Null
+    & tar -xf $zip -C $NativeRelease
+    & tar -xf (Join-Path $archives "rokorag-docker-$label-linux-amd64.tar") -C $ApplicationRelease
+}
 $nativePath = (Resolve-Path -LiteralPath $NativeRelease).Path
 $appPath = (Resolve-Path -LiteralPath $ApplicationRelease).Path
 $native = Read-VerifiedRelease $nativePath 'native'
 $application = Read-VerifiedRelease $appPath 'docker'
+Write-Host "Packaging application release $($application.version) from $appPath"
 if ($native.version -ne $application.version -or $native.compatibility.nativeRelease -ne $application.compatibility.nativeRelease -or
     $native.sources.native -ne $application.sources.native -or $application.platform -ne 'linux/amd64') {
     throw 'Use the Native and x64 application payloads from the same RokoRAG release.'

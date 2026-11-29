@@ -45,7 +45,7 @@ public sealed record ChatAuthenticationOptions
             issuer.UserInfo.Length != 0 || issuer.Query.Length != 0 || issuer.Fragment.Length != 0)
             throw new InvalidOperationException("Chat issuer must be a HTTPS token issuer URL.");
         if ((Provider is "claude" or "direct" || Provider == "openai" && PublicOAuth) &&
-            (!issuer.IsDefaultPort || issuer.AbsolutePath != "/"))
+            ((Provider != "direct" && !issuer.IsDefaultPort) || issuer.AbsolutePath != "/"))
             throw new InvalidOperationException("Public chat issuer must be a public HTTPS origin.");
         if (RedirectUri.Length != 0 && !AcceptsRedirect(RedirectUri))
             throw new InvalidOperationException("Configure the exact ChatGPT OAuth redirect URI shown by the connection.");

@@ -7,9 +7,11 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 
 ## Build inputs
 
-- Build and extract the coordinated, digest-pinned registry release. Use the
-  Native and Linux application artifacts from the same build. Use the signed
-  Native artifact for a customer bundle.
+- The default build snapshots the current application and Native working trees,
+  including Git-visible uncommitted changes. It runs the coordinated build,
+  publishes the images, signs the Native archive for signed builds, and packages
+  the two manifests produced by that invocation. It requires the coordinated
+  build dependencies, including Docker and Go.
 - Use PowerShell 7.4 or newer. Install the .NET 10 SDK, uv, and WiX 6.0.2. Add
   `WixToolset.BootstrapperApplications.wixext/6.0.2` and
   `WixToolset.Netfx.wixext/6.0.2` with `wix extension add -g`.
@@ -19,13 +21,20 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 - Configure [Artifact Signing](../../build/README.md) for the Windows build.
 
 Copy [windows-installer.example.json](../../build/windows-installer.example.json)
-to `server/build/windows-installer.local.json` and set your release paths, Python
+to `server/build/windows-installer.local.json` and set your Python
 checksum, installer version, and WiX path. Relative input paths are resolved from
 the configuration file. From the worktree root, rebuild with:
 
 ```powershell
 .\server\build\build-windows-installer.ps1
 ```
+
+The default release build configuration uses the WSL loopback development
+registry. Set `ReleaseBuildConfig` to use another coordinated registry build
+configuration. To repackage a previously qualified release, explicitly pass
+`-UsePreparedRelease` and set `NativeRelease` and `ApplicationRelease` to its
+extracted directories. Automation supplying both release paths directly also
+uses those prepared inputs.
 
 The builder verifies the Microsoft .NET installers against release metadata and
 their Authenticode signatures. Burn downloads the verified bytes when needed.

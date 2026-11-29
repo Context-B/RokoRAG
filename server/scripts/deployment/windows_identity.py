@@ -40,7 +40,7 @@ def reconcile_claude(config, state):
         raise ValueError('Enable Personal Claude in the Windows deployment first.')
     mapping = json.loads(env['ROKORAG_SECRET_ENV'])
     args = [*wsl, 'run', '--rm', '-i', '--network', session + '-rokorag']
-    for key in ('APP_ENV', 'KEYCLOAK_URL', 'CONSOLE_PUBLIC_URL', 'OAUTH2_PROXY_PUBLIC_URL', 'BIFROST_PUBLIC_URL'):
+    for key in ('APP_ENV', 'KEYCLOAK_URL', 'CONSOLE_PUBLIC_URL', 'ROKORAG_DIRECT_ORIGIN', 'OAUTH2_PROXY_PUBLIC_URL', 'BIFROST_PUBLIC_URL'):
         if key in env:
             args.extend(['-e', f'{key}={env[key]}'])
     args.extend(['-e', 'ROKORAG_SECRET_ENV=' + json.dumps({key: mapping[key] for key in

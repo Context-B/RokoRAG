@@ -8,6 +8,7 @@
   function controls() {
     const current = state?.valid && state?.ready && state?.supported && state?.address_ready &&
       state?.row?.attempt === page.dataset.attempt;
+    if (get('local-confirm')) get('local-confirm').disabled = !current || !state.events.activity;
     for (const form of page.querySelectorAll('.local-form')) {
       const action = form.elements.action.value;
       if (action === 'prepare') {
@@ -21,6 +22,31 @@
         (!state.citations || (!!state.events.document && !!get('local-document-confirm')?.checked));
       form.querySelector('button').disabled = !enabled;
     }
+    const reason = get('local-next-check');
+    if (!reason) return;
+    let message;
+    if (!state) message = 'Verification is unavailable. Refresh status to check again.';
+    else if (!state.address_ready) message = state.address_issue || 'Check the server HTTPS address.';
+    else if (!state.valid || !state.direct.enabled) message = 'Complete HTTPS setup here before testing the desktop connection.';
+    else if (!current) message = state.ready ? 'Reload setup to use the current connection settings.' : 'Waiting for the server to apply direct HTTPS access.';
+    else if (state.row.complete) message = 'Desktop setup is complete.';
+    else if (state.phase <= 2) message = 'Install the download on your desktop, then continue to the connection test.';
+    else if (state.phase === 3) message = state.events.activity ? 'Confirm the detected request if you initiated it.' : 'Waiting for a request from your desktop app.';
+    else if (!state.events.search) message = 'Run a RokoRAG search from the desktop app.';
+    else if (state.citations && !state.events.document) message = 'Open a citation from the search results.';
+    else message = state.citations ? 'Confirm the expected document opened to finish setup.' : 'Search verified. You can finish setup.';
+    reason.textContent = message;
+    const diagnostics = [
+      'Endpoint: ' + (state?.endpoint || 'Unavailable'),
+      'HTTPS: ' + (state?.access?.title || 'Unavailable'),
+      'Desktop request: ' + (state?.events?.activity ? 'Detected' : 'Unconfirmed'),
+      'Search: ' + (state?.events?.search ? 'Verified' : 'Unconfirmed'),
+      'Document: ' + (state?.events?.document ? 'Delivered' : state?.citations === false ? 'Citations disabled' : 'Unconfirmed'),
+      message
+    ].join('\n');
+    get('local-diagnostics').value = diagnostics;
+    get('local-copy-diagnostics').dataset.copyValue = diagnostics;
+    get('local-copy-diagnostics').disabled = false;
   }
   async function poll() {
     if (busy || !page.isConnected) return;
@@ -54,6 +80,7 @@
       controls();
     } catch (exception) {
       state = null;
+      if (get('local-status')) get('local-status').textContent = 'Unable to verify current HTTPS status.';
       controls();
       error(exception.message || 'Unable to refresh status. Retry when the server is reachable.');
     } finally {
@@ -73,9 +100,5 @@
     page.addEventListener(event, () => error('The request failed. Your entries remain on screen; refresh status before retrying.'));
   }
   get('local-refresh')?.addEventListener('click', poll);
-  get('local-copy')?.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(get('local-endpoint').textContent); get('local-copy').textContent = 'Copied'; }
-    catch { error('Select the endpoint text and copy it manually.'); }
-  });
   poll();
 })();

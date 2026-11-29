@@ -72,8 +72,7 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
         identity['endpoint'] = gateway_endpoint(identity['endpoint'], local_addresses)
         config['native_pairing'] = dict(protocol_version=3, identity=identity,
                                         credential={'key': 'native_key', 'certificate': 'native_certificate'})
-    stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release,
-                                  include_direct_mcp=False)
+    stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release)
     return stack, assets
 
 

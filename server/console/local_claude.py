@@ -1,5 +1,9 @@
+"""Serve desktop setup, status and downloads using database settings and gateway status.
+
+The setup route records admin-approved changes. Download only reads configuration
+and packaged binaries to build a workstation-specific extension.
+"""
 from shared.audit_operations import call as audit_call
-"""Guided local desktop setup, independent of Cloudflare credentials."""
 import asyncio
 import logging
 import os
@@ -12,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from shared.direct_mcp import DirectMcpStore, origin
 from shared.local_claude import LocalClaudeStore, LocalChatgptStore, local_integrations
 from shared.model_sources import ModelSourceError
-from shared.source_documents import SourceDocumentSettings
+from shared.source_documents import SourceDocumentSettings, https_origin
 from shared.ingress import public_urls
 from shared.ingress_client import call as ingress_call
 from shared.desktop_bundle import workstation_address
@@ -68,13 +72,18 @@ async def manage(request: Request):
 
 
 def snapshot(client='claude'):
+    """Read wizard state for one desktop client and check its published HTTPS endpoint."""
     direct = DirectMcpStore().get()
     row = store_for(client).get()
-    https_state = ingress_call('status')
-    active = https_state.get('active')
-    if not active:
-        raise ValueError('Complete server HTTPS setup before connecting a local desktop client.')
-    server_address = public_urls(active)['CONSOLE_PUBLIC_URL']
+    try:
+        active = ingress_call('status').get('active')
+    except FileNotFoundError:
+        # Windows container installs publish the gateway address without a control socket.
+        server_address = https_origin(os.environ.get('CONSOLE_PUBLIC_URL', ''))
+    else:
+        if not active:
+            raise ValueError('Complete server HTTPS setup before connecting a local desktop client.')
+        server_address = public_urls(active)['CONSOLE_PUBLIC_URL']
     runtime_address = origin()
     address_ready = workstation_address(server_address) and server_address == runtime_address
     address_issue = ('The saved HTTPS address points to this computer, not the RokoRAG server. Change the server address in HTTPS and certificates.'
@@ -113,22 +122,24 @@ async def download(request: Request, architecture: str):
     try:
         client = client_for(request)
         state = await asyncio.to_thread(snapshot, client)
+        first_download = client == 'claude' and state['row'] is None
         if architecture not in {'amd64', 'arm64'}:
             message = 'Choose the Windows x64 or ARM64 extension from local setup.'
         elif not state['supported']:
             message = 'The local extension requires Single Windows user identity mode.'
         elif not state.get('address_ready', True):
             message = state.get('address_issue') or 'Check the RokoRAG server address in local setup.'
-        elif not state['direct']['enabled']:
+        elif not first_download and not state['direct']['enabled']:
             message = 'Enable direct HTTPS access in local setup, then retry the download.'
-        elif not state['valid']:
+        elif not first_download and not state['valid']:
             message = 'The HTTPS address or local setup changed. Return to local setup and start it again.'
         if message:
             return templates.TemplateResponse(request=request,
                 name='admin/local_claude_download_error.html', context={'message': message, 'base': CHATGPT if client == 'chatgpt' else BASE},
                 status_code=status_code, headers={'Cache-Control': 'no-store'})
         builder = chatgpt_bundle if client == 'chatgpt' else bundle
-        data = await asyncio.to_thread(builder, state['row']['installation_id'], state['endpoint'], architecture)
+        installation_id = LocalClaudeStore.initial_package_id(state['endpoint']) if first_download else state['row']['installation_id']
+        data = await asyncio.to_thread(builder, installation_id, state['endpoint'], architecture)
         filename = chatgpt_archive_folder(validate_assets(), architecture) + '.zip' if client == 'chatgpt' else f'rokorag-local-windows-{architecture}.mcpb'
         return Response(data, media_type='application/octet-stream', headers={
             'Content-Disposition': f'attachment; filename="{filename}"',

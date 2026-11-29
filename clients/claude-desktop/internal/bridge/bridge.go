@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"rokorag/claude-desktop/internal/desktophttp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,8 @@ func New(endpoint string, c *Capture) (*Proxy, error) {
 	if e := ValidateURL(endpoint); e != nil {
 		return nil, e
 	}
-	return &Proxy{URL: endpoint, Capture: c, Client: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	u, _ := url.Parse(endpoint) // ValidateURL checked the endpoint above.
+	return &Proxy{URL: endpoint, Capture: c, Client: desktophttp.New(u, 2*time.Minute)}, nil
 }
 func (p *Proxy) emit(b []byte) error {
 	if !json.Valid(b) {

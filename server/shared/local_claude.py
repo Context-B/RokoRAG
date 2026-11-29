@@ -1,7 +1,7 @@
 """Local desktop setup evidence. Only Native-verified Windows identities qualify."""
 import hashlib
 import json
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 import psycopg
 from psycopg.rows import dict_row
 from shared.model_sources import ModelSourceStore, ModelSourceError
@@ -29,6 +29,11 @@ def windows_subject(token):
 class LocalDesktopStore(ModelSourceStore):
     table = 'ai.local_claude_setup'
     client = 'claude'
+
+    @staticmethod
+    def initial_package_id(endpoint):
+        """Allocate a new installation identity when the desktop setup is saved."""
+        return uuid4()
 
     def manage(self, action, installation_id, revision):
         if action not in {'remove', 'revoke', 'disable', 'enable'}:
@@ -78,7 +83,7 @@ class LocalDesktopStore(ModelSourceStore):
             raise ValueError('Enter a connection name of 1–120 characters.')
         self.query(f'''INSERT INTO {self.table}(installation_id,name,revision,endpoint,attempt)
             VALUES(%s,%s,%s,%s,%s) ON CONFLICT(singleton) DO NOTHING''',
-            (str(uuid4()), name, revision, endpoint, str(uuid4())), fetch=False)
+            (str(self.initial_package_id(endpoint)), name, revision, endpoint, str(uuid4())), fetch=False)
         self.query(f'''UPDATE {self.table} SET revision=%s,endpoint=%s,attempt=%s,
             phase=1,events='{{}}',subject=NULL,complete=false,updated_at=now()
             WHERE singleton AND (revision<>%s OR endpoint<>%s)''',
@@ -140,7 +145,10 @@ class LocalDesktopStore(ModelSourceStore):
 
 
 class LocalClaudeStore(LocalDesktopStore):
-    pass
+    @staticmethod
+    def initial_package_id(endpoint):
+        """Identify first-time downloads for this endpoint before setup creates its row."""
+        return uuid5(NAMESPACE_URL, endpoint)
 
 
 class LocalChatgptStore(LocalDesktopStore):

@@ -39,10 +39,8 @@ def callback_matches(approved, actual, allow_variable_port=False):
 
 
 def origin():
-    value = https_origin(os.environ.get('ROKORAG_DIRECT_ORIGIN', ''))
-    if urlsplit(value).port not in (None, 443):
-        raise ValueError('Direct MCP requires the configured HTTPS gateway on port 443.')
-    return value
+    """Return the configured gateway HTTPS origin, including its published port."""
+    return https_origin(os.environ.get('ROKORAG_DIRECT_ORIGIN', ''))
 
 
 class DirectMcpStore(ModelSourceStore):

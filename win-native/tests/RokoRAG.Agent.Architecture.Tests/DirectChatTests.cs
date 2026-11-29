@@ -28,7 +28,7 @@ public class DirectChatTests
             "RokoRAG.Direct.Test." + Guid.NewGuid().ToString("N"), "direct") { IsControllerActive = id => id == controller };
         const string callback = "http://127.0.0.1:4000/callback";
         var application = new DirectChatClient(Guid.NewGuid().ToString("N"), "Desktop", true, Guid.NewGuid().ToString("N"), [callback]);
-        var desired = new ChatDeployment("native_single_user", "https://direct-test.invalid", port,
+        var desired = new ChatDeployment("native_single_user", "https://direct-test.invalid:9443", port,
             IdentityMode: "native_single_user", ApprovedClients: JsonSerializer.Serialize(new[] { application }));
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = new($"http://127.0.0.1:{port}") };
         int Status(IResult result) => ((IStatusCodeHttpResult)result).StatusCode!.Value;

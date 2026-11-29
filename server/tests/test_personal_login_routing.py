@@ -52,7 +52,7 @@ class ProvisioningRecord:
         if statement.startswith('DELETE'):
             self.origin = None
         if statement.startswith('INSERT'):
-            _, self.origin = parameters
+            _, _, self.origin = parameters
 
 
 @pytest.mark.parametrize('recorded', [None, 'https://old.example.test', 'https://chat.example.test'])
@@ -81,6 +81,21 @@ def test_windows_retries_after_a_failed_keycloak_update():
             reconcile.reconcile(connection, service)
         assert connection.origin is None
         assert reconcile.reconcile(connection, service) == 'ready'
+    assert connection.origin == origin
+
+
+def test_windows_provisions_direct_sign_in_on_the_published_port(monkeypatch):
+    """GIVEN acknowledged direct access on port 9443, WHEN Windows reconciles, THEN the local client gets that exact callback origin."""
+    origin = 'https://bigboy:9443'
+    monkeypatch.setenv('ROKORAG_DIRECT_ORIGIN', origin)
+    connection = ProvisioningRecord(None)
+    service = SimpleNamespace(keycloak=Mock(), console_client_secret='test')
+    with patch('shared.direct_mcp.DirectMcpStore') as store:
+        store.return_value.get.return_value = {'enabled': True, 'ready': False}
+        assert reconcile.reconcile(connection, service, 'direct') == 'waiting'
+        store.return_value.get.return_value['ready'] = True
+        assert reconcile.reconcile(connection, service, 'direct') == 'ready'
+    service.keycloak.provision_personal_client.assert_called_once_with('direct', origin, 'test')
     assert connection.origin == origin
 
 

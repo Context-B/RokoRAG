@@ -1,3 +1,4 @@
+"""Exercise local desktop setup routes and package contents with isolated stores and files."""
 import io
 import json
 from pathlib import Path
@@ -241,13 +242,18 @@ def test_wizard_renders_steps(client, row, phase):
     """
     GIVEN a Claude Desktop setup at one of the supported phases.
     WHEN the administrator opens the local connection wizard.
-    THEN the phase renders successfully within the Claude Desktop flow.
+    THEN the prepared connection opens at installation or its saved verification
+    step with a single current-step indicator and refreshable diagnostics.
     """
     row['phase'] = phase
     with patch.object(local_claude, 'snapshot', return_value=state(row)):
         result = client.get('/admin/chat-clients/local')
     assert result.status_code == 200
     assert 'Connect Claude Desktop' in result.text
+    assert result.text.count('aria-current="step"') == 1
+    assert f'aria-current="step">{max(phase, 2)}.' in result.text
+    assert 'id="local-refresh"' in result.text
+    assert 'id="local-copy-diagnostics"' in result.text
 
 
 def test_chatgpt_wizard_guides_local_plugin_install(client, row):
@@ -300,6 +306,38 @@ def test_local_pages_read_https_status_through_real_client(client, monkeypatch, 
     assert f'Connect {title} Desktop' in result.text
     assert 'https://rag.example.com/mcp' in result.text
     sock.close.assert_called_once()
+
+
+def test_first_windows_setup_downloads_before_enabling_access(client, monkeypatch, tmp_path):
+    """GIVEN an unconfigured Windows gateway on port 9443 without a management socket.
+    WHEN the admin opens local setup and downloads either extension before enabling access.
+    THEN instructions and both configured packages are available without saving a connection.
+    """
+    server = 'https://bigboy:9443'
+    monkeypatch.setenv('DATABASE_URL', 'postgresql://unused/test')
+    for key in ('CONSOLE_PUBLIC_URL', 'ROKORAG_DIRECT_ORIGIN'):
+        monkeypatch.setenv(key, server)
+    monkeypatch.setenv('MCP_IDENTITY_MODE', 'native_single_user')
+    (tmp_path / 'version.txt').write_text('0.5.0')
+    with patch.object(local_claude, 'ingress_call', side_effect=FileNotFoundError), \
+         patch.object(local_claude.DirectMcpStore, 'get', return_value={'revision': 1, 'enabled': False}), \
+         patch.object(LocalClaudeStore, 'get', return_value=None), \
+         patch.object(local_claude.SourceDocumentSettings, 'get', return_value={'enabled': False}), \
+         patch('shared.desktop_bundle.bundle', side_effect=lambda i, e, a: bundle(i, e, a, tmp_path)):
+        for arch in ('amd64', 'arm64'):
+            (tmp_path / arch).mkdir()
+            (tmp_path / arch / 'rokorag-proxy.exe').write_bytes(b'MZ' + arch.encode())
+        page = client.get(local_claude.BASE)
+        assert 'Install Extension' in page.text and 'Enable direct HTTPS access' in page.text
+        for arch in ('amd64', 'arm64'):
+            path = f'{local_claude.BASE}/download/{arch}'
+            assert f'href="{path}"' in page.text
+            response = client.get(path)
+            assert response.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                manifest = json.loads(archive.read('manifest.json'))
+                assert server + '/mcp' in manifest['server']['mcp_config']['args']
+                assert archive.read('server/rokorag-proxy.exe') == b'MZ' + arch.encode()
 
 
 def test_snapshot_uses_active_https_address_and_detects_stale_direct_settings(row):
@@ -411,6 +449,7 @@ def test_disabled_https_shows_enable_action_without_downloads(client, row):
         result = client.get('/admin/chat-clients/local')
         download = client.get('/admin/chat-clients/local/download/amd64')
     assert 'Enable direct HTTPS access' in result.text
+    assert 'aria-current="step">1.' in result.text
     assert 'Download Windows x64 extension' not in result.text
     assert download.status_code == 409
     assert 'Enable direct HTTPS access' in download.text
