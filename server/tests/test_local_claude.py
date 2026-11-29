@@ -361,7 +361,7 @@ def test_first_windows_setup_downloads_before_enabling_access(client, monkeypatc
             (tmp_path / arch).mkdir()
             (tmp_path / arch / 'rokorag-proxy.exe').write_bytes(b'MZ' + arch.encode())
         page = client.get(local_claude.BASE)
-        assert 'Install Extension' in page.text and 'Enable direct HTTPS access' in page.text
+        assert 'Drag .MCPB or .DXT files here to install' in page.text and 'Enable direct HTTPS access' in page.text
         for arch in ('amd64', 'arm64'):
             path = f'{local_claude.BASE}/download/{arch}'
             assert f'href="{path}"' in page.text

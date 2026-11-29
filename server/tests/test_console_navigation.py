@@ -420,11 +420,11 @@ class SetupChecklistServiceTests(unittest.TestCase):
             self.assertEqual(SetupChecklistService('postgresql://unused').remaining_steps(),
                 [SetupStep('Configure and verify database recovery', '/services/backups')])
 
-    def test_finished_sync_with_file_failures_counts_but_aborted_run_does_not(self) -> None:
+    def test_checklist_recognizes_finished_syncs_and_saved_chat_clients(self) -> None:
         """
-        GIVEN console navigation with file failures counts but aborted run does not.
-        WHEN db.execute() runs.
-        THEN finished sync with file failures counts but aborted run does not.
+        GIVEN sync history and local or remote chat clients stored independently,
+        WHEN the dashboard evaluates its checklist query,
+        THEN finished syncs count and any saved client clears the chat reminder.
         """
         import sqlite3
         connection = MagicMock()
@@ -442,9 +442,18 @@ class SetupChecklistServiceTests(unittest.TestCase):
                 CREATE TABLE crawl.storage_sources(id, is_active);
                 CREATE TABLE ai.embedding_profiles(is_default, is_active);
                 CREATE TABLE ai.chat_clients(id);
+                CREATE TABLE ai.local_claude_setup(complete);
+                CREATE TABLE ai.local_chatgpt_setup(complete);
                 CREATE TABLE indexing.bulk_index_jobs(status, folder_id, failed_count,
                     error_message, discovery_completed_at, completed_count, upsert_count, delete_count);
             """)
+            for table in ('ai.chat_clients', 'ai.local_claude_setup', 'ai.local_chatgpt_setup'):
+                with self.subTest(table=table):
+                    self.assertFalse(db.execute(sql).fetchone()[3])
+                    # A saved connection already appears on Chat clients during verification.
+                    db.execute(f'INSERT INTO {table} VALUES (0)')
+                    self.assertTrue(db.execute(sql).fetchone()[3])
+                    db.execute(f'DELETE FROM {table}')
             for row, expected in [
                 (('completed', 'folder', 0, None, 'done', 10, 10, 0), True),
                 (('failed', 'folder', 1, None, 'done', 3388, 3388, 0), True),

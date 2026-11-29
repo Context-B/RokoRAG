@@ -95,9 +95,11 @@ with no warning box, and the status shows **Enabled**. While it still shows
    ARM64 extension**, matching this computer's Windows type.
    - You should see: a `.mcpb` file downloaded. It contains this server's address
      and a prebuilt executable; no JSON editing or additional runtime is needed.
-8. **Claude Desktop:** open **Settings → Desktop app → Extensions → Manage** (in
-   older versions, **Settings → Extensions**), then **Advanced settings → Install
-   Extension**, and select the `.mcpb` file.
+8. In Claude Desktop, click your name at the bottom left and open **Settings**.
+   Select **Desktop app** in the sidebar, scroll to the bottom, and click
+   **Manage** in the **Extensions** row. From File Explorer, drag the downloaded
+   `.mcpb` file onto **“Drag .MCPB or .DXT files here to install”** in the upper
+   **Extensions** section, above **Local MCP servers**. Confirm the installation.
    - You should see: RokoRAG in Claude Desktop's list of extensions.
    - If organization policy blocks installation, give the package to IT. The
      executable is currently unsigned. Do not install the diagnostic variant

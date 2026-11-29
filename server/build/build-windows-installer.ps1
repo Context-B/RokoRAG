@@ -29,7 +29,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Config') {
     if ($UsePreparedRelease) { $paths += 'NativeRelease', 'ApplicationRelease' }
     $required = $paths + @('PythonRuntimeSha256', 'Version')
     foreach ($key in $settings.Keys) {
-        if ($key -notin ($required + @('NativeRelease', 'ApplicationRelease', 'ReleaseBuildConfig', 'UpgradeFrom', 'UpgradeFromManifest'))) {
+        if ($key -notin ($required + @('NativeRelease', 'ApplicationRelease', 'ReleaseBuildConfig', 'UpgradeFrom', 'UpgradeFromManifest', 'UpgradeInstalledRelease'))) {
             throw "Unknown installer build setting '$key' in $($configFile.FullName)."
         }
     }
@@ -52,6 +52,28 @@ if ($PSCmdlet.ParameterSetName -eq 'Config') {
     $UpgradeFrom = $settings.UpgradeFrom
     $UpgradeFromManifest = $settings.UpgradeFromManifest
     $Wix = $settings.Wix
+    if ($settings.Contains('UpgradeInstalledRelease') -and $settings.UpgradeInstalledRelease -isnot [bool]) {
+        throw 'UpgradeInstalledRelease must be true or false.'
+    }
+    if ($settings.UpgradeInstalledRelease) {
+        if ($UpgradeFrom -or $UpgradeFromManifest) { throw 'Choose either UpgradeInstalledRelease or an explicit upgrade source.' }
+        $setupRoot = Join-Path $env:LOCALAPPDATA 'RokoRAG/setup'
+        $activeFile = Join-Path $setupRoot 'active-release.json'
+        if (Test-Path -LiteralPath $activeFile) {
+            $active = Get-Content -LiteralPath $activeFile -Raw | ConvertFrom-Json
+            if ($active.Version -notmatch '^\d+\.\d+\.\d+$' -or $active.Id -notmatch ('^[A-Fa-f0-9]{64}-' + [regex]::Escape($active.Version) + '$')) {
+                throw 'The active installation has an invalid release identifier.'
+            }
+            $UpgradeFrom = $active.Version
+            $UpgradeFromManifest = Join-Path $setupRoot "releases/$($active.Id)/payload/release-manifest.json"
+            if (((Get-FileHash -LiteralPath $UpgradeFromManifest).Hash + '-' + $UpgradeFrom) -ne $active.Id) {
+                throw 'The installed release manifest does not match the active release identifier.'
+            }
+            $previous = [version]$UpgradeFrom
+            if ([version]$Version -le $previous) { $Version = '{0}.{1}.{2}' -f $previous.Major, $previous.Minor, ($previous.Build + 1) }
+            Write-Host "Building installer $Version for the active local release $UpgradeFrom."
+        }
+    }
 }
 if ($PythonRuntimeSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'PythonRuntimeSha256 must be a 64-character SHA-256 checksum.' }
 if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ($UpgradeFrom -and $UpgradeFrom -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$')) {
@@ -70,7 +92,9 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 function Read-VerifiedRelease([string]$Root, [string]$Kind) {
     # Only files declared by the release are eligible for inclusion.
     $manifest = Get-Content -LiteralPath (Join-Path $Root 'release-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-    if ($manifest.schemaVersion -ne 1 -or $manifest.artifact -ne $Kind -or $manifest.compatibility.deploymentProtocol -ne 3 -or !$manifest.files.Count) {
+    $protocol = $manifest.compatibility.deploymentProtocol
+    if ($manifest.schemaVersion -ne 1 -or $manifest.artifact -ne $Kind -or
+        ($protocol -isnot [int] -and $protocol -isnot [long]) -or $protocol -lt 1 -or !$manifest.files.Count) {
         throw "Invalid $Kind release manifest."
     }
     foreach ($entry in $manifest.files.GetEnumerator()) {
@@ -186,6 +210,7 @@ $native = Read-VerifiedRelease $nativePath 'native'
 $application = Read-VerifiedRelease $appPath 'docker'
 Write-Host "Packaging application release $($application.version) from $appPath"
 if ($native.version -ne $application.version -or $native.compatibility.nativeRelease -ne $application.compatibility.nativeRelease -or
+    $native.compatibility.deploymentProtocol -ne $application.compatibility.deploymentProtocol -or
     $native.sources.native -ne $application.sources.native -or $application.platform -ne 'linux/amd64') {
     throw 'Use the Native and x64 application payloads from the same RokoRAG release.'
 }

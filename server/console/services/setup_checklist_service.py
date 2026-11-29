@@ -51,7 +51,9 @@ class SetupChecklistService:
                                       AND completed_count >= upsert_count + delete_count
                                     )
                                   )),
-                          EXISTS (SELECT 1 FROM ai.chat_clients)
+                          (EXISTS (SELECT 1 FROM ai.chat_clients)
+                           OR EXISTS (SELECT 1 FROM ai.local_claude_setup)
+                           OR EXISTS (SELECT 1 FROM ai.local_chatgpt_setup))
                     """)
                     status = cursor.fetchone()
         except psycopg.Error as error:

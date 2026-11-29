@@ -54,12 +54,29 @@ registry at the address recorded in the release. The deployer verifies the
 bundled registry certificate and trusts it for that endpoint within the WSL
 session. Use a registry reachable by the evaluator's PC for customer builds.
 
-For a coordinated Windows update, set `UpgradeFrom` to the previous installer
-version and `UpgradeFromManifest` to its application release manifest. Pass
-these as parameters when supplying build inputs explicitly.
-Use the manifest from the qualified wizard build. Setup stages the incoming payload in Programs and
-keeps a separate copy of the active payload so the running application can
-finish while the installer performs preflight checks.
+For local rebuilds on the machine being upgraded, set `"UpgradeInstalledRelease": true`
+and omit both explicit upgrade fields. The builder checks the active release's
+manifest hash and advances the patch version when the configured version is
+already installed. On a machine without an active release it uses the configured
+version for a first installation.
+
+One newer installer can upgrade an older coordinated Windows installation
+directly across skipped versions. Setup verifies the installed and incoming
+release files and uses the customer's actual active release for backup and
+recovery. The incoming Native and server must agree on their communication
+protocol. That protocol can change between installations.
+
+Setup reads older Windows profiles in memory and validates the resulting settings
+with the target schema and deployment plan. For a breaking profile change, append
+the conversion for the preceding format to `WindowsProfileMigrations.Steps` and
+update the target schema and planner together. Keep earlier conversions in the
+new installer. Additive settings can use compatible defaults within a format.
+Setup saves the preflighted profile after taking a recovery copy of the original.
+The candidate runs pending database migrations before it opens access.
+
+The optional build inputs `UpgradeFrom`
+and `UpgradeFromManifest` identify a reference build for release qualification.
+Customers can have a different source version or manifest.
 
 Open the newer bundle and select **Quick Setup** to use saved settings or
 **Advanced Setup** to change memory, processor count, and the GPUs used by Docling

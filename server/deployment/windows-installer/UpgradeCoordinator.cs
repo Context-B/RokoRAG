@@ -25,11 +25,16 @@ internal static class UpgradeCoordinator
         var previous = SetupRelease.Active
             ?? throw new InvalidOperationException("This installation was created before coordinated Windows updates were available.");
         var incoming = SetupRelease.Incoming;
-        var metadata = SetupInstallation.Requirements(AppContext.BaseDirectory);
-        if (metadata.UpgradeFrom != previous.Version || metadata.UpgradeFromId != previous.Id ||
-            Version.Parse(incoming.Version) <= Version.Parse(previous.Version))
-            throw new InvalidOperationException($"Setup {incoming.Version} cannot update installed release {previous.Version}. Open the matching or next supported installer.");
+        CheckUpgradeVersions(previous.Version, incoming.Version);
         return (previous, incoming);
+    }
+
+    // Recovery snapshots the customer's actual release. No intermediate
+    // installer is needed to supply rollback files or database migrations.
+    internal static void CheckUpgradeVersions(string installed, string incoming)
+    {
+        if (Version.Parse(incoming) <= Version.Parse(installed))
+            throw new InvalidOperationException($"Release {installed} is already installed. To update, open a setup package newer than {installed} (this package is {incoming}).");
     }
 
     internal static long BackupBytes()
@@ -97,17 +102,20 @@ internal static class UpgradeCoordinator
             throw new InvalidDataException("Verify the installed Native pairing before updating.");
         progress.Report(offline ? "Checking the signed release and downloading its images…" :
             "Checking the signed release and downloading its images. The current release is still running.");
+        string originalProfile = File.ReadAllText(SetupInstallation.ProfilePath);
+        string candidateProfile;
         using (offline ? MaintenanceStop.StartLock() : null)
         {
             if (offline) SetupInstallation.CheckSessionName();
-            var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+            var profile = DeploymentProfile.Parse(originalProfile);
             resources?.Apply(profile.Document);
             DeploymentProfile.EnableChatClientServices(profile.Document["settings"]!.AsObject());
-            // Resolve the incoming image set before touching the active profile.
+            // Apply exactly the migrated settings that passed target-release preflight.
+            candidateProfile = profile.Document.ToJsonString();
             var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");
             try
             {
-                Installation.Write(preview, profile.Document.ToJsonString());
+                Installation.Write(preview, candidateProfile);
                 new Installation(DeploymentProfile.Read(preview), preview, incoming.Payload, incoming.Payload).CheckUpgradeImages(progress, offline);
             }
             finally { File.Delete(preview); }
@@ -120,6 +128,7 @@ internal static class UpgradeCoordinator
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
             if (SetupRelease.Active != previous || (installerStopped && !MaintenanceStop.Matches(previous.Id)) ||
+                File.ReadAllText(SetupInstallation.ProfilePath) != originalProfile ||
                 (offline ? SetupInstallation.IsRunning() : SetupInstallation.CurrentStatus().Stage != "ready"))
                 throw new InvalidOperationException("The active installation changed during preflight. Refresh Setup and retry.");
             update = Save(new Transaction(Guid.NewGuid(), previous, incoming, "quiescing"));
@@ -144,10 +153,9 @@ internal static class UpgradeCoordinator
             progress.Report("Updating and verifying the Windows Native service…");
             machine.Run(new { operation = "native-upgrade", id = update.Id, controller });
             update = Save(update with { Phase = "candidate" });
-            var candidateProfile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
-            resources?.Apply(candidateProfile.Document);
-            DeploymentProfile.EnableChatClientServices(candidateProfile.Document["settings"]!.AsObject());
-            Installation.Write(SetupInstallation.ProfilePath, candidateProfile.Document.ToJsonString());
+            if (File.ReadAllText(snapshot.Profile) != originalProfile)
+                throw new InvalidOperationException("The deployment settings changed after preflight. Retry the update with the saved settings.");
+            Installation.Write(SetupInstallation.ProfilePath, candidateProfile);
             progress.Report("Migrating the encrypted database and checking the new release in maintenance mode…");
             SetupInstallation.Start(new(), incoming, maintenance: true);
             WaitFor("candidate-ready", progress);

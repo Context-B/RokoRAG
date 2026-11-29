@@ -1,5 +1,13 @@
 {% extends 'base.html' %}
 {% block content %}
+{% macro claude_install_steps() %}
+<ol class="list-decimal pl-6 space-y-2">
+  <li>In Claude Desktop, click your name at the bottom left, open <strong>Settings</strong>, and select <strong>Desktop app</strong> in the sidebar.</li>
+  <li>Scroll to the bottom of the Desktop app settings. In the <strong>Extensions</strong> row, click <strong>Manage</strong>.</li>
+  <li>In File Explorer, find the downloaded <code>.mcpb</code> file. Drag it onto <strong>“Drag .MCPB or .DXT files here to install”</strong> in the upper <strong>Extensions</strong> section, above <strong>Local MCP servers</strong>.</li>
+  <li>Confirm the installation and enable <strong>RokoRAG Local</strong>, then return to this wizard.</li>
+</ol>
+{% endmacro %}
 <link rel="stylesheet" href="/static/chat_clients.css">
 <section id="local-claude" class="space-y-4" data-base="{{ base }}" data-client="{{ client }}" data-phase="{{ phase|default(1) }}" data-attempt="{{ row.attempt if row else '' }}">
   <a href="/admin/chat-clients" class="chat-action">Close</a>
@@ -33,7 +41,7 @@
       <a class="chat-action" href="{{ base }}/download/amd64">Download Windows x64 extension (.mcpb)</a>
       <a class="chat-action" href="{{ base }}/download/arm64">Download Windows ARM64 extension (.mcpb)</a>
     </div>
-    <p>In Claude Desktop, open Settings → Extensions → Advanced settings → Install Extension. Select the downloaded .mcpb file and enable RokoRAG Local. Return here to enable HTTPS access and test the connection.</p>
+    {{ claude_install_steps() }}
     {% endif %}
     <p>On the computer running the desktop app, open the server address under Verification results and confirm the Console loads over HTTPS.</p>
     {% if not valid or not direct.enabled %}
@@ -59,11 +67,8 @@
     </ol>
     <p>The executable is currently unsigned. No ChatGPT connector URL, OAuth approval code, or JSON editing is needed.</p>
     {% else %}
-    <ol class="list-decimal pl-6 space-y-2">
-      <li>Claude Desktop → Settings → Desktop app → Extensions → Manage (or Settings → Extensions in older versions).</li>
-      <li>Advanced settings → Install Extension → select the downloaded .mcpb file, then enable it.</li>
-      <li>If your organization blocks installation, give this package to IT. The executable is currently unsigned.</li>
-    </ol>
+    {{ claude_install_steps() }}
+    <p>If your organization blocks installation, give this package to IT. The executable is currently unsigned.</p>
     <p>No JSON edits or additional runtimes are needed. Do not install the diagnostic variant alongside this extension.</p>
     {% endif %}
     {% if error and error_action == 'verify' %}<p role="alert" class="rounded border border-red-300 bg-red-50 p-3">{{ error }}</p>{% endif %}
@@ -126,9 +131,10 @@
   {% if phase > 2 %}
   <section class="space-y-3">
     <h2 class="font-semibold">Install or update the {{ 'plugin' if client == 'chatgpt' else 'extension' }}</h2>
-    <p>Download the version for your Windows computer, then {{ 'extract it and run install.ps1 again' if client == 'chatgpt' else "install it from Claude Desktop's Extensions settings" }}.</p>
+    <p>Download the version for your Windows computer.{% if client == 'chatgpt' %} Extract it and run install.ps1 again.{% endif %}</p>
     <div class="flex flex-wrap gap-2"><a class="chat-action" href="{{ base }}/download/amd64">Download Windows x64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a>
     <a class="chat-action" href="{{ base }}/download/arm64">Download Windows ARM64 {{ 'plugin' if client == 'chatgpt' else 'extension' }}</a></div>
+    {% if client == 'claude' %}{{ claude_install_steps() }}{% endif %}
   </section>
   {% endif %}
   <details><summary>Manage or repair this connection</summary>

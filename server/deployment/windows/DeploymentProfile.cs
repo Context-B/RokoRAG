@@ -15,10 +15,14 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
     };
     internal bool UsesGpu => !string.IsNullOrEmpty(GpuFor("docling")) || !string.IsNullOrEmpty(GpuFor("fastembed"));
 
-    public static DeploymentProfile Read(string filename)
+    public static DeploymentProfile Read(string filename) => Parse(File.ReadAllText(filename));
+
+    internal static DeploymentProfile Parse(string json)
     {
-        var profile = JsonNode.Parse(File.ReadAllText(filename))?.AsObject()
+        var profile = JsonNode.Parse(json)?.AsObject()
             ?? throw new InvalidDataException("Expected a deployment profile.");
+        if ((string?)profile["runtime"] == "wsl-containers")
+            WindowsProfileMigrations.Apply(profile);
         return Validate(profile);
     }
 
