@@ -1,0 +1,103 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RokoRAG.Deploy;
+
+namespace RokoRAG.Setup;
+
+// Keep the previous profile until a restarted deployment passes readiness.
+// Certificate revisions are immutable and live separately from this journal.
+internal static class AdvancedConfiguration
+{
+    static string RollbackPath => Path.Combine(SetupInstallation.Root, "settings-rollback.json");
+    internal static bool Pending => File.Exists(RollbackPath);
+
+    internal static JsonObject ValidateCertificate(string hostname, CertificateInput input, string payload)
+        => JsonNode.Parse(Commands.Run(PackageLayout.Python(payload),
+            ["-m", "scripts.deployment.windows_plan", "validate-certificate"], payload,
+            CertificateRequest(hostname, "", input)))!.AsObject();
+
+    internal static string StageCertificate(CertificateInput? input, string payload)
+    {
+        var revision = Guid.NewGuid().ToString("N");
+        var installation = SetupInstallation.Open(payload);
+        if (input is null) installation.GenerateCertificate(revision);
+        else installation.ImportCertificate(CertificateRequest(SetupInstallation.ConsoleUri().Host, revision, input));
+        return revision;
+    }
+
+    static string CertificateRequest(string hostname, string revision, CertificateInput input)
+        => JsonSerializer.Serialize(new
+        {
+            hostname, revision, certificate = input.Certificate, key = input.Key,
+            trust = input.Trust, password = input.Password, pfx = input.Pfx
+        });
+
+    static void SelectCertificate(JsonObject document, string revision, bool generated)
+    {
+        var ingress = document["ingress"]!.AsObject();
+        ingress["mode"] = generated ? "generated" : "manual";
+        ingress["revision"] = revision;
+    }
+
+    internal static string? CertificateTrustPath(string revision)
+    {
+        var path = Path.Combine(SetupInstallation.Open().State, "ingress", "certificates", revision, "ca.pem");
+        return File.Exists(path) ? path : null;
+    }
+
+    internal static void SaveDraftCertificate(string revision, bool generated = false)
+    {
+        var document = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
+        SelectCertificate(document, revision, generated);
+        Installation.Write(SetupInstallation.ProfilePath, document.ToJsonString());
+    }
+
+    internal static void Apply(string revision, bool generated, SetupRelease release)
+    {
+        // Control holds update.lock through staging, trust approval and apply.
+        var candidate = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
+        SelectCertificate(candidate, revision, generated);
+        using (var startup = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Installation.Write(RollbackPath, File.ReadAllText(SetupInstallation.ProfilePath));
+        try
+        {
+            UpgradeCoordinator.StopRuntime();
+            Installation.Write(SetupInstallation.ProfilePath, candidate.ToJsonString());
+            RestartWith(release);
+            File.Delete(RollbackPath);
+        }
+        catch (Exception failure)
+        {
+            try { RecoverCore(release); }
+            catch (Exception recovery)
+            {
+                throw new InvalidOperationException($"Could not apply settings: {failure.Message}\n\nPrevious settings need recovery: {recovery.Message}", recovery);
+            }
+            throw new InvalidOperationException($"The previous settings were restored. {failure.Message}", failure);
+        }
+    }
+
+    internal static void Recover(SetupRelease release)
+    {
+        using var operation = MaintenanceStop.UpdateLock();
+        if (UpgradeCoordinator.Pending != null || MaintenanceStop.Pending)
+            throw new InvalidOperationException("Finish the setup operation before recovering settings.");
+        RecoverCore(release);
+    }
+
+    static void RecoverCore(SetupRelease release)
+    {
+        UpgradeCoordinator.StopRuntime();
+        Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(RollbackPath));
+        RestartWith(release);
+        File.Delete(RollbackPath);
+    }
+
+    static void RestartWith(SetupRelease release)
+    {
+        SetupInstallation.Start(new(), release);
+        UpgradeCoordinator.WaitFor("ready");
+    }
+}

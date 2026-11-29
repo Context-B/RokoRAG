@@ -184,6 +184,9 @@ if ((Get-FileHash -LiteralPath $PythonRuntimeZip -Algorithm SHA256).Hash -ne $Py
 
 $app = Join-Path $stage 'application'
 $machine = Join-Path $stage 'machine'
+$bootstrapper = Join-Path $stage 'bootstrapper'
+& dotnet publish (Join-Path $server 'deployment/windows-bootstrapper/RokoRAG.Bootstrapper.csproj') -c Release -r win-x64 -o $bootstrapper
+Sign-WindowsFile (Join-Path $bootstrapper 'RokoRAG.Bootstrapper.exe')
 & dotnet publish (Join-Path $installer 'RokoRAG.Setup.csproj') -c Release -r win-x64 --self-contained false -o $app
 Copy-VerifiedRelease $application $appPath (Join-Path $app 'payload')
 Copy-VerifiedRelease $native $nativePath (Join-Path $machine 'native-release')
@@ -227,7 +230,7 @@ Write-UserComponents $app $components
 & $Wix msi validate -sice ICE91 (Join-Path $stage 'Application.msi')
 Sign-WindowsFile (Join-Path $stage 'Native.msi')
 Sign-WindowsFile (Join-Path $stage 'Application.msi')
-& $Wix build -arch x64 -ext WixToolset.BootstrapperApplications.wixext -ext WixToolset.Netfx.wixext -d "Version=$Version" -d "Output=$stage" -d "Runtime=$($runtime.runtime.version)" @remoteFiles -out $unsigned (Join-Path $installer 'Bundle.wxs')
+& $Wix build -arch x64 -ext WixToolset.Netfx.wixext -d "Version=$Version" -d "Output=$stage" -d "Bootstrapper=$bootstrapper" -d "Runtime=$($runtime.runtime.version)" @remoteFiles -out $unsigned (Join-Path $installer 'Bundle.wxs')
 if (!$UnsignedForTesting) {
     $engine = Join-Path $stage 'engine.exe'
     $reattached = Join-Path $stage 'signed-engine-bundle.exe'

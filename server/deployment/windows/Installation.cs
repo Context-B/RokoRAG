@@ -55,7 +55,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
     }
 
     public void Execute(bool apply, InstallInputs? inputs = null, Action<string>? progress = null, EventWaitHandle? stop = null,
-        EventWaitHandle? publish = null, int? maintenancePort = null)
+        EventWaitHandle? publish = null, int? maintenancePort = null, Action<string>? activity = null)
     {
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         if ((string?)manifest["platform"] != "linux/amd64" || (string?)manifest["artifact"] != "docker")
@@ -103,12 +103,12 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password })); }
             finally { inputs.ClearPassword(); }
         }
-        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort);
+        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity);
         try
         {
             runtime.RemoveDisabledClaudeServices();
             progress?.Invoke("images");
-            Acquire(session, commands, prepared, manifest);
+            Acquire(session, commands, prepared, manifest, activity);
             runtime.Apply(progress);
             progress?.Invoke("ready");
             if (publish != null)
@@ -168,7 +168,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         finally { if (stop == null) Console.CancelKeyPress -= onCancel; }
     }
 
-    internal void CheckUpgradeImages(IProgress<string> progress)
+    internal void CheckUpgradeImages(IProgress<string> progress, bool offline)
     {
         var plan = JsonNode.Parse(Helper("plan"))!.AsObject();
         Runtime.Validate(plan);
@@ -177,16 +177,26 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         var images = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
         if (images.Any(image => !Regex.IsMatch(image, "@sha256:[a-f0-9]{64}$")))
             throw new InvalidDataException("Updates require digest-pinned registry images.");
-        // Stage the exact images in the running managed session. The VHDX
-        // carries its image cache through shutdown and into the update.
+        // The VHDX carries its image cache into the update. If the installer
+        // stopped the server, open its session just for image pulls.
         var commands = new Commands(profile.Name);
-        if (manifest["developmentRegistry"] is JsonObject registry)
-            TrustDevelopmentRegistry(commands, manifest, registry, images);
-        for (int i = 0; i < images.Length; i++)
+        var settings = new SessionSettings(profile.Name, Path.Combine(profile.Storage, profile.Name))
+            { MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
+        if (profile.Cpus is uint count) settings.CpuCount = count;
+        using var session = offline ? new Session(settings) : null;
+        session?.Start();
+        try
         {
-            progress.Report($"Preparing application image {i + 1} of {images.Length}. The current release is still running.");
-            commands.Wsl("image", "pull", "--quiet", images[i]);
+            if (manifest["developmentRegistry"] is JsonObject registry)
+                TrustDevelopmentRegistry(commands, manifest, registry, images);
+            for (int i = 0; i < images.Length; i++)
+            {
+                progress.Report($"Pulling {ImageName(images[i])} image ({i + 1} of {images.Length})");
+                try { commands.Wsl("image", "pull", "--quiet", images[i]); }
+                catch (InvalidOperationException error) { throw new ImagePreflightException(images[i], error); }
+            }
         }
+        finally { if (session != null) commands.Wsl("system", "session", "terminate"); }
     }
 
     internal static void VerifyReleaseFiles(string root, JsonObject manifest)
@@ -204,11 +214,24 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         }
     }
 
-    internal string PrepareCertificate()
+    internal void ImportCertificate(string request)
+    {
+        EnsurePrivateState(State);
+        Helper("import-certificate", request);
+    }
+
+    internal void GenerateCertificate(string revision)
+    {
+        EnsurePrivateState(State);
+        Helper("generate-certificate", JsonSerializer.Serialize(new { revision }));
+    }
+
+    internal string? PrepareCertificate()
     {
         EnsurePrivateState(State);
         Helper("certificate");
-        return Path.Combine(State, "ingress", "certificates", (string)profile.Document["ingress"]!["revision"]!, "ca.pem");
+        var ca = Path.Combine(State, "ingress", "certificates", (string)profile.Document["ingress"]!["revision"]!, "ca.pem");
+        return File.Exists(ca) ? ca : null;
     }
 
     internal static void CheckPort(int port)
@@ -241,7 +264,9 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         stateDir.SetAccessControl(security);
     }
 
-    void Acquire(Session session, Commands commands, JsonObject plan, JsonObject manifest)
+    static string ImageName(string reference) => reference.Split('@')[0].Split('/')[^1].Split(':')[0];
+
+    void Acquire(Session session, Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity)
     {
         var archive = manifest["imageArchive"];
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
@@ -261,6 +286,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         var verified = new Dictionary<string, string>();
         foreach (string reference in selected)
         {
+            activity?.Invoke($"Checking cached {ImageName(reference)} image");
             string? id = ImageId(reference);
             if (id != null && (reference.Contains("@sha256:", StringComparison.Ordinal) ||
                 (bundled.Contains(reference) && checksum != null && (string?)cache["archive"] == checksum &&
@@ -279,17 +305,22 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             string filtered = Path.Combine(profile.Storage, profile.Name, $"selected-images-{Guid.NewGuid():N}.tar");
             try
             {
+                activity?.Invoke("Loading bundled container images");
                 var needed = selected.Where(reference => bundled.Contains(reference) && !verified.ContainsKey(reference));
                 Helper("images", System.Text.Json.JsonSerializer.Serialize(new { destination = filtered, references = needed }));
                 session.LoadImage(filtered);
             }
             finally { File.Delete(filtered); }
         }
-        foreach (string reference in selected)
+        for (int i = 0; i < selected.Length; i++)
         {
+            string reference = selected[i];
             if (verified.ContainsKey(reference)) continue;
             if (archive == null || !bundled.Contains(reference))
+            {
+                activity?.Invoke($"Pulling {ImageName(reference)} image ({i + 1} of {selected.Length})");
                 session.PullImage(new PullImageOptions(reference));
+            }
             verified[reference] = ImageId(reference) ?? throw new InvalidDataException($"Release image {reference} is missing.");
         }
         var imageIds = new JsonObject();
@@ -335,7 +366,8 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             trap 'rm -f "$tmp"' EXIT
             base64 -d > "$tmp"
             if [ -f "$dir/ca.crt" ]; then
-                cmp -s "$tmp" "$dir/ca.crt" || { echo "Development registry certificate differs from installed trust." >&2; exit 1; }
+                # WSL Containers includes sha256sum but does not ship cmp.
+                [ "$(sha256sum < "$tmp")" = "$(sha256sum < "$dir/ca.crt")" ] || { echo "Development registry certificate differs from installed trust." >&2; exit 1; }
             else
                 chmod 644 "$tmp"
                 mv "$tmp" "$dir/ca.crt"

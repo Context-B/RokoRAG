@@ -3,7 +3,8 @@
 This brief covers FR-046, the guided Windows installer, and FR-047, guided HTTPS
 certificate generation and trust. It is intended for installer engineers and
 UI/UX designers. The checkout-based WSL Containers deployment is the starting
-point. The graphical installer and its certificate trust flow are planned work.
+point. The graphical installer and its certificate trust flow require Windows
+acceptance testing.
 
 ## Goal and first milestone
 
@@ -96,6 +97,28 @@ approving that trust on the evaluation PC. Verify that the chosen URL opens in
 the supported Windows browser without a certificate warning. Keep certificate
 private keys in protected installation storage.
 
+Use the same signed installer for **Simple** and **Advanced**. Simple is the
+default and generates the evaluation certificate. Advanced also accepts a PEM
+chain and key or a PFX, with an optional private CA bundle. Validate the
+selected HTTPS address, certificate lifetime, trust chain, and matching key
+before accepting the selection. Request explicit approval before adding a CA
+to the current Windows user's trust store. In Control, preview a certificate
+change and disclose the restart. If startup fails, recover the previous
+certificate profile and restore service at the saved address.
+
+### Local backup exports and restore
+
+Advanced setup offers an optional local Windows export folder. The Console's
+Backup exports page manages the public age recipient, schedule, retention,
+and manual exports. Use a WSL filesystem volume for PostgreSQL staging and
+write only encrypted packages to the selected Windows folder. Control allows
+users to change the folder and restore an export offline into the same
+installation and release. Accept an age identity for the restore only, verify
+the Native TDE key before activating restored data, and preserve the current
+installation when verification fails. Qualification uses the same PC and
+verifies that authorized documents can be retrieved and access restrictions
+still apply after restore.
+
 ### First administrator and launch
 
 Server setup creates the first Console administrator. Reruns reuse existing
@@ -116,6 +139,12 @@ Explain failures in terms the evaluator can act on and make technical details
 available separately. Resume interrupted setup from verified work. Retry and
 repair preserve existing data, pairings, credentials, certificates, and indexed
 files.
+
+Keep setup decisions, validation, and errors in the active Setup or Control
+window. Explain why administrator approval is needed before requesting it.
+Keep Windows file pickers attached to Setup and use the taskbar to signal a
+pending decision when Setup is in the background. Keyboard defaults must allow
+users to cancel a consequential action without activating it.
 
 ## Acceptance checks
 

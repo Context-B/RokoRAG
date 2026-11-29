@@ -66,19 +66,25 @@ internal static class UpgradeCoordinator
             throw new IOException("Free more space for the application images, upgrade backup, and recovery copy before retrying.");
     }
 
-    internal static void Execute(IProgress<string> progress)
+    internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval)
     {
         using var operation = new FileStream(Path.Combine(SetupInstallation.Root, "update.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        if (AdvancedConfiguration.Pending)
+            throw new InvalidOperationException("Recover the previous configuration before updating.");
         if (Pending is { } interrupted)
         {
-            using var broker = interrupted.Phase == "quiescing" ? null : new MachineBroker();
+            if (MaintenanceStop.Matches(interrupted.Previous.Id)) MaintenanceStop.Clear();
+            using var broker = interrupted.Phase == "quiescing" ? null : requestApproval("recover the Native file service");
             Recover(interrupted, broker, progress);
             return;
         }
 
         var (previous, incoming) = CheckRelease();
-        if (SetupInstallation.CurrentStatus().Stage != "ready")
+        bool installerStopped = MaintenanceStop.Matches(previous.Id);
+        string initialStage = SetupInstallation.CurrentStatus().Stage;
+        bool offline = installerStopped || (initialStage == "stopped" && !SetupInstallation.IsRunning());
+        if (!offline && initialStage != "ready")
             throw new InvalidOperationException("Start the installed release from RokoRAG Control and wait for it to become ready before updating.");
         if (!SetupInstallation.WslReady()) throw new InvalidOperationException("The required WSL components must be available before updating.");
         var (installation, storage) = Storage();
@@ -88,22 +94,29 @@ internal static class UpgradeCoordinator
         var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
         if (identity?["pending"] != null || !Guid.TryParse((string?)identity?["controller_id"], out var controller))
             throw new InvalidDataException("Verify the installed Native pairing before updating.");
-        progress.Report("Checking the signed release and downloading its images. The current release is still running.");
-        SetupInstallation.Open(incoming.Payload).CheckUpgradeImages(progress);
+        progress.Report(offline ? "Checking the signed release and downloading its images…" :
+            "Checking the signed release and downloading its images. The current release is still running.");
+        using (offline ? MaintenanceStop.StartLock() : null)
+        {
+            if (offline) SetupInstallation.CheckSessionName();
+            SetupInstallation.Open(incoming.Payload).CheckUpgradeImages(progress, offline);
+        }
         CheckSpace(installation.State, storage);
-        using var machine = new MachineBroker();
+        using var machine = requestApproval("update the Native file service");
         machine.Run(new { operation = "native-upgrade-check", controller });
         Transaction update;
         using (var startLock = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
-            if (SetupInstallation.CurrentStatus().Stage != "ready" || SetupRelease.Active != previous)
+            if (SetupRelease.Active != previous || (installerStopped && !MaintenanceStop.Matches(previous.Id)) ||
+                (offline ? SetupInstallation.IsRunning() : SetupInstallation.CurrentStatus().Stage != "ready"))
                 throw new InvalidOperationException("The active installation changed during preflight. Refresh Setup and retry.");
             update = Save(new Transaction(Guid.NewGuid(), previous, incoming, "quiescing"));
         }
 
         try
         {
+            if (installerStopped) MaintenanceStop.Clear();
             progress.Report("Stopping the current release and taking a verified recovery copy…");
             StopRuntime();
             var snapshot = ApplicationSnapshot(update, storage);
@@ -162,7 +175,7 @@ internal static class UpgradeCoordinator
                 if (SetupInstallation.CurrentStatus().Stage == "candidate-ready") SetupInstallation.Publish();
             }
             else SetupInstallation.Start(new(), update.Target);
-            WaitFor("ready");
+            WaitFor("ready", progress);
             File.Delete(Journal);
             return;
         }
@@ -191,7 +204,7 @@ internal static class UpgradeCoordinator
         update.Previous.Activate();
         machine?.Run(new { operation = "native-commit", id = update.Id });
         SetupInstallation.Start(new(), update.Previous);
-        WaitFor("ready");
+        WaitFor("ready", progress);
         File.Delete(Journal);
         progress.Report("The previous release is running. You can open the Console or retry the update.");
     }
@@ -202,7 +215,7 @@ internal static class UpgradeCoordinator
         return update;
     }
 
-    static void StopRuntime()
+    internal static void StopRuntime()
     {
         SetupInstallation.Stop();
         // A graceful stop drains PostgreSQL and releases the WSL VHDX.
@@ -212,7 +225,7 @@ internal static class UpgradeCoordinator
         SetupInstallation.CheckSessionName();
     }
 
-    static void WaitFor(string expected, IProgress<string>? progress = null)
+    internal static void WaitFor(string expected, IProgress<string>? progress = null)
     {
         // Cold image pulls and model initialization can dominate startup.
         var deadline = DateTime.UtcNow.AddMinutes(45);
@@ -222,22 +235,25 @@ internal static class UpgradeCoordinator
             var status = SetupInstallation.CurrentStatus();
             if (status.Stage == expected) return;
             if (status.Stage is "failed" or "stopped") throw new InvalidOperationException(status.Error ?? "The WSL deployment stopped before it was ready.");
-            if (progress != null && previous != status.Stage)
-            {
-                previous = status.Stage;
-                progress.Report(status.Stage switch
+            var detail = status.Activity ?? (status.Stage switch
                 {
                     "pairing" => "Verifying the existing Native pairing…",
                     "images" => "Getting the application images for the WSL session…",
                     "database" => "Opening the encrypted database…",
                     "migration" => "Migrating the encrypted database…",
-                    "services" or "administrator" => "Verifying the new release and its services…",
+                    "administrator" => "Configuring administrator sign-in…",
+                    "services" => "Verifying application services…",
+                    "candidate-ready" or "publishing" => "Opening access to the updated Console…",
                     "verifying" => "Checking the new release over local HTTPS…",
                     _ => "Starting the updated release…"
                 });
+            if (detail != previous)
+            {
+                previous = detail;
+                progress?.Report(detail);
             }
             Thread.Sleep(700);
         } while (DateTime.UtcNow < deadline);
-        throw new TimeoutException($"The release did not report {expected} within 45 minutes.");
+        throw new TimeoutException($"The release did not report {expected} within 45 minutes. Last activity: {previous}");
     }
 }

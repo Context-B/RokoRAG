@@ -32,11 +32,11 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
             throw new InvalidDataException("Use up to 31 lowercase letters, digits and hyphens, starting with a letter.");
         var settings = profile["settings"]!.AsObject();
         if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
-            (bool)profile["observability"]! || (string?)profile["ingress"]?["mode"] != "generated" ||
+            (bool)profile["observability"]! || (string?)profile["ingress"]?["mode"] is not ("generated" or "manual") ||
             profile["backup_storage"] is not null ||
             (string?)settings["DOCLING_AUDIO_ENABLED"] == "true" ||
             new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }.Any(k => !string.IsNullOrEmpty((string?)settings[k])))
-            throw new InvalidDataException("Select generated HTTPS, Native and CPU processing. Audio, observability and Linux backup storage are unsupported in this deployment path.");
+            throw new InvalidDataException("Select generated or supplied HTTPS, Native and CPU processing. Audio, observability and Linux backup storage are unsupported in this deployment path.");
         if ((string?)settings["MCP_ENABLED"] == "true" &&
             ((string?)settings["MCP_CLAUDE_ENABLED"] != "true" || (string?)settings["MCP_OPENAI_ENABLED"] != "false" ||
              (string?)settings["MCP_IDENTITY_MODE"] != "native_single_user"))

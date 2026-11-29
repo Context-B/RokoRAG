@@ -12,8 +12,7 @@
     <Feature Id="Application">
       <ComponentGroupRef Id="ApplicationFiles" />
       <Component Id="Shortcuts" Directory="RokoRAGMenu" Guid="CC91E985-9D90-4068-AD16-4ACF8F906316">
-        <Shortcut Id="SetupShortcut" Name="RokoRAG Setup" Target="[AppPrograms]RokoRAG.Setup.exe" WorkingDirectory="AppPrograms" />
-        <Shortcut Id="ControlShortcut" Name="RokoRAG Control" Target="[AppPrograms]RokoRAG.Setup.exe" Arguments="--control" WorkingDirectory="AppPrograms" />
+        <Shortcut Id="ControlShortcut" Name="RokoRAG" Target="[AppPrograms]RokoRAG.Setup.exe" Arguments="--control" WorkingDirectory="AppPrograms" />
         <RemoveFolder Id="RemoveMenu" On="uninstall" />
         <!-- This removes the directory only when it is empty; setup state and data stay in place. -->
         <RemoveFolder Id="RemoveEmptyVendorDirectory" Directory="AppVendor" On="uninstall" />

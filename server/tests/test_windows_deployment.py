@@ -14,7 +14,7 @@ import pytest
 from scripts.deployment import docker_operations as ops
 from scripts.deployment.installation_paths import installation_base
 from scripts.deployment.windows_images import write_archive
-from scripts.deployment.windows_ingress import configure, prepare
+from scripts.deployment.windows_ingress import configure, generate_revision, import_revision, prepare
 from shared.public_urls import settings_for
 from scripts.deployment.ingress_render import dynamic
 from scripts.deployment.windows_plan import enroll, gateway_endpoint
@@ -51,6 +51,71 @@ def test_installer_certificate_can_be_prepared_before_native_pairing(tmp_path, a
     assert [str(name.value) for name in san] == [address]
     prepare(config, state, src)
     assert cert_file.read_bytes() == previous
+
+    replacement = 'b' * 32
+    candidate = dict(config['ingress'], revision=replacement)
+    staged = cert_file.parent.parent / replacement
+    trust = state / 'ingress/trust/bundle.pem'
+    previous_trust = trust.read_bytes()
+    generate_revision(candidate, staged)
+    assert cert_file.read_bytes() == previous
+    assert trust.read_bytes() == previous_trust
+    assert (staged / 'chain.pem').read_bytes() != previous
+
+
+@pytest.mark.parametrize('pfx', [False, True], ids=['pem', 'pfx'])
+def test_advanced_https_validates_before_publishing(tmp_path, pfx):
+    """GIVEN a private CA and a local certificate, WHEN Setup previews then imports it,
+    THEN only the matching address can publish a revision and preview leaves no files behind.
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.serialization import pkcs12
+
+    from scripts.deployment.ingress_certificates import generate_certificate
+
+    address = 'installer.example.test'
+    leaf, key, ca, _ = generate_certificate(address, 30)
+    trust = tmp_path / 'trust.pem'
+    trust.write_bytes(ca)
+    request = {'trust': str(trust), 'pfx': pfx}
+    if pfx:
+        password = b'pfx-test-password'
+        certificate = tmp_path / 'certificate.pfx'
+        certificate.write_bytes(pkcs12.serialize_key_and_certificates(
+            b'RokoRAG', serialization.load_pem_private_key(key, None),
+            x509.load_pem_x509_certificate(leaf), [x509.load_pem_x509_certificate(ca)],
+            serialization.BestAvailableEncryption(password),
+        ))
+        request['password'] = password.decode()
+    else:
+        certificate = tmp_path / 'chain.pem'
+        certificate.write_bytes(leaf + ca)
+        key_file = tmp_path / 'key.pem'
+        key_file.write_bytes(key)
+        request['key'] = str(key_file)
+    request['certificate'] = str(certificate)
+    before = set(tmp_path.iterdir())
+    preview = import_revision(address, request)
+    assert set(tmp_path.iterdir()) == before
+    assert 'PRIVATE KEY' not in json.dumps(preview)
+    assert 'pfx-test-password' not in json.dumps(preview)
+
+    revision = tmp_path / 'state/ingress/certificates' / ('a' * 32)
+    with pytest.raises(ValueError, match='address|hostname|match|cover'):
+        import_revision('other.example.test', request, revision)
+    assert not revision.parent.exists()
+    trust.write_bytes(leaf)
+    with pytest.raises(ValueError, match='PEM CA certificates'):
+        import_revision(address, request, revision)
+    assert not revision.parent.exists()
+    trust.write_bytes(ca)
+    assert import_revision(address, request, revision) == preview
+    assert (revision / 'ca.pem').read_bytes() == ca
+    assert x509.load_pem_x509_certificate((revision / 'chain.pem').read_bytes()) == x509.load_pem_x509_certificate(leaf)
+    assert serialization.load_pem_private_key((revision / 'key.pem').read_bytes(), None).public_key().public_numbers() == (
+        serialization.load_pem_private_key(key, None).public_key().public_numbers()
+    )
 
 
 def test_import_includes_only_selected_tags_and_their_layers(tmp_path):

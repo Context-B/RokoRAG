@@ -1,3 +1,5 @@
+"""Check development registry configuration and trust using Docker doubles and temporary files."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -61,6 +63,21 @@ class LocalRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not managed'):
             local_registry.start_registry(docker, {'localRegistry': {'host': 'registry.test'}})
         self.assertFalse(any(call.args[:2] == ('container', 'rm') for call in docker.call_args_list))
+
+    def test_windows_loopback_registry_keeps_the_legacy_endpoint(self):
+        """GIVEN a Windows test build, WHEN its registry starts,
+        THEN push and pull share a loopback-only listener and both names are covered by TLS.
+        """
+        docker = self.docker()
+        prefix, registry = local_registry.start_registry(docker, {'localRegistry': {'windowsWslLoopback': True}})
+        self.assertEqual(prefix, '127.0.0.1:5002/rokorag-dev')
+        self.assertEqual(registry, {'endpoint': 'host.wslc.internal:5002', 'certificate': CERT})
+        commands = [call.args for call in docker.call_args_list]
+        self.assertTrue(any('IP:127.0.0.1,DNS:host.wslc.internal' in cmd for cmd in commands))
+        self.assertTrue(any('127.0.0.1:5002:5000' in cmd for cmd in commands))
+        self.assertTrue(any(local_registry.NAME + '-windows-data:/var/lib/registry' in cmd for cmd in commands))
+        self.assertFalse(any(local_registry.NAME in cmd for cmd in commands))
+        self.assertEqual(docker.run.call_args.args[-1], '127.0.0.1:5002')
 
     def test_changed_address_recreates_container_but_retains_data(self):
         """

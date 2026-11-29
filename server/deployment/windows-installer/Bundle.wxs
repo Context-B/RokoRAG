@@ -3,10 +3,12 @@
      xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
   <Bundle Name="RokoRAG" Manufacturer="Context B" Version="$(var.Version)"
           UpgradeCode="CCF787B8-849C-4D32-9033-2F4EC2161056">
-    <!-- The native launcher can install .NET on a PC where WPF cannot start yet. -->
-    <BootstrapperApplication>
-      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl=""
-           SuppressOptionsUI="yes" LaunchTarget="[LocalAppDataFolder]RokoRAG\Programs\RokoRAG.Setup.exe" />
+    <!-- The bootstrapper uses the Windows inbox .NET Framework. The wizard
+         itself still gets the bundled .NET Desktop prerequisite below. -->
+    <BootstrapperApplication SourceFile="$(var.Bootstrapper)\RokoRAG.Bootstrapper.exe">
+      <Payload SourceFile="$(var.Bootstrapper)\RokoRAG.Bootstrapper.exe.config" />
+      <Payload SourceFile="$(var.Bootstrapper)\WixToolset.BootstrapperApplicationApi.dll" />
+      <Payload SourceFile="$(var.Bootstrapper)\mbanative.dll" />
     </BootstrapperApplication>
     <netfx:DotNetCoreSearch Id="DesktopSearch" Variable="DesktopRuntime" RuntimeType="desktop" Platform="x64" MajorVersion="10" />
     <netfx:DotNetCoreSearch Id="AspNetSearch" Variable="AspNetRuntime" RuntimeType="aspnet" Platform="x64" MajorVersion="10" />

@@ -52,9 +52,12 @@ Use the manifest from the qualified wizard build. Setup stages the incoming payl
 keeps a separate copy of the active payload so the running application can
 finish while the installer performs preflight checks.
 
-Open the newer bundle, select **Install**, then **Launch**. In the wizard,
-choose **Update RokoRAG** when the old release is ready. If the PC restarts
-during the update, reopen Setup and choose **Resume update**. Application
+Open the newer bundle and select **Quick Setup** to use saved settings or
+**Advanced Setup** to see them on the review page. If Setup lists running
+programs, choose **Stop RokoRAG now** to continue. After Windows prepares
+the packages, review recovery space and downtime. Choose **Back** to
+return to the version summary or **Install update** to begin. If the PC
+restarts during the update, reopen Setup and choose **Resume update**. Application
 recovery files remain in the setup and WSL storage locations. Machine-wide
 Native recovery files remain under `%ProgramFiles%\RokoRAG\Native-Recovery`.
 Keep them on the workstation while qualifying the update.

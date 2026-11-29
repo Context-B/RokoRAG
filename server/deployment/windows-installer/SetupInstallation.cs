@@ -16,7 +16,7 @@ namespace RokoRAG.Setup;
 internal static class SetupInstallation
 {
     internal const string Name = "rokorag";
-    internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "setup");
+    internal static readonly string Root = MaintenanceStop.Root;
     internal static string ProfilePath => Path.Combine(Root, "deployment.json");
     internal static string StatePath => Path.Combine(Root, "status.json");
     internal static string CompletedPath => Path.Combine(Root, "ready");
@@ -24,7 +24,7 @@ internal static class SetupInstallation
     internal static string Source => PackageLayout.InstalledSource ?? throw new InvalidOperationException("Open the installed copy of RokoRAG Setup.");
     internal static string DefaultStorage => Path.Combine(Path.GetDirectoryName(Root)!, "wsl");
     static string Exe => Environment.ProcessPath!;
-    static string StatusEvent => $@"Local\RokoRAG.{CurrentSid}.setup-Wsl-owner";
+    static string StatusEvent => MaintenanceStop.EventName;
     static string PublishEvent => StatusEvent + ".publish";
     static string StableExe => Path.Combine(Path.GetDirectoryName(Root)!, "Programs", "RokoRAG.Setup.exe");
     static string CurrentSid { get { using var user = WindowsIdentity.GetCurrent(); return user.User!.Value; } }
@@ -33,7 +33,7 @@ internal static class SetupInstallation
     internal static string? NativeServiceAccount => (string?)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent", "ObjectName", null);
 
     internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount);
-    internal sealed record Status(string Stage, string? Error = null);
+    internal sealed record Status(string Stage, string? Error = null, string? Activity = null);
     internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
         string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
 
@@ -204,7 +204,7 @@ internal static class SetupInstallation
         // A scheduled start may fire after an interrupted update. Only its
         // coordinator can launch a host until the transaction is resolved.
         using var startLock = new FileStream(Path.Combine(Root, "start.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        if (release == null && UpgradeCoordinator.Pending != null) return;
+        if (release == null && (UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending || MaintenanceStop.Pending)) return;
         if (IsRunning()) return;
         var selected = release ?? SetupRelease.Active ??
             (!File.Exists(CompletedPath) ? SetupRelease.Incoming.Stage() :
@@ -252,14 +252,16 @@ internal static class SetupInstallation
         var wslDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL");
         Environment.SetEnvironmentVariable("PATH", wslDirectory + ";" + Environment.GetEnvironmentVariable("PATH"));
         string stage = "starting";
-        void Set(string value, string? error = null) => Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error)));
+        string? activity = null;
+        void Set(string value, string? error = null) => Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity)));
         Set(stage);
         try
         {
             int? maintenancePort = maintenance ? AllocateProbePort(ConsoleUri().Port) : null;
             Open(Source).Execute(true, inputs, value =>
             {
-                stage = value == "ready" ? "verifying" : value;
+                activity = null;
+                stage = value is "ready" or "published" ? "verifying" : value;
                 Set(stage);
                 if (value == "ready" && maintenance)
                 {
@@ -286,7 +288,7 @@ internal static class SetupInstallation
                 Installation.Write(CompletedPath, "ready");
                 Set("ready", startupWarning);
                 stage = "ready";
-            }, stop, publish, maintenancePort);
+            }, stop, publish, maintenancePort, detail => { activity = detail; Set(stage); });
             Set("stopped");
             return 0;
         }
@@ -295,7 +297,7 @@ internal static class SetupInstallation
             var message = stage is "pairing" or "administrator" ? "Check the supplied settings and retry from Windows Setup."
                 : error is System.Net.Http.HttpRequestException ? "Check address resolution and Windows certificate trust, then retry."
                 : "Check Windows prerequisites, network connectivity, and the selected storage drive, then retry.";
-            Set("failed", $"Setup stopped at {stage}. {message} ({error.GetType().Name})");
+            Set("failed", $"Setup stopped at {activity ?? stage}. {message} ({error.GetType().Name})");
             return 1;
         }
     }

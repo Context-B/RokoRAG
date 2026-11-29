@@ -148,6 +148,10 @@ def database_key(config, state):
 
 def main():
     """Read command-line paths and send a non-secret resolved stack to stdout."""
+    if sys.argv[1:2] == ['validate-certificate'] and len(sys.argv) == 2:
+        request = json.load(sys.stdin)
+        print(json.dumps(windows_ingress.import_revision(request['hostname'], request)))
+        return
     if sys.argv[1:2] == ['normalize'] and len(sys.argv) == 3:
         from shared.public_urls import persistent_configuration
         profile = persistent_configuration(json.load(sys.stdin))
@@ -156,7 +160,8 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
-                                          'verify-gateway', 'images', 'reconcile-claude-signin', 'certificate'])
+                                          'verify-gateway', 'images', 'reconcile-claude-signin', 'certificate',
+                                          'import-certificate', 'generate-certificate'])
     for arg in ('profile', 'release', 'base'):
         parser.add_argument(arg, type=Path)
     parser.add_argument('--local-address', action='append', default=[])
@@ -201,6 +206,16 @@ def main():
             return
         if args.action == 'certificate':
             windows_ingress.prepare(config, state, args.release)
+            return
+        if args.action in ('import-certificate', 'generate-certificate'):
+            request = json.load(sys.stdin)
+            generated = args.action == 'generate-certificate'
+            ingress = validate(dict(config['ingress'], mode='generated' if generated else 'manual', revision=request['revision']))
+            target = state / 'ingress/certificates' / ingress['revision']
+            if generated:
+                windows_ingress.generate_revision(ingress, target)
+            else:
+                windows_ingress.import_revision(ingress['hostname'], request, target)
             return
         if args.action == 'prepare':
             (state / 'backup-exports/control').mkdir(parents=True, exist_ok=True)

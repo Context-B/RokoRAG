@@ -5,6 +5,7 @@
         Title="RokoRAG Setup" Width="800" Height="600" MinWidth="550" MinHeight="420"
         WindowStartupLocation="CenterScreen">
   <Grid Margin="24">
+  <Grid x:Name="WizardPage">
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <TextBlock x:Name="Rail" Margin="0,10,15,0" FontSize="14" LineHeight="30"/>
@@ -16,10 +17,29 @@
         <TextBlock x:Name="Feedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,8"/>
       </StackPanel>
     </ScrollViewer>
-    <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-      <Button x:Name="Back" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
-      <Button x:Name="Next" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
-      <Button x:Name="Cancel" Content="_Close" Click="CloseClick" MinWidth="91" Margin="4"/>
+    <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Button x:Name="Back" Grid.Column="1" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
+      <Button x:Name="Next" Grid.Column="2" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
+      <Button x:Name="Cancel" Grid.Column="3" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
+    </Grid>
+  </Grid>
+  <Grid x:Name="DecisionPage" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ScrollViewer x:Name="DecisionScroll" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,12,12">
+        <TextBlock x:Name="DecisionTitle" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="DecisionDescription" AutomationProperties.LiveSetting="Polite" Margin="0,12,0,16" TextWrapping="Wrap"/>
+        <ContentControl x:Name="DecisionContent" HorizontalContentAlignment="Stretch"/>
+        <TextBlock x:Name="DecisionFeedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,0"/>
+      </StackPanel>
+    </ScrollViewer>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button x:Name="DecisionAccept" MinWidth="105" Margin="4"/>
+      <Button x:Name="DecisionCancel" Content="_Cancel" MinWidth="91" Margin="4"/>
     </StackPanel>
+  </Grid>
   </Grid>
 </Window>

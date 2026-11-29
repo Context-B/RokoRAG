@@ -6,7 +6,8 @@ using Microsoft.WSL.Containers;
 namespace RokoRAG.Deploy;
 
 internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
-    JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null)
+    JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null,
+    Action<string>? activity = null)
 {
     readonly string owner = profile.Name;
     readonly JsonObject services = stack["services"]!.AsObject();
@@ -90,6 +91,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         ReconcileReplicaCounts();
         VerifyPrivateNetwork();
         // The default Docling CPU pipeline needs its verified OCR weights before workers accept jobs.
+        activity?.Invoke("Preparing Docling OCR models");
         commands.Wsl("run", "--rm", "-u", "0", "-v", $"{Name("models")}:/var/lib/rokorag/models",
             "--entrypoint", "/app/.venv/bin/python", (string)services["rokorag"]!["image"]!,
             "-c", "from shared.docling_models import prepare; prepare('rapidocr-latin')");
@@ -104,7 +106,11 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 helper("administrator", null);
                 progress?.Invoke("services");
             }
-            if (service == "console") helper("verify-gateway", null);
+            if (service == "console")
+            {
+                activity?.Invoke("Verifying the Native gateway");
+                helper("verify-gateway", null);
+            }
         }
     }
 
@@ -277,6 +283,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     void VerifyDatabase()
     {
+        activity?.Invoke("Verifying PostgreSQL encryption");
         var env = services["postgres"]!["environment"]!;
         string answer = commands.Wsl("exec", "-u", "postgres", Name("postgres"), "psql", "-XAt",
             "-v", "ON_ERROR_STOP=1", "-U", (string)env["POSTGRES_USER"]!, "-d", (string)env["POSTGRES_DB"]!,
@@ -340,7 +347,10 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 replicaSpec = spec.DeepClone();
                 replicaSpec["environment"]!["PIPELINE_SLOT"] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
+            string label = replicas > 1 ? $"{service} replica {i}" : service;
+            activity?.Invoke($"Starting {label}");
             Start(service, replicaSpec, name, false, i);
+            activity?.Invoke($"Waiting for {label} to become ready");
             Wait(name, false, DirectHealthCommand(spec));
         }
     }

@@ -50,7 +50,16 @@ For a stable reachable hostname/IP or a different port, add to the build config:
 
 The hostname must resolve to the Docker host from both the builder and test VMs.
 Omit `host` for automatic address discovery. `localRegistry` is ignored when
-`imageRepositoryPrefix` is set. For example:
+`imageRepositoryPrefix` is set.
+
+For a Windows WSL Containers development build on the same PC as the Docker
+engine, set `"localRegistry": { "windowsWslLoopback": true }` in the build
+configuration. This creates a dedicated registry on loopback port 5002. The
+builder pushes through `127.0.0.1:5002` and the installer pulls the same digests
+through `host.wslc.internal:5002`. The certificate covers both names, and the
+legacy registry keeps its own listener, data volume, and certificate.
+
+For a separate registry, use a repository prefix:
 
 ```json
 "imageRepositoryPrefix": "docker.io/my-organization"

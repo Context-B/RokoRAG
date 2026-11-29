@@ -677,6 +677,15 @@ def _build_release(args, timings):
                                       bundle_images=bundled, bundle_own_images=own_images or prepare_release)
         if set(images) != set(recipes) or any(set(images[name]) != set(variants) for name, variants in recipes.items()):
             raise ValueError('Release image catalog is incomplete.')
+        if development_registry:
+            # Keep the published repository, tag and digest. Only the hostname
+            # used by deployed clients differs for Windows loopback builds.
+            push_endpoint = namespace.split('/', 1)[0]
+            pull_endpoint = development_registry['endpoint']
+            for variants in images.values():
+                for image in variants.values():
+                    if image['reference'].startswith(push_endpoint + '/'):
+                        image['reference'] = pull_endpoint + image['reference'][len(push_endpoint):]
         payload = work / 'payload'
         with stage('Stage installer payload'):
             stage_payload(tree, native_output, payload)
