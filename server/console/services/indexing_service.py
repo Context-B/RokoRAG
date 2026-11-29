@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
+"""Console client for indexing and storage operations on the RokoRAG backend.
+
+Use IndexingService.from_environment() to construct the HTTP client. Storage
+discovery may also revalidate the caller's Console session through OIDC and the DB.
+"""
 from __future__ import annotations
 
 import json
@@ -13,6 +18,8 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 
 from shared.console_request_context import console_storage_headers
+from shared.permissions import INDEXING_ADMIN_ROLE
+from console.services.oidc_auth_service import OidcAuthService, OidcAuthError
 
 
 class IndexingServiceError(RuntimeError):
@@ -210,6 +217,7 @@ class IndexingService:
             ) from error
 
     def storage_sources(self) -> tuple[StorageSourceResult, ...]:
+        """List sources for this caller, retaining backend authorization on every read."""
         payload = self._request(
             "/crawl/storage-sources",
             "storage sources",
@@ -480,8 +488,25 @@ class IndexingService:
                      **(console_storage_headers.get() if path.startswith(("/crawl/", "/indexing/")) else {})},
         )
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            try:
+                response = urlopen(request, timeout=self.timeout_seconds)
+            except HTTPError as denied:
+                session = request.get_header("X-rokorag-console-session")
+                if denied.code != 403 or method != "GET" or path != "/crawl/storage-sources" or not session:
+                    raise
+                # The authorization window can expire between Console admission
+                # and the source lookup, especially while recording the folder audit.
+                try:
+                    principal = OidcAuthService.from_environment().authenticate(session)
+                except OidcAuthError as error:
+                    denied.close()
+                    raise IndexingServiceError("Could not verify the Console session. Sign in again and retry.") from error
+                if principal is None or INDEXING_ADMIN_ROLE not in principal.roles:
+                    raise
+                denied.close()
+                response = urlopen(request, timeout=self.timeout_seconds)
+            with response as stream:
+                payload = json.loads(stream.read().decode("utf-8"))
         except HTTPError as error:
             detail = _error_detail(error)
             raise IndexingServiceError(f"RokoRAG rejected the {operation_name} request: {detail}") from error

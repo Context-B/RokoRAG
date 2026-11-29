@@ -29,8 +29,7 @@ public partial class SetupWindow : Window
     string account = SetupInstallation.NativeServiceAccount ?? SetupInstallation.Account;
     string address = "";
     int port;
-    uint memory = 8192;
-    uint? cpus;
+    SetupInstallation.Resources draftResources = new(8192, null, "", "");
     string administrator = "", email = "";
     string? nativeSecret, administratorSecret;
     bool atSignIn, createLocalAccount, busy;
@@ -42,6 +41,8 @@ public partial class SetupWindow : Window
     string? lastFailure;
     string? imagePreflightDetails;
     object? updateReview;
+    SetupInstallation.Resources? updateResources;
+    Action? reviewBack;
     Action collect = () => { };
     Action? cancelDecision;
     Func<Task>? primaryAction;
@@ -76,7 +77,7 @@ public partial class SetupWindow : Window
                 return;
             }
             updateReview = null;
-            if (control || !MaintenanceStop.Pending || UpgradeCoordinator.Pending != null) return;
+            if (control || !MaintenanceStop.Pending || UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending) return;
             args.Cancel = true;
             Back.IsEnabled = Next.IsEnabled = Cancel.IsEnabled = false;
             if (await RestoreInstallerStop()) await Dispatcher.InvokeAsync(Close);
@@ -204,8 +205,7 @@ public partial class SetupWindow : Window
         address = (string)saved["ingress"]!["hostname"]!;
         port = (int)saved["ingress"]!["port"]!;
         storage = (string)saved["wsl_containers"]!["storage_path"]!;
-        memory = (uint?)saved["wsl_containers"]!["memory_mb"] ?? 8192;
-        cpus = (uint?)saved["wsl_containers"]!["cpu_count"];
+        draftResources = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
         advanced = (string?)saved["ingress"]!["mode"] == "manual";
         if (!File.Exists(SetupInstallation.ResumePath)) return;
         var resume = JsonSerializer.Deserialize<SetupInstallation.ResumeState>(File.ReadAllText(SetupInstallation.ResumePath));
@@ -233,7 +233,7 @@ public partial class SetupWindow : Window
             case 0:
                 Description.Text = "Set up RokoRAG on this PC. You’ll need internet access, administrator approval, and an authenticator app for first sign-in.";
                 var simple = new RadioButton { Content = "_Simple — guided setup with generated HTTPS", IsChecked = !advanced };
-                var custom = new RadioButton { Content = "_Advanced — choose an HTTPS certificate", IsChecked = advanced };
+                var custom = new RadioButton { Content = "_Advanced — configure resources and HTTPS", IsChecked = advanced };
                 Fields.Children.Add(simple);
                 Fields.Children.Add(custom);
                 collect = () =>
@@ -250,18 +250,14 @@ public partial class SetupWindow : Window
             case 2:
                 Description.Text = "RokoRAG keeps its index and database in this location. You can choose another local drive.";
                 var path = TextField("_Storage folder", storage);
-                var tuningOptions = new Expander { Header = "Advanced" };
+                var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced };
                 var tuning = new StackPanel(); tuningOptions.Content = tuning; Fields.Children.Add(tuningOptions);
-                var ram = TextField("_Memory (MiB)", memory.ToString(), tuning);
-                var cpu = TextField("_Processors (optional)", cpus?.ToString() ?? "", tuning);
+                var readResources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft());
                 collect = () =>
                 {
                     var candidate = path.Text.Trim();
                     if (!Path.IsPathFullyQualified(candidate) || candidate.StartsWith(@"\\")) throw new InvalidOperationException("Choose an absolute folder on a local drive.");
-                    if (!uint.TryParse(ram.Text, out memory) || memory < 4096 || memory > 65536) throw new InvalidOperationException("Enter memory between 4096 and 65536 MiB.");
-                    if (cpu.Text.Length > 0 && (!uint.TryParse(cpu.Text, out var count) || count < 1 || count > Environment.ProcessorCount))
-                        throw new InvalidOperationException("Enter no more processors than this PC has.");
-                    cpus = cpu.Text.Length == 0 ? null : uint.Parse(cpu.Text);
+                    draftResources = readResources();
                     var drive = new DriveInfo(Path.GetPathRoot(candidate)!);
                     if (drive.DriveType != DriveType.Fixed || drive.AvailableFreeSpace < DiskEstimate())
                         throw new InvalidOperationException($"Choose a local drive with at least {DiskEstimate() / (1L << 30)} GiB free.");
@@ -269,7 +265,6 @@ public partial class SetupWindow : Window
                 };
                 Description.Text += $" Allow about {DiskEstimate() / (1L << 30)} GiB for setup and storage.";
                 path.IsReadOnly = File.Exists(SetupInstallation.ProfilePath);
-                ram.IsReadOnly = cpu.IsReadOnly = !SetupInstallation.CanTuneDraft();
                 break;
             case 3:
                 Description.Text = "Native uses a Windows account to read folders and check permissions. Choose an account that can read the folders you want to index. Setup uses its password only to register the Windows service.";
@@ -402,6 +397,140 @@ public partial class SetupWindow : Window
         catch (Exception error) { Feedback.Text = error.Message; }
     }
 
+    Func<SetupInstallation.Resources> ResourceFields(Panel panel, SetupInstallation.Resources saved, bool editable)
+    {
+        TextBox NumberField(string label, string value, int digits)
+        {
+            var box = TextField(label, value, panel);
+            box.MaxLength = digits;
+            box.Width = (box.MaxLength + 2) * box.FontSize;
+            box.HorizontalAlignment = HorizontalAlignment.Left;
+            box.IsReadOnly = !editable;
+            box.AllowDrop = false;
+            InputMethod.SetIsInputMethodEnabled(box, false);
+            bool Fits(string input) => input.All(char.IsAsciiDigit) &&
+                box.Text.Length - box.SelectionLength + input.Length <= box.MaxLength;
+            box.PreviewTextInput += (_, e) => e.Handled = !Fits(e.Text);
+            DataObject.AddPastingHandler(box, (_, e) =>
+            {
+                if (e.DataObject.GetData(DataFormats.UnicodeText) is string input && Fits(input))
+                    e.FormatToApply = DataFormats.UnicodeText;
+                else
+                    e.CancelCommand();
+            });
+            return box;
+        }
+        uint memoryLimit = SetupInstallation.SystemMemoryLimitMiB();
+        string memoryLabel = memoryLimit == 0 ? "_Memory (no RAM remains after the Windows and VM reserves)" :
+            $"_Memory (MiB, maximum {memoryLimit:N0} on this PC)";
+        var ram = NumberField(memoryLabel, saved.Memory.ToString(), memoryLimit.ToString().Length);
+        var cpu = NumberField($"WSL _processors (1–{Environment.ProcessorCount}, blank for WSL default)",
+            saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length);
+        var adapters = NvidiaAdapters();
+        ComboBox Processor(string label, string savedGpu)
+        {
+            var choices = new ComboBox { IsEnabled = editable, Margin = new Thickness(0, 0, 0, 9) };
+            choices.Items.Add(new ComboBoxItem { Content = "CPU (no GPU)", Tag = "" });
+            choices.SelectedIndex = 0;
+            foreach (var (uuid, name) in adapters)
+            {
+                var item = new ComboBoxItem { Content = name, Tag = uuid };
+                choices.Items.Add(item);
+                if (string.Equals(savedGpu, uuid, StringComparison.OrdinalIgnoreCase)) choices.SelectedItem = item;
+            }
+            if (savedGpu.Length > 0 && choices.SelectedIndex == 0)
+            {
+                var missing = new ComboBoxItem { Content = $"Saved GPU (not detected): {savedGpu}", Tag = savedGpu };
+                choices.Items.Add(missing);
+                choices.SelectedItem = missing;
+            }
+            AddField(label, choices, panel);
+            return choices;
+        }
+        ComboBox Count(string label, int min, int max, int selected)
+        {
+            var box = new ComboBox { ItemsSource = Enumerable.Range(min, max - min + 1),
+                Width = 64, HorizontalAlignment = HorizontalAlignment.Left,
+                SelectedItem = selected, IsEnabled = editable, Margin = new Thickness(0, 0, 0, 6) };
+            AddField(label, box, panel);
+            return box;
+        }
+        var pipelines = Count("File _pipelines", 4, 64, saved.Pipelines);
+        var docling = Processor("_Docling device", saved.DoclingGpu);
+        var parsing = Count("Concurrent parsing _conversions", 1, saved.Pipelines, saved.Parsing);
+        var embed = Processor("_FastEmbed device", saved.FastEmbedGpu);
+        var embedding = Count("Concurrent _embedding requests", 1, saved.Pipelines, saved.Embedding);
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(summary);
+        static string Layout(string service, int total)
+        {
+            // The deployment renderer uses uniform replicas of up to four workers.
+            int workers = Enumerable.Range(1, 4).Last(n => total % n == 0);
+            return $"{service}: {total / workers} replicas × {workers} workers = {total} processors.";
+        }
+        void RefreshSummary()
+        {
+            if (parsing.SelectedItem is int p && embedding.SelectedItem is int e)
+                summary.Text = Layout("Docling", p) + "\n" + Layout("FastEmbed", e);
+        }
+        pipelines.SelectionChanged += (_, _) =>
+        {
+            int limit = (int)pipelines.SelectedItem;
+            foreach (var box in new[] { parsing, embedding })
+            {
+                int selected = (int)box.SelectedItem;
+                box.ItemsSource = Enumerable.Range(1, limit);
+                box.SelectedItem = Math.Min(limit, selected);
+            }
+        };
+        parsing.SelectionChanged += (_, _) => RefreshSummary();
+        embedding.SelectionChanged += (_, _) => RefreshSummary();
+        RefreshSummary();
+        return () =>
+        {
+            if (!editable) return saved;
+            if (memoryLimit == 0)
+                throw new InvalidOperationException("This PC has no WSL memory available after reserving RAM for Windows and virtualization.");
+            if (!uint.TryParse(ram.Text, out var mb) || mb == 0 || mb > memoryLimit)
+                throw new InvalidOperationException($"Enter a whole number from 1 to {memoryLimit:N0} MiB.");
+            uint? processors = null;
+            if (!string.IsNullOrWhiteSpace(cpu.Text))
+            {
+                if (!uint.TryParse(cpu.Text, out var count) || count < 1 || count > Environment.ProcessorCount)
+                    throw new InvalidOperationException($"Enter between 1 and {Environment.ProcessorCount} processors, or leave the field blank.");
+                processors = count;
+            }
+            return new(mb, processors, (string)((ComboBoxItem)docling.SelectedItem).Tag, (string)((ComboBoxItem)embed.SelectedItem).Tag,
+                (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem);
+        };
+    }
+
+    static Dictionary<string, string> NvidiaAdapters()
+    {
+        var adapters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var executable = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+        if (!File.Exists(executable)) return adapters;
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(executable, "--query-gpu=index,uuid,name --format=csv,noheader")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });
+            if (process == null) return adapters;
+            var output = process.StandardOutput.ReadToEndAsync();
+            // Keep CPU setup available when the display driver stops responding.
+            if (!process.WaitForExit(2000)) { process.Kill(); return adapters; }
+            if (process.ExitCode != 0) return adapters;
+            foreach (var line in output.GetAwaiter().GetResult().Split('\n'))
+            {
+                var fields = line.Split(',', 3, StringSplitOptions.TrimEntries);
+                if (fields.Length == 3 && fields[1].StartsWith("GPU-", StringComparison.Ordinal) &&
+                    Guid.TryParseExact(fields[1][4..], "D", out _))
+                    adapters[fields[1]] = $"GPU {fields[0]} — {fields[2]}";
+            }
+        }
+        catch (Win32Exception) { /* A missing or unavailable driver leaves CPU available. */ }
+        catch (InvalidOperationException) { /* The driver utility exited during timeout handling. */ }
+        return adapters;
+    }
     TextBox TextField(string title, string value, Panel? parent = null)
     {
         var box = new TextBox { Text = value, Margin = new Thickness(0, 0, 0, 9) };
@@ -433,6 +562,7 @@ public partial class SetupWindow : Window
     void BackClick(object sender, RoutedEventArgs e)
     {
         if (busy) return;
+        if (reviewBack != null) { reviewBack(); return; }
         if (updateReview != null) { ShowInstalledSetup(); return; }
         step--;
         Render();
@@ -463,9 +593,9 @@ public partial class SetupWindow : Window
                 throw new InvalidOperationException("Review the File access and Administrator steps before retrying.");
             SetupInstallation.ValidateAddress(address);
             Installation.CheckPort(port);
-            SetupInstallation.CreateProfile(address, port, storage, memory, cpus);
+            SetupInstallation.CreateProfile(address, port, storage, draftResources);
         }
-        else SetupInstallation.SaveDraftResources(memory, cpus);
+        else SetupInstallation.SaveDraftResources(draftResources);
         SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount));
         busy = true; step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
@@ -667,6 +797,37 @@ public partial class SetupWindow : Window
         }
         else if (SetupRelease.Active == SetupRelease.Incoming)
         {
+            if (reviewSettings)
+            {
+                var release = SetupRelease.Incoming;
+                Heading.Text = "Advanced setup";
+                Description.Text = $"Review the resources for RokoRAG {release.Version}. Applying settings will start RokoRAG with your selections.";
+                var read = InstalledResourceFields();
+                SetSetupAction("_Apply settings", async () =>
+                {
+                    var resources = read();
+                    busy = updating = true;
+                    Next.IsEnabled = Cancel.IsEnabled = Fields.IsEnabled = false;
+                    Feedback.Text = "Applying settings and waiting for RokoRAG to become ready…";
+                    try
+                    {
+                        await Task.Run(() => AdvancedConfiguration.ApplyResources(resources, release));
+                        ShowSetupCompletion("Setup is complete", $"RokoRAG {release.Version} is ready with your resource settings.");
+                    }
+                    catch (Exception error)
+                    {
+                        if (AdvancedConfiguration.Pending) ShowInstalledSetup();
+                        Feedback.Text = error.Message;
+                    }
+                    finally
+                    {
+                        busy = updating = false;
+                        Cancel.IsEnabled = Fields.IsEnabled = true;
+                        if (!AdvancedConfiguration.Pending) Next.IsEnabled = true;
+                    }
+                });
+                return;
+            }
             ShowSetupCompletion("Setup is complete", $"RokoRAG {SetupRelease.Incoming.Version} is installed. Open RokoRAG Control from the Start menu to manage it.");
             return;
         }
@@ -675,17 +836,24 @@ public partial class SetupWindow : Window
             try
             {
                 var versions = UpgradeCoordinator.CheckRelease();
-                if (openReview) { _ = ReviewUpdate(versions); return; }
-                bool retryImages = imagePreflightDetails != null;
-                Heading.Text = retryImages ? "Update couldn’t start" : "A RokoRAG update is available";
+                if (lastFailure != null)
+                {
+                    Heading.Text = "Update did not finish";
+                    Description.Text = $"RokoRAG {versions.Previous.Version} is still the active release.\n\n{lastFailure}";
+                    Feedback.Text = "";
+                    AddButton("Save _diagnostics", SaveDiagnostics);
+                    SetSetupAction("_Retry update", () => UpdateInstallation(resume: false, reviewed: versions, resources: updateResources));
+                    return;
+                }
+                if (openReview) { _ = ConfigureUpdate(versions); return; }
+                Heading.Text = "A RokoRAG update is available";
                 Description.Text = $"Installed version: {versions.Previous.Version}\nNew version: {versions.Target.Version}\n\n" +
-                    (retryImages ? $"RokoRAG {versions.Previous.Version} remains the active release. Setup could not prepare the images for the update." :
-                        "Windows setup files are installed. The update keeps your Console address, Native pairing, and indexed data.");
+                    "Windows setup files are installed. The update keeps your Console address, Native pairing, and indexed data.";
                 if (MaintenanceStop.Pending)
                     Description.Text += "\n\nSetup stopped RokoRAG for maintenance. Canceling restarts the installed release.";
-                else if (!retryImages && SetupInstallation.IsRunning())
+                else if (SetupInstallation.IsRunning())
                     Description.Text += "\n\nSetup will stop RokoRAG, apply the update, and restart it.";
-                SetSetupAction(retryImages ? "_Retry update" : "_Next", () => ReviewUpdate(versions));
+                SetSetupAction("_Next", () => ConfigureUpdate(versions));
             }
             catch (InvalidOperationException error)
             {
@@ -697,7 +865,23 @@ public partial class SetupWindow : Window
         if (!string.IsNullOrEmpty(Feedback.Text)) AddButton("Save _diagnostics", SaveDiagnostics);
     }
 
-    async Task ReviewUpdate((SetupRelease Previous, SetupRelease Target) versions)
+    Task ConfigureUpdate((SetupRelease Previous, SetupRelease Target) versions)
+    {
+        if (!reviewSettings) return ReviewUpdate(versions, null);
+        PresentUpdatePage();
+        Heading.Text = "Advanced settings";
+        Description.Text = "Choose the resources to use after the update.";
+        updateResources ??= SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
+        var read = ResourceFields(Fields, updateResources, editable: true);
+        SetSetupAction("_Next", () =>
+        {
+            updateResources = read();
+            return ReviewUpdate(versions, updateResources);
+        });
+        return Task.CompletedTask;
+    }
+
+    async Task ReviewUpdate((SetupRelease Previous, SetupRelease Target) versions, SetupInstallation.Resources? resources)
     {
         PresentUpdatePage();
         // Each visit has its own estimate so a late result can't enable an
@@ -707,7 +891,8 @@ public partial class SetupWindow : Window
         Description.Text = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
         Back.IsEnabled = true;
         Back.Visibility = Visibility.Visible;
-        SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions));
+        if (resources != null) reviewBack = () => _ = ConfigureUpdate(versions);
+        SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
         Next.IsEnabled = false;
         Feedback.Text = "Estimating the space needed for recovery…";
         Back.Focus();
@@ -722,11 +907,14 @@ public partial class SetupWindow : Window
                     ? $", or Cancel to restart {versions.Previous.Version}." : ".";
             }
             Description.Text += "\n\nYour existing sign-in, Native pairing, and indexed data will be kept.";
-            if (reviewSettings)
+            if (resources != null)
             {
                 var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
-                Description.Text += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}" +
-                    $"\nMemory: {profile.Memory:N0} MiB\nProcessors: {profile.Cpus?.ToString() ?? "WSL default"}";
+                Description.Text += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}";
+                Description.Text += $"\n\nMemory: {resources.Memory} MiB\nWSL processors: {resources.Cpus?.ToString() ?? "WSL default"}" +
+                    $"\nFile pipelines: {resources.Pipelines}\nDocling: {resources.Parsing} concurrent conversions · {Device(resources.DoclingGpu)}" +
+                    $"\nFastEmbed: {resources.Embedding} concurrent requests · {Device(resources.FastEmbedGpu)}";
+                static string Device(string gpu) => gpu.Length == 0 ? "CPU" : gpu;
             }
             var gib = Math.Ceiling(await Task.Run(UpgradeCoordinator.BackupBytes) / (double)(1L << 30));
             if (updateReview != review) return;
@@ -739,6 +927,12 @@ public partial class SetupWindow : Window
             if (updateReview == review)
                 Feedback.Text = $"Setup couldn't prepare the update review. Go back to try again.\n\n{error.Message}";
         }
+    }
+
+    Func<SetupInstallation.Resources> InstalledResourceFields(DeploymentProfile? profile = null)
+    {
+        profile ??= DeploymentProfile.Read(SetupInstallation.ProfilePath);
+        return ResourceFields(Fields, SetupInstallation.Resources.FromProfile(profile), editable: true);
     }
 
     void ShowSetupCompletion(string heading, string description)
@@ -768,13 +962,13 @@ public partial class SetupWindow : Window
     void PresentUpdatePage()
     {
         PresentInstalledPage("RokoRAG Setup", "RokoRAG Setup");
-        Grid.SetColumn(Cancel, 0);
         Cancel.Content = "_Cancel";
     }
 
     void PresentInstalledPage(string title, string rail)
     {
         updateReview = null;
+        reviewBack = null;
         Title = title;
         Rail.Text = rail;
         Back.Visibility = Visibility.Collapsed;
@@ -785,7 +979,6 @@ public partial class SetupWindow : Window
         Next.ClearValue(Control.BackgroundProperty);
         Next.ClearValue(Control.ForegroundProperty);
         Cancel.Visibility = Visibility.Visible;
-        Grid.SetColumn(Cancel, 3);
         Cancel.Content = "_Close";
         Cancel.IsEnabled = true;
         primaryAction = null;
@@ -803,7 +996,7 @@ public partial class SetupWindow : Window
 
     static (SetupInstallation.Status Status, bool Locked, bool NeedsSetup, bool NeedsSettings) ControlState() =>
         (SetupInstallation.CurrentStatus(), MaintenanceStop.OperationInProgress(),
-            UpgradeCoordinator.Pending != null || MaintenanceStop.Pending, AdvancedConfiguration.Pending);
+            UpgradeCoordinator.Pending != null || (MaintenanceStop.Pending && !AdvancedConfiguration.Pending), AdvancedConfiguration.Pending);
 
     static FileStream LockControl()
     {
@@ -1024,7 +1217,8 @@ public partial class SetupWindow : Window
         finally { busy = updating = false; }
     }
 
-    async Task UpdateInstallation(bool resume, (SetupRelease Previous, SetupRelease Target)? reviewed = null)
+    async Task UpdateInstallation(bool resume, (SetupRelease Previous, SetupRelease Target)? reviewed = null,
+        SetupInstallation.Resources? resources = null)
     {
         if (busy) return;
         SetupRelease? finishedTarget = null;
@@ -1072,7 +1266,7 @@ public partial class SetupWindow : Window
             try
             {
                 await Task.Run(() => UpgradeCoordinator.Execute(progress, reason =>
-                    Dispatcher.InvokeAsync(() => RequestWindowsApproval(reason)).Task.Unwrap().GetAwaiter().GetResult()));
+                    Dispatcher.InvokeAsync(() => RequestWindowsApproval(reason)).Task.Unwrap().GetAwaiter().GetResult(), resources));
             }
             finally { timer.Stop(); }
             finishedTarget = target;

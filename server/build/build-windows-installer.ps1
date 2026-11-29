@@ -187,7 +187,20 @@ $machine = Join-Path $stage 'machine'
 $bootstrapper = Join-Path $stage 'bootstrapper'
 & dotnet publish (Join-Path $server 'deployment/windows-bootstrapper/RokoRAG.Bootstrapper.csproj') -c Release -r win-x64 -o $bootstrapper
 Sign-WindowsFile (Join-Path $bootstrapper 'RokoRAG.Bootstrapper.exe')
-& dotnet publish (Join-Path $installer 'RokoRAG.Setup.csproj') -c Release -r win-x64 --self-contained false -o $app
+# Compile Setup and its deployment helper in this build's empty workspace.
+# MSI compares numeric file versions, even when two bundles have the same release number.
+# Start above the legacy 1.0.0.0, with UTC days, minutes and milliseconds within
+# the minute so each component fits in a Windows 16-bit version field.
+$built = [DateTime]::UtcNow
+$days = ($built.Date - [DateTime]::new(2026, 1, 1)).Days
+$fileVersion = '2.{0}.{1}.{2}' -f $days, ($built.Hour * 60 + $built.Minute), ($built.Second * 1000 + $built.Millisecond)
+& dotnet publish (Join-Path $installer 'RokoRAG.Setup.csproj') -c Release -r win-x64 --self-contained false -o $app `
+    --artifacts-path (Join-Path $stage 'dotnet') "-p:FileVersion=$fileVersion" "-p:InformationalVersion=$Version"
+foreach ($file in 'RokoRAG.Setup.dll', 'rokorag-deploy.dll', 'RokoRAG.Setup.exe', 'rokorag-deploy.exe') {
+    if ((Get-Item -LiteralPath (Join-Path $app $file)).VersionInfo.FileVersion -ne $fileVersion) {
+        throw "The published $file does not carry this build's MSI file version $fileVersion."
+    }
+}
 Copy-VerifiedRelease $application $appPath (Join-Path $app 'payload')
 Copy-VerifiedRelease $native $nativePath (Join-Path $machine 'native-release')
 foreach ($script in 'machine.ps1','native-upgrade.ps1') {

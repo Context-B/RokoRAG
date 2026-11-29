@@ -7,6 +7,13 @@ namespace RokoRAG.Deploy;
 internal sealed record DeploymentProfile(string Name, string Storage, uint Memory, uint? Cpus, JsonObject Document)
 {
     public int HttpsPort => (int?)Document["ingress"]?["port"] ?? 443;
+    internal string? GpuFor(string service) => service switch
+    {
+        "docling" => (string?)Document["settings"]?["DOCLING_GPU_UUID"],
+        "fastembed" => (string?)Document["settings"]?["FASTEMBED_GPU_UUID"],
+        _ => null
+    };
+    internal bool UsesGpu => !string.IsNullOrEmpty(GpuFor("docling")) || !string.IsNullOrEmpty(GpuFor("fastembed"));
 
     public static DeploymentProfile Read(string filename)
     {
@@ -34,9 +41,12 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
             (bool)profile["observability"]! || (string?)profile["ingress"]?["mode"] is not ("generated" or "manual") ||
             profile["backup_storage"] is not null ||
-            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true" ||
-            new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }.Any(k => !string.IsNullOrEmpty((string?)settings[k])))
-            throw new InvalidDataException("Select generated or supplied HTTPS, Native and CPU processing. Audio, observability and Linux backup storage are unsupported in this deployment path.");
+            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true")
+            throw new InvalidDataException("Select generated or supplied HTTPS and Native. Audio, observability and Linux backup storage are unsupported in this deployment path.");
+        foreach (var key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" })
+            if ((string?)settings[key] is { Length: > 0 } gpu &&
+                (!gpu.StartsWith("GPU-", StringComparison.Ordinal) || !Guid.TryParseExact(gpu.Substring(4), "D", out _)))
+                throw new InvalidDataException($"Select a complete NVIDIA GPU UUID for {key}, or leave it empty for CPU.");
         if ((string?)settings["MCP_ENABLED"] == "true" &&
             ((string?)settings["MCP_CLAUDE_ENABLED"] != "true" || (string?)settings["MCP_OPENAI_ENABLED"] != "false" ||
              (string?)settings["MCP_IDENTITY_MODE"] != "native_single_user"))
@@ -71,15 +81,12 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var storage = Ask("Windows directory for container storage", Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "wsl"));
         var memory = uint.Parse(Ask("Session memory in MiB", "8192"));
-        var claude = Ask("Enable Claude through Cloudflare (yes/no)", "no").ToLowerInvariant();
-        if (claude is not ("yes" or "no"))
-            throw new InvalidDataException("Enter yes or no for Claude through Cloudflare.");
-        Create(destination, profile, source, name, host, port, storage, memory, null, claude == "yes");
-        Console.WriteLine($"Saved CPU deployment profile to {destination}.");
+        Create(destination, profile, source, name, host, port, storage, memory, null);
+        Console.WriteLine($"Saved Windows deployment profile to {destination}.");
     }
 
     internal static void Create(string destination, JsonObject profile, string source, string name,
-        string host, int port, string storage, uint memory, uint? cpus, bool claude)
+        string host, int port, string storage, uint memory, uint? cpus)
     {
         if ((int?)profile["version"] != 1)
             throw new InvalidDataException("Choose the deployment JSON produced by Linux setup as the starting profile.");
@@ -105,14 +112,23 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         settings["STACK_NAME"] = name;
         settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
         foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED", "DOCLING_AUDIO_ENABLED" }) settings[key] = "false";
-        foreach (string key in new[] { "MCP_ENABLED", "MCP_CLAUDE_ENABLED" }) settings[key] = claude ? "true" : "false";
-        if (claude) settings["MCP_IDENTITY_MODE"] = "native_single_user";
-        foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] = "";
+        EnableChatClientServices(settings);
+        foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] ??= "";
         string normalized = Commands.Run(PackageLayout.Python(source),
             ["-m", "scripts.deployment.windows_plan", "normalize", destination], source, profile.ToJsonString());
         profile = JsonNode.Parse(normalized)!.AsObject();
         Validate(profile);
         using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         System.Text.Json.JsonSerializer.Serialize(file, profile, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
+    // These services let Console provision a connection later. Tunnel and
+    // sign-in credentials are created by the Console's Chat clients workflow.
+    internal static void EnableChatClientServices(JsonObject settings)
+    {
+        settings["MCP_ENABLED"] = "true";
+        settings["MCP_CLAUDE_ENABLED"] = "true";
+        settings["MCP_OPENAI_ENABLED"] = "false";
+        settings["MCP_IDENTITY_MODE"] = "native_single_user";
     }
 }

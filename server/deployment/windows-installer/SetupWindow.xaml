@@ -19,11 +19,11 @@
     </ScrollViewer>
     <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+        <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
+      <Button x:Name="Cancel" Grid.Column="0" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
       <Button x:Name="Back" Grid.Column="1" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
       <Button x:Name="Next" Grid.Column="2" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
-      <Button x:Name="Cancel" Grid.Column="3" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
     </Grid>
   </Grid>
   <Grid x:Name="DecisionPage" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
@@ -36,10 +36,11 @@
         <TextBlock x:Name="DecisionFeedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,0"/>
       </StackPanel>
     </ScrollViewer>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-      <Button x:Name="DecisionAccept" MinWidth="105" Margin="4"/>
-      <Button x:Name="DecisionCancel" Content="_Cancel" MinWidth="91" Margin="4"/>
-    </StackPanel>
+    <Grid Grid.Row="1" Margin="0,12,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Button x:Name="DecisionCancel" Content="_Cancel" HorizontalAlignment="Left" MinWidth="91" Margin="4"/>
+      <Button x:Name="DecisionAccept" Grid.Column="1" MinWidth="105" Margin="4"/>
+    </Grid>
   </Grid>
   </Grid>
 </Window>

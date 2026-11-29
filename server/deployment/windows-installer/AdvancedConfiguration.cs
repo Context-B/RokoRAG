@@ -58,9 +58,29 @@ internal static class AdvancedConfiguration
         // Control holds update.lock through staging, trust approval and apply.
         var candidate = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
         SelectCertificate(candidate, revision, generated);
+        ApplyProfile(candidate, release);
+    }
+
+    internal static void ApplyResources(SetupInstallation.Resources resources, SetupRelease release)
+    {
+        using var operation = MaintenanceStop.UpdateLock();
+        if (SetupRelease.Active != release || UpgradeCoordinator.Pending != null || Pending ||
+            (MaintenanceStop.Pending && !MaintenanceStop.Matches(release.Id)))
+            throw new InvalidOperationException("The installation changed. Reopen Setup to review its current settings.");
+        var candidate = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
+        resources.Apply(candidate);
+        ApplyProfile(candidate, release);
+    }
+
+    static void ApplyProfile(JsonObject candidate, SetupRelease release)
+    {
         using (var startup = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
             Installation.Write(RollbackPath, File.ReadAllText(SetupInstallation.ProfilePath));
+            // The settings transaction now owns the restart after bundle maintenance.
+            if (MaintenanceStop.Matches(release.Id)) MaintenanceStop.Clear();
+        }
         try
         {
             UpgradeCoordinator.StopRuntime();
@@ -82,8 +102,15 @@ internal static class AdvancedConfiguration
     internal static void Recover(SetupRelease release)
     {
         using var operation = MaintenanceStop.UpdateLock();
-        if (UpgradeCoordinator.Pending != null || MaintenanceStop.Pending)
+        if (UpgradeCoordinator.Pending != null ||
+            (MaintenanceStop.Pending && !MaintenanceStop.Matches(release.Id)))
             throw new InvalidOperationException("Finish the setup operation before recovering settings.");
+        // A power loss can leave both markers during the settings handoff.
+        if (MaintenanceStop.Pending)
+        {
+            using var startup = MaintenanceStop.StartLock();
+            MaintenanceStop.Clear();
+        }
         RecoverCore(release);
     }
 

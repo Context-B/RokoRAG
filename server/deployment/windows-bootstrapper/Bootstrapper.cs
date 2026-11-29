@@ -93,9 +93,9 @@ internal sealed class Bootstrapper : BootstrapperApplication
         }
         if (Interactive && !Related && registered && action is LaunchAction.Install or LaunchAction.Modify)
         {
-            window.SetActions("Choose how to maintain RokoRAG.",
+            window.SetWizardActions("Choose how to maintain RokoRAG.", ("Cancel", () => Finish(1602)),
                 ("Open Setup", () => { try { LaunchWizard(handoff: false); Finish(0); } catch (Exception error) { Finish(1603, error.Message); } }),
-                ("Repair", () => Begin(LaunchAction.Repair)), ("Uninstall", () => Begin(LaunchAction.Uninstall)), ("Cancel", () => Finish(1602)));
+                ("Repair", () => Begin(LaunchAction.Repair)), ("Uninstall", () => Begin(LaunchAction.Uninstall)));
             window.ShowConsoleLink();
             return;
         }
@@ -106,8 +106,8 @@ internal sealed class Bootstrapper : BootstrapperApplication
         }
         if (Interactive && !Related && action == LaunchAction.Install && !MaintenanceStop.Running())
         {
-            window.SetActions("Install RokoRAG for this Windows account.", ("Install", () => Begin(LaunchAction.Install)),
-                ("Cancel", () => Finish(1602)));
+            window.SetWizardActions("Install RokoRAG for this Windows account.", ("Cancel", () => Finish(1602)),
+                ("Install", () => Begin(LaunchAction.Install)));
             return;
         }
         Begin(action);
@@ -117,7 +117,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
     {
         operationStarted = false;
         updateMode = null;
-        window.SetWizardActions("Quick Setup uses your saved settings. Advanced Setup also shows those settings for review.",
+        window.SetWizardActions("Quick Setup uses your saved settings. Advanced Setup lets you change memory, processors, and GPU assignments.",
             ("Exit", () => Finish(1602)), ("Quick Setup", () => SelectMode("quick")), ("Advanced Setup", () => SelectMode("advanced")));
         window.ShowConsoleLink();
     }
@@ -237,10 +237,8 @@ internal sealed class Bootstrapper : BootstrapperApplication
     {
         var choice = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         decision = choice;
-        window.SetActions(message, (accept, () => choice.TrySetResult(true)), ("Cancel", () => choice.TrySetResult(false)));
-        var cancel = (Button)window.Actions.Controls[1];
-        window.CancelButton = cancel;
-        window.ActiveControl = cancel;
+        window.SetWizardActions(message, ("Cancel", () => choice.TrySetResult(false)), (accept, () => choice.TrySetResult(true)));
+        window.ActiveControl = (Control?)window.CancelButton;
         SetupAttention.Request(window.Handle);
         try { return await choice.Task; }
         finally { decision = null; window.CancelButton = null; }
@@ -252,7 +250,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
         const string approval = "Setup is ready to apply Windows package changes. Windows may ask for administrator approval to install shared components.";
         try
         {
-            if (Interactive && !window.IsActive && !await Confirm(approval, "Continue")) { Finish(1602); return; }
+            if (Interactive && !window.IsActive && !await Confirm(approval, "Apply changes")) { Finish(1602); return; }
             window.SetStatus(approval, working: true);
             window.Update();
             engine.Apply(window.Handle);
@@ -354,20 +352,18 @@ internal sealed class Bootstrapper : BootstrapperApplication
                 showingResult = true;
                 if (result is 1223 or 1602)
                 {
-                    window.SetActions(message, ("Retry", () =>
+                    window.SetWizardActions(message, ("Cancel", Quit), ("Retry", () =>
                     {
                         showingResult = operationStarted = false;
                         lockFailure = null;
                         window.SetStatus("Checking this PC…", working: true);
                         engine.Detect(window.Handle);
-                    }), ("Cancel", Quit));
-                    window.CancelButton = (Button)window.Actions.Controls[1];
-                    window.ActiveControl = (Control)window.CancelButton;
+                    }));
+                    window.ActiveControl = (Control?)window.CancelButton;
                 }
                 else
                 {
-                    window.SetActions(message, ("Close", Quit));
-                    window.CancelButton = (Button)window.Actions.Controls[0];
+                    window.SetWizardActions(message, ("Close", Quit));
                 }
                 SetupAttention.Request(window.Handle);
                 return;
@@ -467,26 +463,22 @@ internal sealed class MaintenanceWindow : Form
         if (!IsActive) SetupAttention.Request(Handle);
     }
 
-    internal void SetActions(string message, params (string Label, Action Click)[] actions)
+    internal void SetWizardActions(string message, (string Label, Action Click) left,
+        params (string Label, Action Click)[] right)
     {
         SetStatus(message);
-        foreach (var action in actions)
+        Button AddButton(FlowLayoutPanel panel, (string Label, Action Click) action)
         {
             var button = new Button { Text = action.Label, AutoSize = true,
                 MinimumSize = new Size(LogicalToDeviceUnits(91), LogicalToDeviceUnits(28)) };
             button.Click += (_, _) => action.Click();
-            Actions.Controls.Add(button);
+            panel.Controls.Add(button);
+            return button;
         }
-    }
-
-    internal void SetWizardActions(string message, (string Label, Action Click) left,
-        params (string Label, Action Click)[] right)
-    {
-        SetActions(message, new[] { left }.Concat(right).ToArray());
-        var exit = (Button)Actions.Controls[0];
-        leftActions.Controls.Add(exit);
+        var exit = AddButton(leftActions, left);
+        foreach (var action in right) AddButton(Actions, action);
         CancelButton = exit;
-        ActiveControl = Actions.Controls[0];
+        ActiveControl = right.Length == 0 ? exit : Actions.Controls[0];
     }
 
     internal void SetStatus(string message, bool working = false)

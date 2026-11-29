@@ -66,7 +66,8 @@ internal static class UpgradeCoordinator
             throw new IOException("Free more space for the application images, upgrade backup, and recovery copy before retrying.");
     }
 
-    internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval)
+    internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval,
+        SetupInstallation.Resources? resources = null)
     {
         using var operation = new FileStream(Path.Combine(SetupInstallation.Root, "update.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -99,7 +100,17 @@ internal static class UpgradeCoordinator
         using (offline ? MaintenanceStop.StartLock() : null)
         {
             if (offline) SetupInstallation.CheckSessionName();
-            SetupInstallation.Open(incoming.Payload).CheckUpgradeImages(progress, offline);
+            var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+            resources?.Apply(profile.Document);
+            DeploymentProfile.EnableChatClientServices(profile.Document["settings"]!.AsObject());
+            // Resolve the incoming image set before touching the active profile.
+            var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");
+            try
+            {
+                Installation.Write(preview, profile.Document.ToJsonString());
+                new Installation(DeploymentProfile.Read(preview), preview, incoming.Payload, incoming.Payload).CheckUpgradeImages(progress, offline);
+            }
+            finally { File.Delete(preview); }
         }
         CheckSpace(installation.State, storage);
         using var machine = requestApproval("update the Native file service");
@@ -133,6 +144,10 @@ internal static class UpgradeCoordinator
             progress.Report("Updating and verifying the Windows Native service…");
             machine.Run(new { operation = "native-upgrade", id = update.Id, controller });
             update = Save(update with { Phase = "candidate" });
+            var candidateProfile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+            resources?.Apply(candidateProfile.Document);
+            DeploymentProfile.EnableChatClientServices(candidateProfile.Document["settings"]!.AsObject());
+            Installation.Write(SetupInstallation.ProfilePath, candidateProfile.Document.ToJsonString());
             progress.Report("Migrating the encrypted database and checking the new release in maintenance mode…");
             SetupInstallation.Start(new(), incoming, maintenance: true);
             WaitFor("candidate-ready", progress);

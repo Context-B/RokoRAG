@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -23,6 +25,37 @@ internal static class SetupInstallation
     internal static string ResumePath => Path.Combine(Root, "resume.json");
     internal static string Source => PackageLayout.InstalledSource ?? throw new InvalidOperationException("Open the installed copy of RokoRAG Setup.");
     internal static string DefaultStorage => Path.Combine(Path.GetDirectoryName(Root)!, "wsl");
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatus
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile,
+            TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    internal static uint SystemMemoryLimitMiB()
+    {
+        var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        if (!GlobalMemoryStatusEx(ref status))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Setup could not read this PC’s total physical RAM.");
+        return MemoryLimitMiB(status.TotalPhysical);
+    }
+
+    internal static uint MemoryLimitMiB(ulong physicalBytes)
+    {
+        // Budget whole GiB from total RAM so the limit stays stable as other apps open.
+        ulong total = physicalBytes >> 30;
+        ulong reserve = total switch { <= 32 => 8, <= 64 => 12, <= 128 => 16, <= 256 => 24, _ => 32 };
+        if (total <= reserve) return 0;
+        ulong remaining = total - reserve;
+        // Reserve 2.5% for virtualization, rounding up to the next whole GiB.
+        ulong overhead = (remaining + 39) / 40;
+        return (uint)Math.Min(uint.MaxValue, (remaining - overhead) * 1024);
+    }
     static string Exe => Environment.ProcessPath!;
     static string StatusEvent => MaintenanceStop.EventName;
     static string PublishEvent => StatusEvent + ".publish";
@@ -53,14 +86,15 @@ internal static class SetupInstallation
         return new Installation(profile, ProfilePath, selected, selected);
     }
 
-    internal static void CreateProfile(string address, int port, string storage, uint memory, uint? cpus)
+    internal static void CreateProfile(string address, int port, string storage, Resources resources)
     {
         Installation.EnsurePrivateState(Root);
         var template = JsonNode.Parse(File.ReadAllText(Path.Combine(Source, "deployment", "swarm", "development.json")))!.AsObject();
         var target = OpenStatePath();
         if (Directory.Exists(target))
             throw new InvalidOperationException("A separate RokoRAG deployment is using this installation name. Its state is preserved. Use that deployment’s original launcher.");
-        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, memory, cpus, claude: false);
+        resources.ApplySettings(template["settings"]!.AsObject());
+        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus);
     }
 
     static string OpenStatePath() => Path.Combine(Path.GetDirectoryName(Root)!, "deployments", Name);
@@ -73,16 +107,43 @@ internal static class SetupInstallation
         return !File.Exists(Path.Combine(profile.Storage, profile.Name, "storage.vhdx"));
     }
 
-    internal static void SaveDraftResources(uint memory, uint? cpus)
+    internal sealed record Resources(uint Memory, uint? Cpus, string DoclingGpu, string FastEmbedGpu,
+        int Pipelines = 4, int Parsing = 2, int Embedding = 2)
+    {
+        internal static Resources FromProfile(DeploymentProfile profile)
+        {
+            var settings = profile.Document["settings"]!;
+            // Preserve the renderer defaults for fields omitted by older profiles.
+            int Count(string key, int fallback) => settings[key] is { } value ? int.Parse((string)value!) : fallback;
+            return new(profile.Memory, profile.Cpus, profile.GpuFor("docling") ?? "", profile.GpuFor("fastembed") ?? "",
+                Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1));
+        }
+
+        internal void ApplySettings(JsonObject settings)
+        {
+            settings["DOCLING_GPU_UUID"] = DoclingGpu;
+            settings["FASTEMBED_GPU_UUID"] = FastEmbedGpu;
+            settings["PIPELINE_QUEUE_COUNT"] = Pipelines.ToString();
+            settings["PARSING_CONCURRENCY"] = Parsing.ToString();
+            settings["EMBEDDING_CONCURRENCY"] = Embedding.ToString();
+        }
+
+        internal void Apply(JsonObject document)
+        {
+            var wsl = document["wsl_containers"]!.AsObject();
+            wsl["memory_mb"] = Memory;
+            if (Cpus.HasValue) wsl["cpu_count"] = Cpus.Value;
+            else wsl.Remove("cpu_count");
+            ApplySettings(document["settings"]!.AsObject());
+        }
+    }
+
+    internal static void SaveDraftResources(Resources resources)
     {
         if (!CanTuneDraft()) return;
         // A previous attempt may already have saved pairing or HTTPS choices.
-        // Update only the two fields exposed on the draft's Advanced screen.
         var profile = DeploymentProfile.Read(ProfilePath);
-        var settings = profile.Document["wsl_containers"]!.AsObject();
-        settings["memory_mb"] = memory;
-        if (cpus.HasValue) settings["cpu_count"] = cpus.Value;
-        else settings.Remove("cpu_count");
+        resources.Apply(profile.Document);
         Installation.Write(ProfilePath, profile.Document.ToJsonString());
     }
 

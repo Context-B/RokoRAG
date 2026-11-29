@@ -21,6 +21,13 @@
       </select>
     </label>
     <label class="block">Connection name<input name="name" required maxlength="120" class="block w-full border rounded p-2"></label>
+    <div id="picker-claude-extension" hidden>
+      <p id="picker-extension-hint">Continue setup to download the .mcpb file for this server.</p>
+      <div id="picker-extension-downloads" hidden>
+        <a class="chat-action" href="/admin/chat-clients/local/download/amd64">Download .mcpb for Windows x64</a>
+        <a class="chat-action" href="/admin/chat-clients/local/download/arm64">Download .mcpb for Windows ARM64</a>
+      </div>
+    </div>
     <button id="picker-next" disabled class="chat-action">Next →</button>
   </form>
   <details><summary>Supported connection options</summary>
@@ -32,5 +39,5 @@
     </tbody></table>
   </details>
 </section>
-<script src="/static/chat_wizard.js?v=20261102-picker-name"></script>
+<script src="/static/chat_wizard.js?v=picker-mcpb"></script>
 {% endblock %}

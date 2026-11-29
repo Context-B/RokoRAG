@@ -2,6 +2,28 @@
   const picker = document.getElementById('client-picker');
   if (picker) {
     const next = document.getElementById('picker-next');
+    const extension = document.getElementById('picker-claude-extension');
+    const downloads = document.getElementById('picker-extension-downloads');
+    const hint = document.getElementById('picker-extension-hint');
+    let selection = 0;
+    async function updateExtension() {
+      const visit = ++selection;
+      extension.hidden = picker.elements.provider.value !== 'claude' || picker.elements.method.value !== 'local';
+      downloads.hidden = true;
+      hint.hidden = false;
+      if (extension.hidden) return;
+      // A fresh connection needs the wizard to create its installation ID first.
+      // The download endpoint checks the saved setup again when a link is used.
+      try {
+        const response = await fetch('/admin/chat-clients/local/status', { cache: 'no-store' });
+        if (!response.ok) return;
+        const state = await response.json();
+        if (visit === selection && state.supported && state.address_ready && state.valid && state.direct.enabled) {
+          downloads.hidden = false;
+          hint.hidden = true;
+        }
+      } catch { /* Next still opens local setup if the status request fails. */ }
+    }
     let suggested = '';
     const suggestedNames = new Set(['Claude - Cloudflare', 'Claude - Local Windows', 'ChatGPT - Cloudflare', 'ChatGPT - Local Windows',
       'Claude \u2014 Cloudflare', 'Claude \u2014 Local Windows']);
@@ -16,6 +38,7 @@
         (picker.elements.provider.value === 'claude' && picker.dataset.claudeRemote === 'true') ||
         (picker.elements.provider.value === 'openai' && picker.dataset.chatgptRemote === 'true');
       next.disabled = true;
+      updateExtension();
     });
     picker.elements.method.addEventListener('change', () => {
       if (!picker.elements.name.value.trim() || picker.elements.name.value === suggested ||
@@ -23,6 +46,7 @@
         picker.elements.name.value = picker.elements.method.value === 'local' ? (picker.elements.provider.value === 'openai' ? 'ChatGPT - Local Windows' : 'Claude - Local Windows') : picker.elements.method.value ? (picker.elements.provider.value === 'openai' ? 'ChatGPT - Cloudflare' : 'Claude - Cloudflare') : '';
         suggested = picker.elements.name.value;
       }
+      updateExtension();
     });
     picker.addEventListener('input', () => { next.disabled = !picker.checkValidity() || !picker.elements.name.value.trim(); });
     picker.addEventListener('change', () => { next.disabled = !picker.checkValidity() || !picker.elements.name.value.trim(); });

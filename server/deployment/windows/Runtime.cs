@@ -16,6 +16,48 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     string Network(string key) => Name(key);
     string KeyVolume => Name("volatile-keys");
 
+    // WSLC enables all adapters at the container boundary. CUDA maps the
+    // configured physical UUID to device zero within each workload.
+    internal void CheckAccelerators(Action<string>? report)
+    {
+        const string probe = """
+            import ctypes, os, uuid
+            driver = ctypes.CDLL("libcuda.so.1")
+            def check(result):
+                if result != 0:
+                    raise RuntimeError(f"CUDA driver error {result}")
+            check(driver.cuInit(0))
+            count = ctypes.c_int()
+            check(driver.cuDeviceGetCount(ctypes.byref(count)))
+            if count.value != 1:
+                raise RuntimeError("The selected CUDA device is unavailable")
+            device = ctypes.c_int()
+            check(driver.cuDeviceGet(ctypes.byref(device), 0))
+            raw = (ctypes.c_ubyte * 16)()
+            check(driver.cuDeviceGetUuid(ctypes.byref(raw), device))
+            if ("GPU-" + str(uuid.UUID(bytes=bytes(raw)))).lower() != os.environ["CUDA_VISIBLE_DEVICES"].lower():
+                raise RuntimeError("CUDA selected a different GPU")
+            """;
+        foreach (string service in new[] { "docling", "fastembed" })
+        {
+            if (profile.GpuFor(service) is not { Length: > 0 } uuid) continue;
+            report?.Invoke($"Checking {service} on {uuid}");
+            string compute = service == "docling"
+                ? "import torch; print(torch.ones(1, device='cuda').item())"
+                : "from fastembed_service.accelerator import use_cuda; assert use_cuda()";
+            try
+            {
+                commands.Wsl("run", "--rm", "--gpus", "all", "-e", $"CUDA_VISIBLE_DEVICES={uuid}",
+                    "-e", $"NVIDIA_VISIBLE_DEVICES={uuid}", "-e", "FASTEMBED_DEVICE=cuda", "--entrypoint", "python",
+                    (string)services[service]!["image"]!, "-c", probe + "\n" + compute);
+            }
+            catch (InvalidOperationException error)
+            {
+                throw new InvalidOperationException($"CUDA verification failed for {service} on {uuid}. Check the saved GPU and Windows NVIDIA driver.", error);
+            }
+        }
+    }
+
     public static void Validate(JsonObject stack)
     {
         foreach (var (name, node) in stack["services"]!.AsObject())
@@ -389,6 +431,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         }
         var args = new List<string>{"create","--name",name,"--label",$"rokorag.installation={owner}",
             "--label",$"rokorag.spec={hash}","--label",$"rokorag.service={service}","--label",$"rokorag.replica={replica}","--restart",job ? "no":"always"};
+        if (profile.GpuFor(service) is { Length: > 0 }) args.AddRange(["--gpus", "all"]);
         var networks = spec["networks"] is JsonObject named
             ? named.Select(pair => pair.Key).ToArray()
             : spec["networks"]!.AsArray().Select(x => (string)x!).ToArray();

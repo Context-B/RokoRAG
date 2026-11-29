@@ -155,11 +155,13 @@ try {
                             throw 'Resume the interrupted Native setup before starting an application update.'
                         }
                         $service = Get-ManagedNative
-                        if (!$service -or $service.State -ne 'Running') { throw 'Start the installed Native service before updating RokoRAG.' }
-                        if ((Get-ActiveController (Read-NativeTrust)) -ne ([guid]$request.controller).ToString()) {
+                        if (!$service) { throw 'The installed Native service is missing. Repair Native before updating RokoRAG.' }
+                        $null = Assert-NativeUpdateReady $service
+                        # Package maintenance can leave Native stopped. The approved broker
+                        # can start the verified service and wait for its registration pipe.
+                        if ((Get-ActiveController (Start-VerifiedNative)) -ne ([guid]$request.controller).ToString()) {
                             throw 'Native is paired to a different installation. Reconnect the current deployment before updating.'
                         }
-                        $null = Assert-NativeUpdateReady $service
                         @{ ready=$true }; break
                     }
                     'native-upgrade' {

@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
+"""Manage watched-folder configuration for the Console.
+
+WatchedFolderService reads and writes the crawl database and uses the indexing
+API to discover storage sources and verify a selected folder before saving it.
+"""
 from __future__ import annotations
 
 import ntpath
@@ -280,7 +285,7 @@ class WatchedFolderService:
                 for source in sources
             )
         except IndexingServiceError as error:
-            raise WatchedFolderError("RokoRAG cannot load storage sources.") from error
+            raise WatchedFolderError(f"RokoRAG cannot load storage sources. {error}") from error
 
     def available_source_folders(
         self, source_id: str, parent_path: str = ""

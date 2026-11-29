@@ -92,7 +92,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         inputs?.ClearPairing();
         var prepared = JsonNode.Parse(Helper("prepare"))!.AsObject();
         Directory.CreateDirectory(storage);
-        var settings = new SessionSettings(profile.Name, storage) { MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
+        var settings = new SessionSettings(profile.Name, storage) { EnableGpu = profile.UsesGpu, MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
         if (profile.Cpus is uint n) settings.CpuCount = n;
         using var session = new Session(settings);
         session.Start();
@@ -109,6 +109,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             runtime.RemoveDisabledClaudeServices();
             progress?.Invoke("images");
             Acquire(session, commands, prepared, manifest, activity);
+            runtime.CheckAccelerators(activity);
             runtime.Apply(progress);
             progress?.Invoke("ready");
             if (publish != null)
@@ -181,14 +182,17 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         // stopped the server, open its session just for image pulls.
         var commands = new Commands(profile.Name);
         var settings = new SessionSettings(profile.Name, Path.Combine(profile.Storage, profile.Name))
-            { MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
+        { EnableGpu = profile.UsesGpu, MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
         if (profile.Cpus is uint count) settings.CpuCount = count;
         using var session = offline ? new Session(settings) : null;
         session?.Start();
         try
         {
             if (manifest["developmentRegistry"] is JsonObject registry)
+            {
+                progress.Report("Preparing certificate trust for the development registry…");
                 TrustDevelopmentRegistry(commands, manifest, registry, images);
+            }
             for (int i = 0; i < images.Length; i++)
             {
                 progress.Report($"Pulling {ImageName(images[i])} image ({i + 1} of {images.Length})");
@@ -355,7 +359,8 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
 
         // Scope the verified CA to this registry in the installation's WSL session.
         // An existing different certificate is a trust conflict and requires investigation.
-        commands.WslWithInput(Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(certificate.ExportCertificatePem() + "\n")),
+        string input = Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(certificate.ExportCertificatePem() + "\n"));
+        string[] arguments = [
             "system", "session", "run", "/bin/sh", "-c",
             """
             set -eu
@@ -372,6 +377,28 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
                 chmod 644 "$tmp"
                 mv "$tmp" "$dir/ca.crt"
             fi
-            """, "trust-registry", endpoint);
+            """, "trust-registry", endpoint];
+
+        // A newly opened session can reject the shell launch. Retry only that
+        // launch error; a certificate conflict must stop setup immediately.
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                commands.WslWithInput(input, arguments);
+                return;
+            }
+            catch (InvalidOperationException error) when (attempt < 3 &&
+                error.Message.Contains("Failed to launch command /bin/sh", StringComparison.OrdinalIgnoreCase) &&
+                error.Message.Contains("E_UNEXPECTED", StringComparison.OrdinalIgnoreCase))
+            {
+                Thread.Sleep(TimeSpan.FromSeconds(attempt));
+            }
+            catch (InvalidOperationException error)
+            {
+                throw new InvalidOperationException($"Could not prepare certificate trust for registry {endpoint} " +
+                    $"in WSL session {profile.Name} (attempt {attempt}). {error.Message}", error);
+            }
+        }
     }
 }

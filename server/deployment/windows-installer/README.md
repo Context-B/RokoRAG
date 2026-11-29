@@ -53,7 +53,9 @@ keeps a separate copy of the active payload so the running application can
 finish while the installer performs preflight checks.
 
 Open the newer bundle and select **Quick Setup** to use saved settings or
-**Advanced Setup** to see them on the review page. If Setup lists running
+**Advanced Setup** to change memory, processor count, and the GPUs used by Docling
+and FastEmbed on the review page. Leave a GPU field blank to use CPU, or enter
+a GPU UUID shown by `nvidia-smi -L`. If Setup lists running
 programs, choose **Stop RokoRAG now** to continue. After Windows prepares
 the packages, review recovery space and downtime. Choose **Back** to
 return to the version summary or **Install update** to begin. If the PC
@@ -63,6 +65,17 @@ Native recovery files remain under `%ProgramFiles%\RokoRAG\Native-Recovery`.
 Keep them on the workstation while qualifying the update.
 
 ## Evaluation checks
+
+Windows Setup provisions the services used by **Console → Chat clients**.
+Create the Claude connection and configure its Cloudflare route in the Console.
+
+The Windows deployment profile accepts independent `DOCLING_GPU_UUID` and
+`FASTEMBED_GPU_UUID` settings. Leave a setting empty for CPU processing, or
+use a complete GPU UUID from `nvidia-smi --query-gpu=name,uuid --format=csv`.
+The release selects the corresponding image. WSL Containers 3.0.5 exposes all
+adapters to a GPU-enabled container. CUDA selects the requested physical card
+inside that container. Startup checks the UUID and runs a CUDA computation
+before starting the service. The Windows NVIDIA driver supplies GPU access.
 
 Use a clean Windows 11 x64 environment with virtualization. Begin with a standard
 Windows account and approve elevation with a different administrator account.

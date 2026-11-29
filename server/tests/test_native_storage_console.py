@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
+"""Exercise Native storage management across the Console and backend.
+
+The tests use isolated service doubles and temporary files to verify request
+authorization, source state and rendered administrator controls.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -13,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
+from urllib.error import HTTPError
 
 from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -23,7 +29,7 @@ from app.services import console_storage_authorization as authorization
 from app.services.native_storage_service import NativeStorageService, NativeStorageError
 from app.dataservices.storage_source_service import StorageSourceNotFoundError, StorageSourceRecord
 from app.dataservices.native_root_configuration_service import DesiredNativeRoot
-from console.services.indexing_service import IndexingService, StorageSourceResult
+from console.services.indexing_service import IndexingService, IndexingServiceError, StorageSourceResult
 from console import main as console_ui
 from shared.console_request_context import console_storage_headers
 
@@ -344,6 +350,36 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
             self.assertEqual(error.exception.status_code, 403)
         self.authorize(['rokorag-indexing-admin'])
         self.authorize(['rokorag-indexing-admin'], '', method='GET')
+
+    def test_storage_lookup_revalidates_the_same_session_after_denial(self):
+        """GIVEN a signed-in admin whose authorization expires during folder submission,
+        WHEN discovery is denied and the same session revalidates,
+        THEN the backend can return the source or deny the read again without a retry loop.
+        """
+        token = console_storage_headers.set({'X-RokoRAG-Console-Session': 'same-session'})
+        source = dict(source_id='docs', display_name='Documents', source_type='local_ntfs', health_status='healthy')
+        def denial():
+            """Create a fresh readable 403 response for each attempted lookup."""
+            return HTTPError('http://rokorag/crawl/storage-sources', 403, 'Forbidden', {}, BytesIO(b'{}'))
+        try:
+            with patch('console.services.indexing_service.OidcAuthService.from_environment') as auth, patch(
+                'console.services.indexing_service.urlopen'
+            ) as opener:
+                auth.return_value.authenticate.return_value = SimpleNamespace(roles={'rokorag-indexing-admin'})
+                opener.side_effect = [denial(), BytesIO(json.dumps([source]).encode())]
+                client = IndexingService('http://rokorag')
+                self.assertEqual(client.storage_sources()[0].source_id, 'docs')
+                auth.return_value.authenticate.assert_called_once_with('same-session')
+                self.assertEqual(opener.call_args.args[0].get_header('X-rokorag-console-session'), 'same-session')
+                opener.side_effect = [denial(), denial()]
+                with self.assertRaisesRegex(IndexingServiceError, 'HTTP 403'):
+                    client.storage_sources()
+                auth.return_value.authenticate.return_value = None
+                opener.side_effect = [denial()]
+                with self.assertRaisesRegex(IndexingServiceError, 'HTTP 403'):
+                    client.storage_sources()
+        finally:
+            console_storage_headers.reset(token)
 
     def test_request_identity_is_forwarded_to_protected_apis(self):
         """
