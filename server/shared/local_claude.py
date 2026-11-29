@@ -1,4 +1,8 @@
-"""Local desktop setup evidence. Only Native-verified Windows identities qualify."""
+"""Track desktop setup in PostgreSQL through LocalClaudeStore and LocalChatgptStore.
+
+Both stores validate authenticated evidence with Native and bind it to a setup attempt.
+"""
+from datetime import datetime, timezone
 import hashlib
 import json
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -114,34 +118,45 @@ class LocalDesktopStore(ModelSourceStore):
             (str(uuid4()), row['attempt']), fetch=False)
 
     def record(self, attempt, event, *, token=None, document=None, documents=()):
-        rows = [r for r in self.active() if str(r['attempt']) == str(attempt)]
-        if not rows:
-            return
-        row = rows[0]
-        events = row['events']
+        """Save authenticated activity or a correlated delivery for the active attempt.
+
+        A search can be the very request the user confirms. Keep its evidence with
+        that candidate identity. Concurrent tool calls must merge their observations.
+        """
         subject = windows_subject(token) if token else None
-        if event == 'document':
-            if not row['subject'] or fingerprint(document) not in events.get('documents', []):
+        while True:
+            row = next((r for r in self.active() if str(r['attempt']) == str(attempt)), None)
+            if not row:
                 return
-        elif not subject or (row['subject'] and row['subject'] != subject):
-            return
-        elif event == 'activity':
-            if 'activity' in events:
+            events = dict(row['events'])
+            candidate = events.get('activity', {})
+            expected_subject = row['subject'] or candidate.get('subject')
+            if event == 'document':
+                if not expected_subject or fingerprint(document) not in events.get('documents', []):
+                    return
+            elif event in ('activity', 'search', 'source'):
+                if not subject or (expected_subject and expected_subject != subject):
+                    return
+                if not candidate:
+                    events['activity'] = {'id': str(uuid4()), 'subject': subject}
+                    events['activity_time'] = {'at': datetime.now(timezone.utc).isoformat()}
+                elif event == 'activity':
+                    return
+                if event != 'activity':
+                    # Match the maximum document history kept by the other setup wizards.
+                    known = [fingerprint(d) for d in documents[:100]] + events.get('documents', [])
+                    events['documents'] = list(dict.fromkeys(known))[:100]
+            else:
                 return
-            events = {**events, 'activity': {'id': str(uuid4()), 'subject': subject}}
-        elif event in {'search', 'source'}:
-            if row['subject'] != subject:
+            saved = self.query(f'''UPDATE {self.table} SET events=%s::jsonb ||
+                jsonb_build_object(%s::text,jsonb_build_object('at',now())) ,updated_at=now()
+                WHERE singleton AND NOT complete AND attempt=%s AND revision=%s AND events=%s::jsonb
+                AND revision=(SELECT revision FROM ai.direct_mcp WHERE singleton AND enabled)
+                RETURNING attempt''',
+                (json.dumps(events), 'activity_time' if event == 'activity' else event,
+                 attempt, row['revision'], json.dumps(row['events'])))
+            if saved:
                 return
-            known = list(dict.fromkeys([fingerprint(d) for d in documents][:20] + events.get('documents', [])))[:100]
-            events = {**events, 'documents': known}
-        else:
-            return
-        self.query(f'''UPDATE {self.table} SET events=%s::jsonb ||
-            jsonb_build_object(%s::text,jsonb_build_object('at',now())) ,updated_at=now()
-            WHERE singleton AND attempt=%s AND revision=%s AND events=%s::jsonb
-            AND revision=(SELECT revision FROM ai.direct_mcp WHERE singleton)''',
-            (json.dumps(events), 'activity_time' if event == 'activity' else event,
-             attempt, row['revision'], json.dumps(row['events'])), fetch=False)
 
 
 class LocalClaudeStore(LocalDesktopStore):

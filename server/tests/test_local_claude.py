@@ -137,6 +137,39 @@ def test_evidence_requires_verified_windows_identity_and_current_attempt(row):
     assert 'events=%s::jsonb' in query
 
 
+@pytest.mark.parametrize('concurrent_activity', [False, True])
+def test_search_tool_counts_before_identity_confirmation(row, concurrent_activity):
+    """GIVEN a pending Claude connection, WHEN its first search overlaps activity reporting,
+    THEN the wizard can confirm that same identity and retain its successful search.
+    """
+    from app.api.routes import search as search_api
+    from app.schemas.search import SearchRequest
+    store = LocalClaudeStore.__new__(LocalClaudeStore)
+    store.active = lambda: [row]
+    sid = 'S-1-5-21-1'
+    def save(sql, values):
+        """Model the database compare-and-set and one competing activity write."""
+        if concurrent_activity and not row['events']:
+            row['events'] = {'activity': {'id': 'competing', 'subject': sid}, 'activity_time': {'at': 'now'}}
+            return []
+        assert json.loads(values[4]) == row['events']
+        row['events'] = {**json.loads(values[0]), values[1]: {'at': 'now'}}
+        return [row['attempt']]
+    store.query = save
+    with patch('shared.local_claude.LocalClaudeStore', return_value=store), \
+         patch('shared.local_claude.windows_subject', return_value=sid), \
+         patch.object(search_api, '_search', return_value={'results': []}):
+        search_api.search(SearchRequest(query='test'), 'Bearer valid', 'direct', '', 'claude')
+    assert row['events']['activity']['subject'] == sid
+    assert row['events']['search']
+    if concurrent_activity:
+        assert row['events']['activity']['id'] == 'competing'
+    before = dict(row['events'])
+    with patch('shared.local_claude.windows_subject', return_value='S-1-5-21-2'):
+        store.record(row['attempt'], 'search', token='other')
+    assert row['events'] == before
+
+
 def test_renewed_tokens_keep_evidence_but_other_users_do_not(row):
     """
     GIVEN the local Claude case configured with store and events.
@@ -580,5 +613,7 @@ def test_finish_requires_search_and_optional_document(client, row):
         store.reset_mock(); current['citations'] = True
         client.post('/admin/chat-clients/local', data=body)
         store.return_value.transition.assert_not_called()
+        assert 'name="confirm" disabled' not in client.get('/admin/chat-clients/local').text
+        assert client.post('/admin/chat-clients/local', data={**body, 'confirm':'on'}, follow_redirects=False).status_code == 303
         row['events']['document'] = {'at':'now'}
         assert client.post('/admin/chat-clients/local', data={**body, 'confirm':'on'}, follow_redirects=False).status_code == 303

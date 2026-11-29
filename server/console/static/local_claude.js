@@ -3,12 +3,17 @@
   if (!page) return;
   const base = page.dataset.base;
   const get = id => document.getElementById(id);
-  let state, busy = false, timer, activityId = '', documentEvidence = '';
+  let state, busy = false, timer, activityId = '';
   const error = text => { get('local-error').textContent = text; };
   function controls() {
     const current = state?.valid && state?.ready && state?.supported && state?.address_ready &&
       state?.row?.attempt === page.dataset.attempt;
     if (get('local-confirm')) get('local-confirm').disabled = !current || !state.events.activity;
+    const confirmation = get('local-document-confirm');
+    if (confirmation) {
+      confirmation.disabled = !(current && state.events.search && (page.dataset.client === 'claude' || state.events.document));
+      if (state && state.row?.attempt !== page.dataset.attempt) confirmation.checked = false;
+    }
     for (const form of page.querySelectorAll('.local-form')) {
       const action = form.elements.action.value;
       if (action === 'prepare') {
@@ -19,7 +24,7 @@
       let enabled = current;
       if (action === 'confirm') enabled &&= !!state.events.activity && get('local-confirm').checked;
       if (action === 'complete') enabled &&= !!state.events.search &&
-        (!state.citations || (!!state.events.document && !!get('local-document-confirm')?.checked));
+        (!state.citations || (!!confirmation && !confirmation.disabled && confirmation.checked));
       form.querySelector('button').disabled = !enabled;
     }
     const reason = get('local-next-check');
@@ -33,7 +38,7 @@
     else if (state.phase <= 2) message = 'Install the download on your desktop, then continue to the connection test.';
     else if (state.phase === 3) message = state.events.activity ? 'Confirm the detected request if you initiated it.' : 'Waiting for a request from your desktop app.';
     else if (!state.events.search) message = 'Run a RokoRAG search from the desktop app.';
-    else if (state.citations && !state.events.document) message = 'Open a citation from the search results.';
+    else if (state.citations && page.dataset.client !== 'claude' && !state.events.document) message = 'Open a citation from the search results.';
     else message = state.citations ? 'Confirm the expected document opened to finish setup.' : 'Search verified. You can finish setup.';
     reason.textContent = message;
     const diagnostics = [
@@ -69,14 +74,9 @@
         get('local-activity').textContent = 'Windows identity verified: ' + activity.subject +
           '. Successful local request at ' + new Date(state.events.activity_time.at).toLocaleTimeString();
       }
-      if (get('local-search')) get('local-search').textContent = state.events.search ? 'Direct search succeeded.' : 'Waiting for a successful direct search.';
-      if (get('local-document')) get('local-document').textContent = state.events.document ? 'Document delivered. Confirm it opened correctly.' : 'Waiting for a document to be delivered.';
-      if (get('local-document-confirm')) {
-        const evidence = state.events.document ? state.row.attempt + ':' + state.events.document.at : '';
-        if (evidence !== documentEvidence) get('local-document-confirm').checked = false;
-        documentEvidence = evidence;
-        get('local-document-confirm').disabled = !evidence;
-      }
+      if (get('local-search')) get('local-search').textContent = state.events.search ? 'Document lookup succeeded.' : 'Waiting for a document search, list, or retrieval.';
+      if (get('local-document')) get('local-document').textContent = state.events.document ? 'Document delivered. Confirm it opened correctly.' :
+        page.dataset.client === 'claude' ? 'Confirm below when the expected document opens.' : 'Waiting for a document to be delivered.';
       controls();
     } catch (exception) {
       state = null;

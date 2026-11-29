@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
 <link rel="stylesheet" href="/static/chat_clients.css">
-<section id="local-claude" class="space-y-4" data-base="{{ base }}" data-phase="{{ phase|default(1) }}" data-attempt="{{ row.attempt if row else '' }}">
+<section id="local-claude" class="space-y-4" data-base="{{ base }}" data-client="{{ client }}" data-phase="{{ phase|default(1) }}" data-attempt="{{ row.attempt if row else '' }}">
   <a href="/admin/chat-clients" class="chat-action">Close</a>
   <h1 class="text-2xl font-semibold">Connect {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }} Desktop to RokoRAG locally</h1>
   <p class="text-sm text-slate-600">Connection: <strong class="text-slate-900">{{ row.name if row else name }}</strong></p>
@@ -87,14 +87,14 @@
   {% if row.complete %}<p role="status">Setup complete. Your settings and test results are saved. {{ 'Document-link testing was skipped because citation URLs were disabled.' if row.events.get('citations_skipped') else '' }}</p>
   {% else %}
   <p>Ask {{ 'ChatGPT' if client == 'chatgpt' else 'Claude' }}: “Search RokoRAG for [a document you know], and include its citation link.”</p>
-  <p id="local-search" role="status">Waiting for a successful direct search.</p>
+  <p id="local-search" role="status">{{ 'Document lookup succeeded.' if events.search else 'Waiting for a document search, list, or retrieval.' }}</p>
   {% if citations %}
   <p>Open a citation. Your browser reuses its existing RokoRAG sign-in. If it has no valid session, sign in and the document opens automatically. File access uses the configured Windows service account.</p>
-  <p id="local-document" role="status">Waiting for a document to be delivered.</p>
+  <p id="local-document" role="status">{{ 'Confirm below when the expected document opens.' if client == 'claude' else 'Waiting for a document to be delivered.' }}</p>
   {% else %}<p>Citation URLs are disabled. Document-link testing will be recorded as skipped.</p>{% endif %}
   <form method="post" action="{{ base }}" class="local-form space-y-3">
     <input type="hidden" name="action" value="complete"><input type="hidden" name="attempt" value="{{ row.attempt }}">
-    {% if citations %}<label><input type="checkbox" id="local-document-confirm" name="confirm" disabled> The expected document opened correctly</label>{% endif %}
+    {% if citations %}<label><input type="checkbox" id="local-document-confirm" name="confirm" {% if not (ready and valid and events.search and (client == 'claude' or events.document)) %}disabled{% endif %}> The expected document opened correctly</label>{% endif %}
     <button id="local-complete" disabled class="chat-action chat-action-primary">Finish setup</button>
   </form>
   {% endif %}
@@ -142,5 +142,5 @@
   </aside></div>
   {% endif %}
 </section>
-<script src="/static/local_claude.js?v=desktop-verification"></script>
+<script src="/static/local_claude.js?v=desktop-lookup"></script>
 {% endblock %}

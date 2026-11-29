@@ -30,19 +30,22 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _record_citations(result, provider, token, attempts):
-    """Record original links from an authorized listing or retrieval result, if any."""
+def _record_citations(result, provider, token, attempts, local_client):
+    """Record an authenticated desktop lookup and its links, or remote citation evidence."""
     documents = chat_setup.citation_documents(result)
-    if documents:
+    if provider == 'direct':
+        chat_setup.observe(provider, 'search', token=token, documents=documents, attempts=attempts, local_client=local_client)
+    elif documents:
         chat_setup.observe(provider, 'source', token=token, documents=documents, attempts=attempts)
 
 
 @router.post('/api/v1/documents/get', response_model=DocumentGetResult)
 def get_document(request: DocumentGetInput, authorization: str = Header(default=''),
                  x_rokorag_chat_provider: str = Header(default='openai'),
-                 x_rokorag_search_trace: str = Header(default='')):
+                 x_rokorag_search_trace: str = Header(default=''), x_rokorag_local_client: str = Header(default='claude')):
     """Return indexed text and observe only original citations issued by this request."""
-    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider) if x_rokorag_chat_provider in ('claude', 'openai') else []
+    local_client = 'chatgpt' if x_rokorag_local_client == 'chatgpt' else 'claude'
+    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider, local_client)
     with search_trace.scope(x_rokorag_chat_provider, x_rokorag_search_trace):
         try:
             if os.environ.get('MCP_AUTH_MODE', 'native_single_user') != 'native_single_user':
@@ -50,7 +53,7 @@ def get_document(request: DocumentGetInput, authorization: str = Header(default=
             auth, token = native_identity(authorization, x_rokorag_chat_provider)
             result = add_citations(DocumentRetrievalService().get_authorized(request, token, auth), provider=x_rokorag_chat_provider)
             if attempts:
-                _record_citations(result, x_rokorag_chat_provider, token, attempts)
+                _record_citations(result, x_rokorag_chat_provider, token, attempts, local_client)
             return result
         except HTTPException:
             raise
@@ -72,9 +75,10 @@ def get_document(request: DocumentGetInput, authorization: str = Header(default=
 @router.post('/api/v1/documents/list', response_model=DocumentListResult)
 def list_documents(request: DocumentListInput, authorization: str = Header(default=''),
                    x_rokorag_chat_provider: str = Header(default='openai'),
-                   x_rokorag_search_trace: str = Header(default='')):
+                   x_rokorag_search_trace: str = Header(default=''), x_rokorag_local_client: str = Header(default='claude')):
     """Return authorized document metadata and observe original citations in the result."""
-    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider) if x_rokorag_chat_provider in ('claude', 'openai') else []
+    local_client = 'chatgpt' if x_rokorag_local_client == 'chatgpt' else 'claude'
+    attempts = chat_setup.observation_attempts(x_rokorag_chat_provider, local_client)
     with search_trace.scope(x_rokorag_chat_provider, x_rokorag_search_trace):
         try:
             if os.environ.get('MCP_AUTH_MODE', 'native_single_user') != 'native_single_user':
@@ -83,7 +87,7 @@ def list_documents(request: DocumentListInput, authorization: str = Header(defau
             auth.trace_files = False
             result = add_citations(DocumentListingService().list_authorized(request, token, auth), provider=x_rokorag_chat_provider)
             if attempts:
-                _record_citations(result, x_rokorag_chat_provider, token, attempts)
+                _record_citations(result, x_rokorag_chat_provider, token, attempts, local_client)
             return result
         except HTTPException:
             raise

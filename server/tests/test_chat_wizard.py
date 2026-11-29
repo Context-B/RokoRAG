@@ -606,6 +606,25 @@ def test_backend_document_delivery_requires_successful_stream_completion(fail):
 
 
 @pytest.mark.parametrize('listing', [True, False])
+def test_local_desktop_document_lookup_is_search_evidence(listing):
+    """GIVEN a direct Claude setup attempt, WHEN list or get returns a citation, THEN its lookup and document belong to that attempt."""
+    from app.api.routes import documents
+    identifier = uuid4()
+    citation = SimpleNamespace(document_id=identifier, source_url=f'{ORIGIN}/d/{identifier}')
+    payload = SimpleNamespace(results=[citation]) if listing else citation
+    route = documents.list_documents if listing else documents.get_document
+    service = 'DocumentListingService' if listing else 'DocumentRetrievalService'
+    with patch.object(documents, 'native_identity', return_value=(Mock(), 'access-a')), \
+         patch.object(documents, 'add_citations', return_value=payload), patch.object(documents, service), \
+         patch('shared.chat_setup.observation_attempts', return_value=['attempt']) as attempts, \
+         patch('shared.chat_setup.observe') as record:
+        assert route(Mock(), 'Bearer access-a', 'direct', '', 'claude') is payload
+    attempts.assert_called_once_with('direct', 'claude')
+    record.assert_called_once_with('direct', 'search', token='access-a', documents=[str(identifier)],
+                                   attempts=['attempt'], local_client='claude')
+
+
+@pytest.mark.parametrize('listing', [True, False])
 def test_document_tool_citation_preserves_delivery_when_search_happens_later(row, setup, listing):
     """GIVEN an authenticated tool citation, WHEN its original opens before search, THEN both checks pass once search arrives."""
     from app.api.routes import documents

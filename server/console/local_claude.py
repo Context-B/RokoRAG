@@ -215,7 +215,7 @@ async def setup(request: Request):
                     await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.transition(row, 4, subject=activity['subject']))
                 elif action == 'complete' and row['phase'] == 4:
                     if not row['events'].get('search') or (state['citations'] and
-                            (not row['events'].get('document') or form.get('confirm') != 'on')):
+                            (form.get('confirm') != 'on' or (client == 'chatgpt' and not row['events'].get('document')))):
                         raise ValueError('Complete the search test and, when enabled, confirm the citation opened.')
                     await asyncio.to_thread(audit_call, request.state.audit_context, 'configuration.change', 'setup', lambda: store.transition(row, 4, complete=True, citations_skipped=not state['citations']))
                 else:
