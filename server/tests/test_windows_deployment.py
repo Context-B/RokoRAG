@@ -124,16 +124,17 @@ def test_import_includes_only_selected_tags_and_their_layers(tmp_path):
     output = tmp_path / 'cpu.tar'
     entries = [dict(RepoTags=[variant + ':1'], Config=variant, Layers=['shared', variant + '-layer'])
                for variant in ('cpu', 'gpu')]
+    entries[0]['RepoTags'] = ['docker.io/rokorag-build/cpu:1']
     with tarfile.open(source, 'w') as bundle:
         for name in ('cpu', 'gpu', 'shared', 'cpu-layer', 'gpu-layer', 'manifest.json'):
             content = json.dumps(entries).encode() if name == 'manifest.json' else name.encode()
             header = tarfile.TarInfo(name)
             header.size = len(content)
             bundle.addfile(header, io.BytesIO(content))
-    write_archive(source, output, ['cpu:1'])
+    write_archive(source, output, ['rokorag-build/cpu:1'])
     with tarfile.open(output) as filtered:
         assert set(filtered.getnames()) == {'cpu', 'cpu-layer', 'shared', 'manifest.json'}
-        assert json.load(filtered.extractfile('manifest.json')) == [entries[0]]
+        assert json.load(filtered.extractfile('manifest.json')) == [dict(entries[0], RepoTags=['rokorag-build/cpu:1'])]
         assert filtered.extractfile('cpu-layer').read() == b'cpu-layer'
 
 

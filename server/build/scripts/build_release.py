@@ -647,13 +647,20 @@ def _build_release(args, timings):
                 raise ValueError('Commit development registry trust support before packaging this application revision.')
             with stage('Prepare development registry'):
                 namespace, development_registry = start_registry(docker, config)
+        # Tests and publish compile from the same snapshot and share one binary identity.
+        native_stamp = '-p:NativeBuildUtc=' + datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec='milliseconds')
+        # Exported snapshots contain no .git directory for the SDK to query.
+        native_properties = [native_stamp, '-p:NativeBuildKind=' + ('dev' if snapshots else 'build'),
+                             f'-p:SourceRevisionId={native_revision}']
+        if snapshots:
+            native_properties.append(f'-p:NativeSnapshotId={snapshots["native"]}')
         with stage('Native build and tests'):
-            run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release'], cwd=native)
+            run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release', *native_properties], cwd=native)
         native_output = work / 'native-publish'
         with stage('Publish Native'):
             run(['dotnet', 'publish', 'src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj', '-c', 'Release',
                  '-r', 'win-x64', '--self-contained', 'false', '-p:PublishSingleFile=false',
-                 '-p:PublishTrimmed=false', '-p:DebugType=None',
+                 '-p:PublishTrimmed=false', '-p:DebugType=None', *native_properties,
                  '-o', native_output], cwd=native)
         if any(not (native_output / name).is_file() for name in (
                 'RokoRAG.Agent.Host.exe', 'RokoRAG.Agent.Host.dll',

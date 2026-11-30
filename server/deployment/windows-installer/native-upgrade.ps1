@@ -1,6 +1,6 @@
 # Native service updates run only in the elevated broker. Each recovery copy
 # includes the executable directory and the service account's durable state.
-$nativeRecovery = Join-Path (Split-Path -Parent $PSScriptRoot) 'Native-Recovery'
+$nativeRecovery = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG\Native-Recovery'
 $nativeData = Join-Path $env:ProgramData 'RokoRAG\WinAgent'
 
 function Get-ManagedNative {

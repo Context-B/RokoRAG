@@ -12,16 +12,25 @@ def write_archive(source, destination, references):
     """Write requested Docker tags with their configs and shared layers exactly once.
 
     Reject missing references and non-file payloads before handing the archive to
-    WSL. The caller owns the temporary output and removes it after SDK import.
+    WSL. The caller owns the temporary output and removes it after import.
     """
     required = set(references)
+    # Docker exports can spell a local build tag with its implicit Hub namespace.
+    # Keep the exact tag from the release plan when writing the filtered archive.
+    aliases = {ref: ref for ref in required}
+    for ref in required:
+        first = ref.split('/', 1)[0]
+        if '/' not in ref:
+            aliases['docker.io/library/' + ref] = ref
+        elif '.' not in first and ':' not in first and first != 'localhost':
+            aliases['docker.io/' + ref] = ref
     entries = []
     blobs = set()
     with tarfile.open(source, 'r:*') as original:
         with original.extractfile('manifest.json') as stream:
             manifest = json.load(stream)
         for entry in manifest:
-            tags = [tag for tag in entry.get('RepoTags') or [] if tag in required]
+            tags = [aliases[tag] for tag in entry.get('RepoTags') or [] if tag in aliases]
             if tags:
                 entries.append(dict(entry, RepoTags=tags))
                 blobs.update([entry['Config'], *entry['Layers']])

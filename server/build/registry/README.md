@@ -52,12 +52,16 @@ The hostname must resolve to the Docker host from both the builder and test VMs.
 Omit `host` for automatic address discovery. `localRegistry` is ignored when
 `imageRepositoryPrefix` is set.
 
-For a Windows WSL Containers development build on the same PC as the Docker
+For a local coordinated release used only on the same PC as the Docker
 engine, set `"localRegistry": { "windowsWslLoopback": true }` in the build
 configuration. This creates a dedicated registry on loopback port 5002. The
-builder pushes through `127.0.0.1:5002` and the installer pulls the same digests
+builder pushes through `127.0.0.1:5002` and the local WSL session pulls the same digests
 through `host.wslc.internal:5002`. The certificate covers both names, and the
 legacy registry keeps its own listener, data volume, and certificate.
+The Windows installer packager rejects machine-local image references because the
+EXE can be copied to another PC. Its default development build ships locally
+built images in a TAR beside the EXE. A Docker Hub mirror can be configured on the
+build engine independently of either registry.
 
 For a separate registry, use a repository prefix:
 

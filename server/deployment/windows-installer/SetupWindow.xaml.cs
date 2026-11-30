@@ -14,6 +14,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using RokoRAG.Deploy;
 
@@ -39,6 +40,9 @@ public partial class SetupWindow : Window
     string? certificateSummary;
     bool updating;
     string? lastFailure;
+    readonly string? launchingBundle = Environment.GetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC");
+    readonly List<(DateTimeOffset Time, string Operation)> installSteps = new();
+    Exception? installError;
     string? imagePreflightDetails;
     object? updateReview;
     SetupInstallation.Resources? updateResources;
@@ -50,6 +54,7 @@ public partial class SetupWindow : Window
 
     public SetupWindow(bool showControl, bool openUpdateReview = false, bool reviewSettings = false)
     {
+        Environment.SetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC", null);
         InitializeComponent();
         control = showControl;
         this.reviewSettings = reviewSettings;
@@ -200,7 +205,11 @@ public partial class SetupWindow : Window
 
     void Restore()
     {
-        if (!File.Exists(SetupInstallation.ProfilePath)) return;
+        if (!File.Exists(SetupInstallation.ProfilePath))
+        {
+            draftResources = draftResources with { Memory = Math.Min(draftResources.Memory, SetupInstallation.SystemMemoryLimitMiB()) };
+            return;
+        }
         var saved = JsonNode.Parse(File.ReadAllText(SetupInstallation.ProfilePath))!;
         address = (string)saved["ingress"]!["hostname"]!;
         port = (int)saved["ingress"]!["port"]!;
@@ -243,27 +252,39 @@ public partial class SetupWindow : Window
                 };
                 break;
             case 1:
-                Description.Text = "Setup checks this PC before installing. If Windows needs an update, save your work in other Windows Linux apps before continuing.";
+                Description.Text = "Setup checks Windows and WSL Containers before configuration. Save any work in other Windows Linux apps before approving a WSL update.";
                 CheckPc();
-                AddButton("Check _again", CheckPc);
                 break;
             case 2:
                 Description.Text = "RokoRAG keeps its index and database in this location. You can choose another local drive.";
                 var path = TextField("_Storage folder", storage);
+                var pathError = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
+                Fields.Children.Add(pathError);
+                long requiredSpace = DiskEstimate();
                 var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced };
                 var tuning = new StackPanel(); tuningOptions.Content = tuning; Fields.Children.Add(tuningOptions);
-                var readResources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft());
+                var resources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft(), tuningOptions,
+                    valid => Next.IsEnabled = valid && pathError.Text.Length == 0);
+                bool ValidateStorage()
+                {
+                    string? message = StorageError(path.Text.Trim(), requiredSpace);
+                    pathError.Text = message ?? "";
+                    pathError.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+                    AutomationProperties.SetHelpText(path, pathError.Text);
+                    if (message == null) path.ClearValue(Control.ForegroundProperty);
+                    else path.Foreground = Brushes.Firebrick;
+                    Next.IsEnabled = message == null && resources.IsValid();
+                    return message == null;
+                }
+                path.TextChanged += (_, _) => ValidateStorage();
+                ValidateStorage();
                 collect = () =>
                 {
-                    var candidate = path.Text.Trim();
-                    if (!Path.IsPathFullyQualified(candidate) || candidate.StartsWith(@"\\")) throw new InvalidOperationException("Choose an absolute folder on a local drive.");
-                    draftResources = readResources();
-                    var drive = new DriveInfo(Path.GetPathRoot(candidate)!);
-                    if (drive.DriveType != DriveType.Fixed || drive.AvailableFreeSpace < DiskEstimate())
-                        throw new InvalidOperationException($"Choose a local drive with at least {DiskEstimate() / (1L << 30)} GiB free.");
-                    storage = candidate;
+                    if (!ValidateStorage()) { path.Focus(); throw new FieldValidationException(); }
+                    draftResources = resources.Read();
+                    storage = path.Text.Trim();
                 };
-                Description.Text += $" Allow about {DiskEstimate() / (1L << 30)} GiB for setup and storage.";
+                Description.Text += $" Allow about {requiredSpace / (1L << 30)} GiB for setup and storage.";
                 path.IsReadOnly = File.Exists(SetupInstallation.ProfilePath);
                 break;
             case 3:
@@ -371,35 +392,103 @@ public partial class SetupWindow : Window
         }
     }
 
+    static string? StorageError(string candidate, long requiredSpace)
+    {
+        if (!Path.IsPathFullyQualified(candidate) || candidate.StartsWith(@"\\"))
+            return "Choose an absolute storage folder on a local drive.";
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(candidate)!);
+            return drive.DriveType == DriveType.Fixed && drive.AvailableFreeSpace >= requiredSpace ? null :
+                $"Choose a local storage drive with at least {requiredSpace / (1L << 30)} GiB free.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return "Choose a storage folder on an accessible local drive.";
+        }
+    }
+
     long DiskEstimate()
     {
-        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(SetupInstallation.Source, "release-manifest.json")))!;
-        var archive = (string?)manifest["imageArchive"]?["path"];
-        var bundled = archive == null ? 0 : new FileInfo(Path.Combine(SetupInstallation.Source, archive)).Length;
+        var bundled = SetupRelease.Incoming.ArchiveFile(SetupInstallation.Source)?.Length ?? 0;
         // Allow space for temporary imports and initial index/database growth.
         return Math.Max(20L << 30, 2 * bundled + (10L << 30));
     }
 
     async void CheckPc()
     {
-        Next.IsEnabled = false;
-        Feedback.Text = "Checking Windows and WSL Containers…";
+        if (busy) return;
+        busy = true;
+        Next.IsEnabled = Back.IsEnabled = Cancel.IsEnabled = false;
+        Fields.Children.Clear();
+        installSteps.Clear();
+        installError = null;
+        lastFailure = null;
+        var (progress, timer) = ShowProgress("Checking Windows and WSL Containers");
+        var progressPanel = Fields.Children[0];
+        var diagnostics = new Button { Content = "Save _diagnostics", HorizontalAlignment = HorizontalAlignment.Left };
+        diagnostics.Click += (_, _) => SaveDiagnostics();
+        Fields.Children.Add(diagnostics);
+        void Report(string operation)
+        {
+            installSteps.Add((DateTimeOffset.UtcNow, operation));
+            Feedback.Text = "";
+            progress.Report(operation + "…");
+        }
+        Report("Checking the Windows installation media");
         try
         {
             if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) || RuntimeInformation.OSArchitecture != Architecture.X64)
                 throw new InvalidOperationException("Install Windows 11 version 24H2 or newer before continuing.");
+            SetupRelease.Incoming.ArchiveFile(SetupInstallation.Source);
+            Report("Checking Windows and WSL Containers");
             bool ready = await Task.Run(SetupInstallation.WslReady);
             if (!ready && !await Task.Run(SetupInstallation.VirtualizationAvailable))
                 throw new InvalidOperationException("Turn on hardware virtualization in the PC’s firmware, then check again. If this is a virtual machine, ask its administrator to enable nested virtualization.");
-            Feedback.Text = ready ? "Ready: Windows and WSL Containers are available." : "Setup will take care of this: install or update WSL Containers. A Windows restart may be required.";
+            if (!ready)
+            {
+                Report("Requesting Windows approval to update WSL Containers");
+                using var machine = await RequestWindowsApproval("install or update WSL Containers");
+                Report("Installing or updating WSL Containers prerequisites");
+                var result = await Task.Run(() => machine.Run(new { operation = "prerequisites", reportProgress = true },
+                    message => Dispatcher.Invoke(() => Report(message))));
+                if ((bool?)result["restart"] == true)
+                {
+                    SetupInstallation.ResumeAtSignIn();
+                    var reason = (string?)result["reason"] ?? "Windows reported that a prerequisite needs a restart.";
+                    Feedback.Text = $"{reason} RokoRAG Setup will reopen at sign-in.";
+                    AddButton("_Restart now", () => Process.Start(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0"));
+                    return;
+                }
+                Report("Verifying WSL Containers after the update");
+                if (!await Task.Run(SetupInstallation.WslReady))
+                    throw new InvalidOperationException("The required WSL version or container components are still missing.");
+            }
+            Feedback.Text = "Windows and WSL Containers are ready.";
             Next.IsEnabled = true;
         }
-        catch (Exception error) { Feedback.Text = error.Message; }
+        catch (Exception error)
+        {
+            installError = error;
+            lastFailure = Feedback.Text = $"{installSteps[^1].Operation} failed. {error.Message}";
+            AddButton("Check _again", CheckPc);
+        }
+        finally
+        {
+            timer.Stop();
+            Fields.Children.Remove(progressPanel);
+            if (installError == null) Fields.Children.Remove(diagnostics);
+            busy = false;
+            Back.IsEnabled = Cancel.IsEnabled = true;
+        }
     }
 
-    Func<SetupInstallation.Resources> ResourceFields(Panel panel, SetupInstallation.Resources saved, bool editable)
+    sealed class FieldValidationException : Exception { }
+
+    (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) ResourceFields(Panel panel,
+        SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null)
     {
-        TextBox NumberField(string label, string value, int digits)
+        TextBox NumberField(string label, string value, int digits, Func<string, string?> validate)
         {
             var box = TextField(label, value, panel);
             box.MaxLength = digits;
@@ -418,14 +507,48 @@ public partial class SetupWindow : Window
                 else
                     e.CancelCommand();
             });
+            var error = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
+            panel.Children.Add(error);
+            void ShowError()
+            {
+                var message = editable ? validate(box.Text) : null;
+                error.Text = message ?? "";
+                error.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+                AutomationProperties.SetHelpText(box, error.Text);
+                if (message == null) box.ClearValue(Control.ForegroundProperty);
+                else box.Foreground = Brushes.Firebrick;
+            }
+            box.TextChanged += (_, _) => ShowError();
+            ShowError();
             return box;
         }
+        const uint minimumMemory = 4 * 1024;
         uint memoryLimit = SetupInstallation.SystemMemoryLimitMiB();
-        string memoryLabel = memoryLimit == 0 ? "_Memory (no RAM remains after the Windows and VM reserves)" :
-            $"_Memory (MiB, maximum {memoryLimit:N0} on this PC)";
-        var ram = NumberField(memoryLabel, saved.Memory.ToString(), memoryLimit.ToString().Length);
+        string? MemoryError(string value)
+        {
+            if (memoryLimit < minimumMemory)
+                return $"Memory requires at least {minimumMemory:N0} MiB. Only {memoryLimit:N0} MiB is available for WSL. Increase the RAM available to Windows and reopen Setup.";
+            return uint.TryParse(value, out var mb) && mb >= minimumMemory && mb <= memoryLimit ? null :
+                $"Enter a Memory value from {minimumMemory:N0} to {memoryLimit:N0} MiB.";
+        }
+        string? ProcessorError(string value) => value.Length == 0 ||
+            (uint.TryParse(value, out var count) && count >= 1 && count <= Environment.ProcessorCount) ? null :
+            $"Set WSL processors to a whole number from 1 to {Environment.ProcessorCount}, or leave it blank.";
+        string memoryLabel = memoryLimit < minimumMemory ? "_Memory (MiB)" :
+            $"_Memory ({minimumMemory:N0}–{memoryLimit:N0} MiB on this PC)";
+        var ram = NumberField(memoryLabel, saved.Memory.ToString(), memoryLimit.ToString().Length, MemoryError);
         var cpu = NumberField($"WSL _processors (1–{Environment.ProcessorCount}, blank for WSL default)",
-            saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length);
+            saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length, ProcessorError);
+        bool IsValid() => !editable || (MemoryError(ram.Text) == null && ProcessorError(cpu.Text) == null);
+        void UpdateValidity(object sender, TextChangedEventArgs args)
+        {
+            bool valid = IsValid();
+            if (validityChanged != null) validityChanged(valid);
+            else Next.IsEnabled = valid;
+        }
+        ram.TextChanged += UpdateValidity;
+        cpu.TextChanged += UpdateValidity;
+        if (!IsValid() && expander != null) expander.IsExpanded = true;
         var adapters = NvidiaAdapters();
         ComboBox Processor(string label, string savedGpu)
         {
@@ -486,23 +609,24 @@ public partial class SetupWindow : Window
         parsing.SelectionChanged += (_, _) => RefreshSummary();
         embedding.SelectionChanged += (_, _) => RefreshSummary();
         RefreshSummary();
-        return () =>
+        SetupInstallation.Resources Read()
         {
             if (!editable) return saved;
-            if (memoryLimit == 0)
-                throw new InvalidOperationException("This PC has no WSL memory available after reserving RAM for Windows and virtualization.");
-            if (!uint.TryParse(ram.Text, out var mb) || mb == 0 || mb > memoryLimit)
-                throw new InvalidOperationException($"Enter a whole number from 1 to {memoryLimit:N0} MiB.");
-            uint? processors = null;
-            if (!string.IsNullOrWhiteSpace(cpu.Text))
+            var invalid = MemoryError(ram.Text) != null ? ram : ProcessorError(cpu.Text) != null ? cpu : null;
+            if (invalid != null)
             {
-                if (!uint.TryParse(cpu.Text, out var count) || count < 1 || count > Environment.ProcessorCount)
-                    throw new InvalidOperationException($"Enter between 1 and {Environment.ProcessorCount} processors, or leave the field blank.");
-                processors = count;
+                if (expander != null) expander.IsExpanded = true;
+                panel.UpdateLayout();
+                invalid.Focus();
+                invalid.BringIntoView();
+                throw new FieldValidationException();
             }
+            uint mb = uint.Parse(ram.Text);
+            uint? processors = cpu.Text.Length == 0 ? null : uint.Parse(cpu.Text);
             return new(mb, processors, (string)((ComboBoxItem)docling.SelectedItem).Tag, (string)((ComboBoxItem)embed.SelectedItem).Tag,
                 (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem);
-        };
+        }
+        return (Read, IsValid);
     }
 
     static Dictionary<string, string> NvidiaAdapters()
@@ -580,13 +704,26 @@ public partial class SetupWindow : Window
             if (step >= 6) { await Install(); return; }
             step++; Render();
         }
-        catch (Exception error) { Feedback.Text = error.Message; }
+        catch (FieldValidationException) { Feedback.Text = ""; }
+        catch (Exception error)
+        {
+            Feedback.Text = error.Message;
+            Feedback.UpdateLayout();
+            Feedback.BringIntoView();
+        }
     }
 
     async Task Install()
     {
         if (busy) return;
         lastFailure = null;
+        installSteps.Clear();
+        installError = null;
+        void Report(string operation)
+        {
+            installSteps.Add((DateTimeOffset.UtcNow, operation));
+            Feedback.Text = operation + "…";
+        }
         if (!File.Exists(SetupInstallation.ProfilePath))
         {
             if (administratorSecret == null || (!SetupInstallation.HasNative && nativeSecret == null))
@@ -601,8 +738,10 @@ public partial class SetupWindow : Window
         Next.IsEnabled = false; Cancel.IsEnabled = false;
         try
         {
+            Report("Checking whether deployment is already running");
             if (!SetupInstallation.IsRunning())
             {
+                Report("Checking the HTTPS certificate settings");
                 if (suppliedCertificate is { } selection)
                 {
                     Feedback.Text = "Checking the supplied HTTPS certificate…";
@@ -613,39 +752,25 @@ public partial class SetupWindow : Window
                 else if (useGeneratedCertificate &&
                          (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual")
                     AdvancedConfiguration.SaveDraftCertificate(Guid.NewGuid().ToString("N"), generated: true);
-                bool wslReady = await Task.Run(SetupInstallation.WslReady);
-                using var machine = await RequestWindowsApproval(wslReady ? "check and configure the Native file service" :
-                    "install or update WSL Containers and configure the Native file service");
-                if (!wslReady)
-                {
-                    var result = await Task.Run(() => machine.Run(new { operation = "prerequisites" }));
-                    if ((bool?)result["restart"] == true)
-                    {
-                        SetupInstallation.ResumeAtSignIn();
-                        Feedback.Text = "Restart Windows to continue setup. After signing in, enter the passwords again.";
-                        AddButton("_Restart now", () =>
-                        {
-                            Process.Start(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0");
-                            Close();
-                        });
-                        return;
-                    }
-                    if (!await Task.Run(SetupInstallation.WslReady)) throw new InvalidOperationException("WSL Containers did not pass the version and component checks.");
-                }
-                Feedback.Text = "Verifying the Native file service…";
+                Report("Requesting Windows approval and connecting to the administrator helper");
+                using var machine = await RequestWindowsApproval("check and configure the Native file service");
+                Report("Checking the WSL session name");
                 await Task.Run(SetupInstallation.CheckSessionName);
+                Report("Inspecting the Native file service");
                 var inspection = await Task.Run(() => machine.Run(new { operation = "native-inspect" }));
                 bool replaceNative = (bool?)inspection["update"] == true;
                 if (replaceNative && !await Decide("Update the Native file service?",
                     "Setup will update and restart the service. It keeps the Windows account, service identity, and encryption keys. File access is briefly interrupted.", "_Update Native"))
                     throw new InvalidOperationException("Native needs to be updated before setup can continue. Select Retry when you are ready.");
-                if (replaceNative) Feedback.Text = "Updating and restarting the Native file service…";
+                Report(replaceNative ? "Updating and restarting the Native file service" : "Configuring the Native file service");
                 var status = await Task.Run(() => machine.Run(new { operation = "native", account, password = nativeSecret, createLocal = createLocalAccount, replaceNative }));
                 nativeSecret = null;
-                Feedback.Text = "Creating and checking the Console certificate…";
+                Report("Preparing the Console certificate");
                 var installation = SetupInstallation.Open();
                 var certificate = await Task.Run(installation.PrepareCertificate);
+                Report("Checking trust for the Console certificate");
                 await ApproveCertificateTrust(certificate);
+                Report("Checking the Native pairing");
                 var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret };
                 var identity = Path.Combine(installation.State, "identity", "identity.json");
                 var active = (status["controllers"]?.AsArray() ?? []).FirstOrDefault(item => (bool?)item?["active"] == true);
@@ -662,16 +787,19 @@ public partial class SetupWindow : Window
                         throw new InvalidOperationException("The existing Native pairing was kept. Retry when you are ready to continue.");
                     inputs.PairingCode = (string?)((await Task.Run(() => machine.Run(new { operation = "pair", controller = activeId })))["code"]);
                 }
-                SetupInstallation.Start(inputs);
+                Report("Staging and verifying the release, then starting the deployment");
+                await Task.Run(() => SetupInstallation.Start(inputs));
                 administratorSecret = null;
             }
+            Report("Waiting for deployment readiness");
             await WaitForDeployment();
             step = 8; Render();
             Feedback.Text = SetupInstallation.CurrentStatus().Error ?? "";
         }
         catch (Exception error)
         {
-            lastFailure = Feedback.Text = error.Message;
+            installError = error;
+            lastFailure = Feedback.Text = $"{installSteps[^1].Operation} failed. {error.Message}";
             AddButton("_Review setup choices", () => { step = 2; Render(); });
             AddButton("Save _diagnostics", SaveDiagnostics);
         }
@@ -802,10 +930,10 @@ public partial class SetupWindow : Window
                 var release = SetupRelease.Incoming;
                 Heading.Text = "Advanced setup";
                 Description.Text = $"Review the resources for RokoRAG {release.Version}. Applying settings will start RokoRAG with your selections.";
-                var read = InstalledResourceFields();
+                var fields = InstalledResourceFields();
                 SetSetupAction("_Apply settings", async () =>
                 {
-                    var resources = read();
+                    var resources = fields.Read();
                     busy = updating = true;
                     Heading.Text = "Applying settings";
                     Description.Text = "Keep Setup open while RokoRAG restarts and checks its services.";
@@ -825,7 +953,7 @@ public partial class SetupWindow : Window
                         busy = updating = false;
                         timer.Stop();
                     }
-                });
+                }, fields.IsValid());
                 return;
             }
             ShowSetupCompletion("Setup is complete", $"RokoRAG {SetupRelease.Incoming.Version} is installed. Open RokoRAG Control from the Start menu to manage it.");
@@ -872,12 +1000,12 @@ public partial class SetupWindow : Window
         Heading.Text = "Advanced settings";
         Description.Text = "Choose the resources to use after the update.";
         updateResources ??= SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
-        var read = ResourceFields(Fields, updateResources, editable: true);
+        var fields = ResourceFields(Fields, updateResources, editable: true);
         SetSetupAction("_Next", () =>
         {
-            updateResources = read();
+            updateResources = fields.Read();
             return ReviewUpdate(versions, updateResources);
-        });
+        }, fields.IsValid());
         return Task.CompletedTask;
     }
 
@@ -929,7 +1057,7 @@ public partial class SetupWindow : Window
         }
     }
 
-    Func<SetupInstallation.Resources> InstalledResourceFields(DeploymentProfile? profile = null)
+    (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) InstalledResourceFields(DeploymentProfile? profile = null)
     {
         profile ??= DeploymentProfile.Read(SetupInstallation.ProfilePath);
         return ResourceFields(Fields, SetupInstallation.Resources.FromProfile(profile), editable: true);
@@ -984,11 +1112,11 @@ public partial class SetupWindow : Window
         primaryAction = null;
     }
 
-    void SetSetupAction(string title, Func<Task> action)
+    void SetSetupAction(string title, Func<Task> action, bool enabled = true)
     {
         primaryAction = action;
         Next.Content = title;
-        Next.IsEnabled = true;
+        Next.IsEnabled = enabled;
         Next.Visibility = Visibility.Visible;
         Next.SetResourceReference(Control.BackgroundProperty, SystemColors.HighlightBrushKey);
         Next.SetResourceReference(Control.ForegroundProperty, SystemColors.HighlightTextBrushKey);
@@ -1221,7 +1349,9 @@ public partial class SetupWindow : Window
     {
         WizardScroll.ScrollToTop();
         Fields.Children.Clear();
-        Fields.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 7 });
+        var panel = new StackPanel();
+        Fields.Children.Add(panel);
+        panel.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 7 });
         Feedback.Text = "";
         var line = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         var elapsed = new TextBlock { Margin = new Thickness(8, 0, 0, 0) };
@@ -1229,7 +1359,7 @@ public partial class SetupWindow : Window
         line.Children.Add(elapsed);
         var detail = new TextBlock { Text = initialActivity, TextWrapping = TextWrapping.Wrap };
         line.Children.Add(detail);
-        Fields.Children.Add(line);
+        panel.Children.Add(line);
         var clock = Stopwatch.StartNew();
         void ShowElapsed() => elapsed.Text = $"{(int)clock.Elapsed.TotalMinutes}:{clock.Elapsed.Seconds:00} elapsed";
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -1301,6 +1431,37 @@ public partial class SetupWindow : Window
         Process.Start(new ProcessStartInfo(SetupInstallation.ConsoleUri().AbsoluteUri) { UseShellExecute = true });
     }
 
+    static JsonNode? BundleDiagnostic(string? serialized)
+    {
+        if (serialized == null) return null;
+        try { return JsonNode.Parse(serialized); }
+        catch (JsonException) { return null; }
+    }
+
+    object BuildDiagnostics()
+    {
+        var wizard = typeof(SetupWindow).Assembly;
+        string? dllHash = null;
+        try
+        {
+            using var dll = File.OpenRead(wizard.Location);
+            dllHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dll));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        string? latest = null;
+        try
+        {
+            latest = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Context B\RokoRAG\Diagnostics",
+                "LastBundleLaunch", null) as string;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return new {
+            LaunchingBundle = BundleDiagnostic(launchingBundle), LastBundleLaunch = BundleDiagnostic(latest),
+            Wizard = new { ProcessId = Environment.ProcessId, Path = wizard.Location,
+                LoadedModuleId = wizard.ManifestModule.ModuleVersionId, InstalledDllSha256 = dllHash }
+        };
+    }
+
     void SaveDiagnostics()
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { FileName = "rokorag-setup-diagnostics.json", Filter = "JSON files (*.json)|*.json" };
@@ -1308,7 +1469,14 @@ public partial class SetupWindow : Window
         try
         {
             var data = new { WindowsBuild = Environment.OSVersion.Version.Build, NativeInstalled = SetupInstallation.HasNative,
+                Build = BuildDiagnostics(),
                 Status = SetupInstallation.CurrentStatus(), SetupScreen = Heading.Text, Error = lastFailure,
+                InstallSteps = installSteps.Select(s => new { Utc = s.Time, s.Operation }),
+                InstallFailure = installError == null ? null : new {
+                    Operation = installSteps[^1].Operation,
+                    Type = installError.GetType().FullName, installError.HResult, installError.StackTrace,
+                    Cause = installError.InnerException?.GetType().FullName
+                },
                 ImagePreflightDetails = imagePreflightDetails,
                 Update = UpgradeCoordinator.Pending };
             File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));

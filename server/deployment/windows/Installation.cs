@@ -108,7 +108,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         {
             runtime.RemoveDisabledClaudeServices();
             progress?.Invoke("images");
-            Acquire(session, commands, prepared, manifest, activity);
+            Acquire(commands, prepared, manifest, activity);
             runtime.CheckAccelerators(activity);
             runtime.Apply(progress);
             progress?.Invoke("ready");
@@ -175,9 +175,6 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         Runtime.Validate(plan);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         VerifyReleaseFiles(release, manifest);
-        var images = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
-        if (images.Any(image => !Regex.IsMatch(image, "@sha256:[a-f0-9]{64}$")))
-            throw new InvalidDataException("Updates require digest-pinned registry images.");
         // The VHDX carries its image cache into the update. If the installer
         // stopped the server, open its session just for image pulls.
         var commands = new Commands(profile.Name);
@@ -188,17 +185,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         session?.Start();
         try
         {
-            if (manifest["developmentRegistry"] is JsonObject registry)
-            {
-                progress.Report("Preparing certificate trust for the development registry…");
-                TrustDevelopmentRegistry(commands, manifest, registry, images);
-            }
-            for (int i = 0; i < images.Length; i++)
-            {
-                progress.Report($"Pulling {ImageName(images[i])} image ({i + 1} of {images.Length})");
-                try { commands.Wsl("image", "pull", "--quiet", images[i]); }
-                catch (InvalidOperationException error) { throw new ImagePreflightException(images[i], error); }
-            }
+            Acquire(commands, plan, manifest, progress.Report);
         }
         finally { if (session != null) commands.Wsl("system", "session", "terminate"); }
     }
@@ -270,7 +257,15 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
 
     static string ImageName(string reference) => reference.Split('@')[0].Split('/')[^1].Split(':')[0];
 
-    void Acquire(Session session, Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity)
+    static void PullRegistryImage(Commands commands, string reference)
+    {
+        // The CLI returns registry/TLS errors on stderr. The SDK can collapse
+        // the same pull failure into an uninformative COM exception.
+        try { commands.Wsl("image", "pull", "--quiet", reference); }
+        catch (InvalidOperationException error) { throw new ImagePreflightException(reference, error); }
+    }
+
+    void Acquire(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity)
     {
         var archive = manifest["imageArchive"];
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
@@ -279,6 +274,9 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         var bundled = archive?["references"]?.AsArray().Select(item => (string)item!).ToHashSet()
             ?? manifest["images"]!.AsObject().SelectMany(service => service.Value!.AsObject())
                 .Select(variant => (string)variant.Value!["reference"]!).ToHashSet();
+        foreach (var reference in selected)
+            if ((archive == null || !bundled.Contains(reference)) && !Regex.IsMatch(reference, "@sha256:[a-f0-9]{64}$"))
+                throw new InvalidDataException($"Registry image must be digest-pinned: {reference}");
         string cachePath = Path.Combine(State, "images.json");
         var cache = File.Exists(cachePath) ? JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject() : new JsonObject();
         string? ImageId(string reference)
@@ -312,7 +310,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
                 activity?.Invoke("Loading bundled container images");
                 var needed = selected.Where(reference => bundled.Contains(reference) && !verified.ContainsKey(reference));
                 Helper("images", System.Text.Json.JsonSerializer.Serialize(new { destination = filtered, references = needed }));
-                session.LoadImage(filtered);
+                commands.Wsl("image", "load", "--quiet", "--input", filtered);
             }
             finally { File.Delete(filtered); }
         }
@@ -323,7 +321,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             if (archive == null || !bundled.Contains(reference))
             {
                 activity?.Invoke($"Pulling {ImageName(reference)} image ({i + 1} of {selected.Length})");
-                session.PullImage(new PullImageOptions(reference));
+                PullRegistryImage(commands, reference);
             }
             verified[reference] = ImageId(reference) ?? throw new InvalidDataException($"Release image {reference} is missing.");
         }

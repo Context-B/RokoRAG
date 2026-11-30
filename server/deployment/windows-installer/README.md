@@ -9,7 +9,7 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 
 - The default build snapshots the current application and Native working trees,
   including Git-visible uncommitted changes. It runs the coordinated build,
-  publishes the images, signs the Native archive for signed builds, and packages
+  archives the locally built images, signs the Native archive for signed builds, and packages
   the two manifests produced by that invocation. It requires the coordinated
   build dependencies, including Docker and Go.
 - Use PowerShell 7.4 or newer. Install the .NET 10 SDK, uv, and WiX 6.0.2. Add
@@ -29,12 +29,24 @@ the configuration file. From the worktree root, rebuild with:
 .\server\build\build-windows-installer.ps1
 ```
 
-The default release build configuration uses the WSL loopback development
-registry. Set `ReleaseBuildConfig` to use another coordinated registry build
-configuration. To repackage a previously qualified release, explicitly pass
+The working-tree build writes two files to `server/build/dist`. Copy
+`RokoRAG-Setup.exe` and the matching `RokoRAG-images-<version>.tar` into
+the same folder on the target PC and launch the EXE. Leave the TAR there
+until Setup finishes. The installer verifies it against the release manifest
+and keeps a copy with the staged release for restarts and recovery.
+
+The TAR contains RokoRAG-built images and upstream images modified by the
+build. Setup pulls unmodified third-party images by digest from their upstream
+registries. The target needs access to those registries. The Docker Hub mirror
+on the build machine is optional.
+
+To repackage a previously qualified release, explicitly pass
 `-UsePreparedRelease` and set `NativeRelease` and `ApplicationRelease` to its
 extracted directories. Automation supplying both release paths directly also
 uses those prepared inputs.
+
+Published releases with digest-pinned registry references use the same
+installer and upgrade code. Those builds produce only the EXE.
 
 The builder verifies the Microsoft .NET installers against release metadata and
 their Authenticode signatures. Burn downloads the verified bytes when needed.
@@ -49,16 +61,23 @@ Open the bundle from File Explorer. Choose **Install** to set up the launcher,
 then **Launch** to start the wizard. A direct launch from the source tree does
 not have the release files the wizard needs.
 
-Bundles built against the local development registry need access to that
-registry at the address recorded in the release. The deployer verifies the
-bundled registry certificate and trusts it for that endpoint within the WSL
-session. Use a registry reachable by the evaluator's PC for customer builds.
-
 For local rebuilds on the machine being upgraded, set `"UpgradeInstalledRelease": true`
 and omit both explicit upgrade fields. The builder checks the active release's
-manifest hash and advances the patch version when the configured version is
-already installed. On a machine without an active release it uses the configured
-version for a first installation.
+manifest hash and builds a higher version for that upgrade.
+
+Each configuration-based build reserves a new numeric MSI product version before
+compilation. The configured version is a minimum. For example, successive builds
+after `0.2.25` use `0.2.26` and `0.2.27`, even with unchanged source. The
+bundle and both MSIs use that number. Failed builds consume their number.
+Explicit `-Version` builds reserve the requested number or fail if it has already
+been reached on that major/minor line.
+
+Reservations are kept under `%LOCALAPPDATA%\RokoRAG\installer-build-versions`,
+outside the checkout and `dist`. When multiple accounts or machines produce
+installers for the same release line, set `ROKORAG_INSTALLER_VERSION_STORE` to
+the same persistent shared directory on every builder. For the first build using
+reservations, set the configured version above any previously distributed build
+that is no longer present in the output folder.
 
 One newer installer can upgrade an older coordinated Windows installation
 directly across skipped versions. Setup verifies the installed and incoming

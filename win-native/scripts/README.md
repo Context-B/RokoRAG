@@ -4,6 +4,14 @@ Run `./scripts/build.ps1`, `./scripts/test.ps1`, and `./scripts/run.ps1` from th
 repository. Build and test are developer operations; customers install the compiled
 Native executable from the coordinated release bundle.
 
+Native DLLs keep CLR assembly version `2.0.0.0` across compatible builds.
+Build and test scripts stamp one UTC instant across the project graph. The
+Windows file version encodes year, month/day, hour/minute and second/millisecond
+as four numeric components. The informational version carries the semantic
+release, build timestamp and Git commit. Coordinated working-tree builds also
+include the Native source snapshot hash to identify uncommitted inputs. The
+deployment compatibility check uses the release portion before `+`.
+
 For a development instance, provision its machine keys **once from elevated
 PowerShell**, before running it under the intended account:
 

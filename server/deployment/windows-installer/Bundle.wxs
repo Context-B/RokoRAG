@@ -10,6 +10,7 @@
       <Payload SourceFile="$(var.Bootstrapper)\WixToolset.BootstrapperApplicationApi.dll" />
       <Payload SourceFile="$(var.Bootstrapper)\mbanative.dll" />
     </BootstrapperApplication>
+    <Variable Name="RokoSetupDllSha256" Type="string" Value="$(var.SetupDllSha256)" />
     <netfx:DotNetCoreSearch Id="DesktopSearch" Variable="DesktopRuntime" RuntimeType="desktop" Platform="x64" MajorVersion="10" />
     <netfx:DotNetCoreSearch Id="AspNetSearch" Variable="AspNetRuntime" RuntimeType="aspnet" Platform="x64" MajorVersion="10" />
     <Chain>

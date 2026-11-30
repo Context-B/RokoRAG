@@ -1,9 +1,22 @@
 <Project>
   <PropertyGroup>
-    <!-- Product version belongs to source, not the packaging timestamp. -->
+    <!-- Compatibility follows the source release. The build entry points pass one
+         UTC instant to every project, including the test and publish phases. -->
     <Version>2.0.0</Version>
-    <InformationalVersion>$(Version)</InformationalVersion>
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- CLR binding changes only when the Native API requires it. -->
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <NativeBuildUtc Condition="'$(NativeBuildUtc)' == ''">$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fff'))</NativeBuildUtc>
+    <_NativeBuildLabel>$([System.DateTime]::Parse('$(NativeBuildUtc)').ToString('yyyyMMdd-HHmmssfff'))</_NativeBuildLabel>
+    <NativeBuildKind Condition="'$(NativeBuildKind)' == ''">dev</NativeBuildKind>
+    <!-- Deployment compares the SemVer prefix before '+'. Keep build and
+         source metadata after it, including a snapshot ID for working-tree packages. -->
+    <_NativeSnapshotLabel Condition="'$(NativeSnapshotId)' != ''">.tree.$(NativeSnapshotId)</_NativeSnapshotLabel>
+    <InformationalVersion>$(Version)+$(NativeBuildKind)-$(_NativeBuildLabel)$(_NativeSnapshotLabel)</InformationalVersion>
+    <!-- Each Windows version component must fit in 16 bits. Group UTC month/day,
+         hour/minute and second/millisecond so numeric file versions sort by build time. -->
+    <_NativeNumericStamp>$([System.DateTime]::Parse('$(NativeBuildUtc)').ToString('yyyy.Mdd.Hmm.sfff'))</_NativeNumericStamp>
+    <FileVersion>$([System.Version]::Parse('$(_NativeNumericStamp)').ToString())</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>true</IncludeSourceRevisionInInformationalVersion>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

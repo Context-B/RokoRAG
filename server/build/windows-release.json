@@ -3,6 +3,5 @@
   "nativeRevision": "HEAD",
   "imageRepositoryPrefix": null,
   "bundleImages": false,
-  "dockerCommand": ["docker"],
-  "localRegistry": {"windowsWslLoopback": true}
+  "dockerCommand": ["docker"]
 }

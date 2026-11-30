@@ -27,8 +27,9 @@ function Install-NativePayload([string]$BundleRoot, [string]$Destination) {
             }
             New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
             Copy-Item -LiteralPath $source -Destination $target
-            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $file.Value) {
-                throw "Native payload checksum mismatch: $($file.Name)"
+            $actual = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+            if ($actual -ne $file.Value) {
+                throw "Native payload checksum mismatch: $($file.Name). Source: $source. Expected SHA-256 $($file.Value); copied SHA-256 $actual."
             }
         }
         if (Test-Path -LiteralPath $Destination) { Move-Item -LiteralPath $Destination -Destination $backup }

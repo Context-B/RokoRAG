@@ -19,7 +19,8 @@ $repositoryRoot = Split-Path -Parent $PSScriptRoot
 # Run from the repository so dotnet uses its global.json SDK selection.
 Push-Location $repositoryRoot
 try {
-    & dotnet build (Join-Path $repositoryRoot 'RokoRAG.WinAgent.slnx') --configuration $Configuration
+    $stamp = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)
+    & dotnet build (Join-Path $repositoryRoot 'RokoRAG.WinAgent.slnx') --configuration $Configuration "-p:NativeBuildUtc=$stamp"
     $buildExitCode = $LASTEXITCODE
 }
 finally {

@@ -66,7 +66,7 @@ internal static class SetupInstallation
     internal static string? NativeServiceAccount => (string?)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent", "ObjectName", null);
 
     internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount);
-    internal sealed record Status(string Stage, string? Error = null, string? Activity = null);
+    internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null);
     internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
         string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
 
@@ -177,12 +177,15 @@ internal static class SetupInstallation
 
     internal static bool WslReady()
     {
+        // The inbox wsl.exe can prompt to update instead of reporting a version.
+        // Without the Containers CLI we already know the WSL package needs attention.
+        if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe")))
+            return false;
         string report;
         try { report = Commands.Run(Path.Combine(Environment.SystemDirectory, "wsl.exe"), ["--version"]).Replace("\0", "").TrimStart('\uFEFF'); }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
         var version = System.Text.RegularExpressions.Regex.Match(report, @"\d+\.\d+\.\d+(?:\.\d+)?").Value;
         return Version.TryParse(version, out var current) && current >= WslMinimum()
-            && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe"))
             && Microsoft.WSL.Containers.WslcService.GetMissingComponents().Count == 0;
     }
 
@@ -314,7 +317,8 @@ internal static class SetupInstallation
         Environment.SetEnvironmentVariable("PATH", wslDirectory + ";" + Environment.GetEnvironmentVariable("PATH"));
         string stage = "starting";
         string? activity = null;
-        void Set(string value, string? error = null) => Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity)));
+        void Set(string value, string? error = null, string? imagePullDetails = null) =>
+            Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity, imagePullDetails)));
         Set(stage);
         try
         {
@@ -355,6 +359,11 @@ internal static class SetupInstallation
         }
         catch (Exception error)
         {
+            if (error is ImagePreflightException pull)
+            {
+                Set("failed", $"Setup stopped at {activity ?? stage}. {pull.Message}", $"{pull.Reference}\n{pull.InnerException?.Message}");
+                return 1;
+            }
             var message = stage is "pairing" or "administrator" ? "Check the supplied settings and retry from Windows Setup."
                 : error is System.Net.Http.HttpRequestException ? "Check address resolution and Windows certificate trust, then retry."
                 : "Check Windows prerequisites, network connectivity, and the selected storage drive, then retry.";

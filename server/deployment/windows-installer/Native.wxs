@@ -4,10 +4,15 @@
     <MajorUpgrade DowngradeErrorMessage="A newer RokoRAG Native setup is installed." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="NativeVendor" Name="RokoRAG"><Directory Id="MachineSetup" Name="Setup" /></Directory>
+      <Directory Id="NativeVendor" Name="RokoRAG">
+        <Directory Id="MachineSetup" Name="Setup">
+          <!-- Re-signing can change a DLL's checksum without changing its file version. -->
+          <Directory Id="MachineBuild" Name="$(var.SetupBuild)" />
+        </Directory>
+      </Directory>
     </StandardDirectory>
     <Feature Id="Machine">
-      <Files Directory="MachineSetup" Include="$(var.Stage)\**" />
+      <Files Directory="MachineBuild" Include="$(var.Stage)\**" />
     </Feature>
   </Package>
 </Wix>

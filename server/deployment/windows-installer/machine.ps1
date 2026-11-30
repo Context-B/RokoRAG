@@ -85,22 +85,40 @@ function Install-NativeForSetup($Request) {
 }
 
 function Update-WslForSetup {
-    $restart = $false
-    foreach ($featureName in 'Microsoft-Windows-Subsystem-Linux','VirtualMachinePlatform') {
-        $feature = Get-WindowsOptionalFeature -Online -FeatureName $featureName
-        if ($feature.State -eq 'EnablePending') { $restart = $true }
-        elseif ($feature.State -ne 'Enabled') {
-            $result = Enable-WindowsOptionalFeature -Online -FeatureName $featureName -All -NoRestart
-            if ($result.RestartNeeded) { $restart = $true }
+    # Older wizard builds expect exactly one reply. Stream stages only on request.
+    function Report-Stage([string]$Message) {
+        if ($request.reportProgress) {
+            $writer.WriteLine((@{progress=$Message} | ConvertTo-Json -Compress))
         }
     }
-    if ($restart) { return @{ restart=$true } }
-    $reported = ((& (Join-Path $env:SystemRoot 'System32\wsl.exe') --version 2>$null) -join "`n").Replace("`0", '')
-    $installed = [regex]::Match($reported, '\d+\.\d+\.\d+(?:\.\d+)?').Value
-    if ($installed -and [version]$installed -ge [version]'3.0.5' -and (Test-Path (Join-Path $env:ProgramFiles 'WSL\wslc.exe'))) {
-        return @{ restart=$false }
+    $pendingFeatures = @()
+    foreach ($featureName in 'Microsoft-Windows-Subsystem-Linux','VirtualMachinePlatform') {
+        Report-Stage "Checking Windows feature $featureName"
+        $feature = Get-WindowsOptionalFeature -Online -FeatureName $featureName
+        if ($feature.State -eq 'EnablePending') { $pendingFeatures += $featureName }
+        elseif ($feature.State -ne 'Enabled') {
+            Report-Stage "Enabling Windows feature $featureName"
+            $result = Enable-WindowsOptionalFeature -Online -FeatureName $featureName -All -NoRestart
+            if ($result.RestartNeeded) { $pendingFeatures += $featureName }
+        }
+    }
+    if ($pendingFeatures.Count) {
+        return @{ restart=$true; reason="Windows must restart to finish enabling $($pendingFeatures -join ' and '). Setup will check the WSL version after sign-in." }
+    }
+    if (Test-Path (Join-Path $env:ProgramFiles 'WSL\wslc.exe')) {
+        # Legacy WSL can emit an update prompt on stderr. In Windows PowerShell
+        # that can terminate the version probe before the verified MSI fallback.
+        $reported = ''
+        Report-Stage 'Checking the installed WSL version'
+        try {
+            $output = & (Join-Path $env:SystemRoot 'System32\wsl.exe') --version 2>$null
+            if ($LASTEXITCODE -eq 0) { $reported = ($output -join "`n").Replace("`0", '') }
+        } catch [System.Management.Automation.RemoteException] { }
+        $installed = [regex]::Match($reported, '\d+\.\d+\.\d+(?:\.\d+)?').Value
+        if ($installed -and [version]$installed -ge [version]'3.0.5') { return @{ restart=$false } }
     }
     # Fetch only the stable x64 MSI from Microsoft's official WSL release channel.
+    Report-Stage 'Looking up the Microsoft WSL release'
     $release = Invoke-RestMethod 'https://api.github.com/repos/microsoft/WSL/releases/latest' -TimeoutSec 30
     $assets = @($release.assets | Where-Object { $_.name -match '^wsl\.\d+\.\d+\.\d+\.\d+\.x64\.msi$' })
     if ($release.prerelease -or $assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Microsoft WSL did not publish a verifiable x64 installer.' }
@@ -110,15 +128,24 @@ function Update-WslForSetup {
     New-Item -ItemType Directory -Path $directory | Out-Null
     $file = Join-Path $directory 'wsl.msi'
     try {
+        Report-Stage "Downloading $($asset.name)"
+        # Windows PowerShell 5.1 otherwise renders transfer progress in a hidden console.
+        $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $file -UseBasicParsing -TimeoutSec 900
+        Report-Stage 'Verifying the WSL installer signature and checksum'
         $signature = Get-AuthenticodeSignature -LiteralPath $file
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $asset.digest.Substring(7) -or
             $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)(?:CN|O)=Microsoft Corporation(,|$)') {
             throw 'The WSL installer did not pass Microsoft signature and checksum verification.'
         }
-        $result = Start-Process (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"' + $file + '"'),'/quiet','/norestart') -Wait -PassThru -WindowStyle Hidden
+        Report-Stage 'Running the Microsoft WSL installer'
+        # Start-Process -Wait also waits for descendants. A service started by
+        # the package can outlive setup; the MSI client's exit code is the result.
+        $result = Start-Process (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"' + $file + '"'),'/quiet','/norestart') -PassThru -WindowStyle Hidden
+        $result.WaitForExit()
         if ($result.ExitCode -notin 0,3010,1641) { throw "Windows could not install WSL (status $($result.ExitCode))." }
-        return @{ restart=($result.ExitCode -ne 0) }
+        if ($result.ExitCode -eq 0) { return @{ restart=$false } }
+        return @{ restart=$true; reason="The Microsoft WSL installer reported that Windows needs to restart (exit code $($result.ExitCode))." }
     } finally {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
         Remove-Item -LiteralPath $directory -Force

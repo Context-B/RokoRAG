@@ -96,12 +96,13 @@ internal static class UpgradeCoordinator
         var (installation, storage) = Storage();
         CheckSpace(installation.State, storage);
         previous.Verify();
+        progress.Report("Staging and verifying the incoming release files…");
         incoming.Stage();
         var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
         if (identity?["pending"] != null || !Guid.TryParse((string?)identity?["controller_id"], out var controller))
             throw new InvalidDataException("Verify the installed Native pairing before updating.");
-        progress.Report(offline ? "Checking the signed release and downloading its images…" :
-            "Checking the signed release and downloading its images. The current release is still running.");
+        progress.Report(offline ? "Preparing the release images…" :
+            "Preparing the release images. The current release is still running.");
         string originalProfile = File.ReadAllText(SetupInstallation.ProfilePath);
         string candidateProfile;
         using (offline ? MaintenanceStop.StartLock() : null)

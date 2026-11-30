@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -18,12 +21,14 @@ internal sealed class Bootstrapper : BootstrapperApplication
     MaintenanceWindow window = null!;
     LaunchAction action;
     bool registered, ownsStop, finished, operationStarted, showingResult;
+    bool desktopRuntimeReady, aspNetRuntimeReady;
     FileStream? maintenanceLock, startupLock;
     SetupWindowSession? windowSession;
     TaskCompletionSource<bool>? decision;
     int result;
     string? lockFailure;
     string? updateMode;
+    string? bundleDiagnostic;
 
     static int Main(string[] args)
     {
@@ -50,9 +55,24 @@ internal sealed class Bootstrapper : BootstrapperApplication
     protected override void Run()
     {
         Application.EnableVisualStyles();
+        // The deployment can start from the Start menu after a reboot. Keep
+        // the media location per version so another bundle cannot redirect it.
+        if (!Related && engine.ContainsVariable("WixBundleOriginalSource"))
+        {
+            var source = engine.GetVariableString("WixBundleOriginalSource");
+            var version = engine.GetVariableVersion("WixBundleVersion");
+            var folder = Path.GetDirectoryName(source);
+            if (folder != null && File.Exists(source))
+            {
+                using var media = Registry.CurrentUser.CreateSubKey(@"Software\Context B\RokoRAG\ImageMedia");
+                if (media.GetValue(version) == null || File.Exists(Path.Combine(folder, $"RokoRAG-images-{version}.tar")))
+                    media.SetValue(version, folder);
+            }
+        }
         if (Interactive)
         {
             windowSession = new SetupWindowSession(control: false);
+            RecordBundleLaunch(windowSession.OwnsWindow);
             if (!windowSession.OwnsWindow)
             {
                 windowSession.ActivateWhenReady(returnToControl: false);
@@ -83,6 +103,13 @@ internal sealed class Bootstrapper : BootstrapperApplication
 
     protected override void OnDetectBegin(DetectBeginEventArgs args) => registered = args.RegistrationType == RegistrationType.Full;
 
+    protected override void OnDetectPackageComplete(DetectPackageCompleteEventArgs args)
+    {
+        bool present = args.State is PackageState.Present or PackageState.Superseded;
+        if (args.PackageId == "Desktop") desktopRuntimeReady = present;
+        if (args.PackageId == "AspNet") aspNetRuntimeReady = present;
+    }
+
     protected override void OnDetectComplete(DetectCompleteEventArgs args) => Post(() =>
     {
         if (args.Status < 0) { Finish(args.Status, "Windows could not check the installed RokoRAG packages."); return; }
@@ -93,6 +120,12 @@ internal sealed class Bootstrapper : BootstrapperApplication
         }
         if (Interactive && !Related && registered && action is LaunchAction.Install or LaunchAction.Modify)
         {
+            if (!desktopRuntimeReady || !aspNetRuntimeReady)
+            {
+                window.SetWizardActions("Setup needs to install or update the Microsoft .NET runtimes before opening the wizard.",
+                    ("Cancel", () => Finish(1602)), ("Install prerequisites", () => Begin(LaunchAction.Install)));
+                return;
+            }
             window.SetWizardActions("Choose how to maintain RokoRAG.", ("Cancel", () => Finish(1602)),
                 ("Open Setup", () => { try { LaunchWizard(handoff: false); Finish(0); } catch (Exception error) { Finish(1603, error.Message); } }),
                 ("Repair", () => Begin(LaunchAction.Repair)), ("Uninstall", () => Begin(LaunchAction.Uninstall)));
@@ -295,6 +328,39 @@ internal sealed class Bootstrapper : BootstrapperApplication
         catch (Exception error) { Finish(1603, error.Message); }
     });
 
+    void RecordBundleLaunch(bool ownsWindow)
+    {
+        if (Related) return;
+        try
+        {
+            string? path = engine.ContainsVariable("WixBundleOriginalSource") ? engine.GetVariableString("WixBundleOriginalSource") : null;
+            string? hash = null;
+            try
+            {
+                if (path != null && File.Exists(path))
+                {
+                    using var file = File.OpenRead(path);
+                    using var sha = SHA256.Create();
+                    hash = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "");
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { engine.Log(LogLevel.Standard, "Could not fingerprint the original bundle source: " + error.Message); }
+            bundleDiagnostic = new JavaScriptSerializer().Serialize(new {
+                LaunchUtc = DateTime.UtcNow.ToString("O"), OriginalSource = path, OriginalSourceSha256 = hash,
+                BundleVersion = engine.GetVariableVersion("WixBundleVersion"),
+                ProviderKey = engine.GetVariableString("WixBundleProviderKey"),
+                PackagedSetupDllSha256 = engine.GetVariableString("RokoSetupDllSha256"),
+                ActivatedExistingWindow = !ownsWindow
+            });
+            // A second bundle may only activate an existing wizard. Keep that launch
+            // distinct from the bundle which actually created the wizard process.
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Context B\RokoRAG\Diagnostics");
+            key.SetValue("LastBundleLaunch", bundleDiagnostic);
+        }
+        catch (Exception error) { engine.Log(LogLevel.Standard, "Bundle diagnostics unavailable: " + error.Message); }
+    }
+
     void LaunchWizard(bool handoff)
     {
         var bounds = window.WindowState == FormWindowState.Minimized ? window.RestoreBounds : window.Bounds;
@@ -302,6 +368,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
         if (updateMode != null) arguments += " --review-" + updateMode;
         if (window.ReturnToControl) arguments += " --from-control";
         var launch = new ProcessStartInfo(MaintenanceStop.Launcher, arguments) { UseShellExecute = false };
+        launch.EnvironmentVariables["ROKORAG_SETUP_BUNDLE_DIAGNOSTIC"] = bundleDiagnostic;
         launch.EnvironmentVariables[SetupWindowPlacement.Variable] = SetupWindowPlacement.Encode(bounds.X, bounds.Y, bounds.Width, bounds.Height);
         window.Hide();
         windowSession?.Dispose();

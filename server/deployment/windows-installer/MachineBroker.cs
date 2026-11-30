@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -17,13 +18,14 @@ internal sealed class MachineBroker : IDisposable
     static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint process);
 
     readonly NamedPipeServerStream pipe;
-    readonly StreamWriter writer;
     readonly StreamReader reader;
 
     public MachineBroker()
     {
-        var script = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG", "Setup", "machine.ps1");
-        if (!File.Exists(script)) throw new InvalidOperationException("Run the RokoRAG Setup bundle to install its Windows setup components.");
+        // Match the loaded wizard to its own MSI payload even after same-release rebuilds.
+        var build = typeof(MachineBroker).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version;
+        var script = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG", "Setup", build, "machine.ps1");
+        if (!File.Exists(script)) throw new InvalidOperationException($"The machine components for wizard build {build} are missing. Repair this RokoRAG Setup bundle.");
         string name = $"RokoRAG.Setup.{Guid.NewGuid():N}";
         var security = new PipeSecurity();
         security.SetAccessRuleProtection(true, false);
@@ -38,23 +40,66 @@ internal sealed class MachineBroker : IDisposable
             var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
-                Arguments = $"-NoProfile -NonInteractive -File \"{script}\" -Pipe {name} -ClientProcess {Environment.ProcessId}"
+                // The helper is installed locally by MSI. Scope the policy to this invocation
+                // so Windows client defaults work and administrator-enforced Group Policy wins.
+                Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{script}\" -Pipe {name} -ClientProcess {Environment.ProcessId}"
             };
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Windows could not start the elevated setup process.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            pipe.WaitForConnectionAsync(timeout.Token).GetAwaiter().GetResult();
+            try
+            {
+                pipe.WaitForConnectionAsync(timeout.Token).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
+            {
+                if (process.HasExited)
+                    throw new InvalidOperationException($"The administrator PowerShell helper exited with code {process.ExitCode} before connecting to RokoRAG Setup.", error);
+                throw new TimeoutException("RokoRAG Setup waited 30 seconds for the administrator PowerShell helper to connect. The helper was still running when the wait expired.", error);
+            }
             if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint client) || client != process.Id)
                 throw new UnauthorizedAccessException("Windows setup could not authenticate its elevated helper.");
             reader = new StreamReader(pipe);
-            writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
         }
         catch { pipe.Dispose(); throw; }
     }
 
-    public JsonNode Run(object command)
+    public JsonNode Run(object command, Action<string>? reportProgress = null)
     {
-        writer.WriteLine(JsonSerializer.Serialize(command));
-        var response = JsonNode.Parse(reader.ReadLine() ?? throw new IOException("The elevated setup process ended. Retry to continue."));
+        // Connecting precedes helper initialization. Bound delivery as well as
+        // the reply in case the connected helper never starts reading commands.
+        var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command) + "\n");
+        using (var delivery = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            try { pipe.WriteAsync(request.AsMemory(), delivery.Token).AsTask().GetAwaiter().GetResult(); }
+            catch (OperationCanceledException error) when (delivery.IsCancellationRequested)
+            {
+                throw new TimeoutException("The connected administrator helper did not accept the setup request within 30 seconds.", error);
+            }
+        }
+        // The WSL download allows 15 minutes. Allow another five for Windows
+        // servicing latency, and start a fresh deadline for each reported stage.
+        return ReadReply(reader, reportProgress, reportProgress == null ? null : TimeSpan.FromMinutes(20));
+    }
+
+    static JsonNode ReadReply(StreamReader reader, Action<string>? reportProgress, TimeSpan? stageTimeout)
+    {
+        JsonNode? response;
+        while (true)
+        {
+            using var timeout = stageTimeout.HasValue ? new CancellationTokenSource(stageTimeout.Value) : null;
+            string? line;
+            try
+            {
+                line = timeout == null ? reader.ReadLine() : reader.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException error) when (timeout?.IsCancellationRequested == true)
+            {
+                throw new TimeoutException($"The administrator helper sent no progress or result for {stageTimeout!.Value.TotalMinutes:g} minutes. Windows servicing may still be running.", error);
+            }
+            response = JsonNode.Parse(line ?? throw new IOException("The elevated setup process ended. Retry to continue."));
+            if (response?["progress"] is not JsonValue progress) break;
+            reportProgress?.Invoke(progress.GetValue<string>());
+        }
         if ((bool?)response?["ok"] != true)
             throw new InvalidOperationException((string?)response?["message"] ?? "Windows setup could not complete the requested operation.");
         return response!["result"]!;
@@ -62,7 +107,6 @@ internal sealed class MachineBroker : IDisposable
 
     public void Dispose()
     {
-        writer.Dispose();
         reader.Dispose();
         pipe.Dispose();
     }

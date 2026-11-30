@@ -16,5 +16,6 @@
     <Compile Include="../windows-installer/SetupWindowPlacement.cs" Link="SetupWindowPlacement.cs" />
     <Compile Include="../windows-installer/SetupWindowSession.cs" Link="SetupWindowSession.cs" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
 </Project>
