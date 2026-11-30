@@ -12,7 +12,7 @@
         type="button"
         aria-label="Show folders beneath {{ folder.display_name }}"
         title="Show subfolders"
-        hx-get="/admin/folders/tree?source_id={{ source_id | urlencode }}&parent={{ folder.relative_path | urlencode }}"
+        hx-get="{{ tree_url or '/admin/folders/tree' }}?source_id={{ source_id | urlencode }}&parent={{ folder.relative_path | urlencode }}"
         hx-target="#folder-tree-{{ folder.node_id }}"
         hx-swap="innerHTML"
         class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-slate-900">›</button>

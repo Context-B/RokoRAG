@@ -22,7 +22,7 @@ ENV TIKTOKEN_CACHE_DIR=/opt/rokorag-tokenizers
 ARG PYDEVD_PYCHARM_VERSION=262.8665.186
 COPY pyproject.toml uv.lock ./
 RUN pip install --no-cache-dir uv==0.8.17 \
-    && uv sync --frozen --no-dev --no-install-project \
+    && uv sync --frozen --no-dev --group backup-host --no-install-project \
     && uv pip install --python .venv/bin/python "pydevd-pycharm==${PYDEVD_PYCHARM_VERSION}"
 
 COPY console ./console
@@ -30,6 +30,7 @@ COPY app ./app
 COPY --from=console-styles /build/console/static/tailwind.css ./console/static/tailwind.css
 RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 COPY shared ./shared
+COPY scripts/deployment/backup_store.py scripts/deployment/export_storage.py scripts/deployment/backup_package.py scripts/deployment/tde_seal.py ./scripts/deployment/
 COPY rokorag ./rokorag
 COPY rokorag.local.toml ./rokorag.local.toml
 COPY scripts/pycharm_debug.py ./scripts/pycharm_debug.py

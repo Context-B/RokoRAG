@@ -12,7 +12,7 @@ using Microsoft.Win32.SafeHandles;
 namespace RokoRAG.Agent.Storage;
 
 /// <summary>Read-only, source-scoped access. Handles deny rename/delete while a path is used.</summary>
-public sealed class StorageFileAccess(IStorageSourceManager manager)
+public sealed partial class StorageFileAccess(IStorageSourceManager manager)
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> gates = new();
 
@@ -183,6 +183,13 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
                 object result;
                 if (operation == "inspect")
                     result = new { generation, identity = target.Identity, relativePath = target.RelativePath };
+                else if (operation is "resolve-export" or "probe-export")
+                {
+                    if (operation == "probe-export") ProbeExport(target.Path);
+                    result = new { generation, identity = target.Identity, relativePath = target.RelativePath,
+                        windowsPath = target.CanonicalPath, directoryKey = target.DirectoryKey,
+                        comparisonPath = target.ComparisonPath() };
+                }
                 else if (operation is "children" or "folders")
                 {
                     var entries = new List<object>();
@@ -302,6 +309,18 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
         private readonly List<SafeFileHandle> handles = [];
         public string Path { get; private set; } = "";
         public string RelativePath { get; private set; } = "";
+        public string CanonicalPath { get; private set; } = "";
+        // Directory timestamps change when exports are published. Only volume and file ID identify it.
+        public string DirectoryKey => info.FileIndexHigh == 0 && info.FileIndexLow == 0
+            ? throw new IOException("Windows could not verify the directory identity.")
+            : $"{info.VolumeSerialNumber:x8}:{info.FileIndexHigh:x8}{info.FileIndexLow:x8}";
+        public string ComparisonPath()
+        {
+            // A volume GUID unifies local drive letters, including substituted drives.
+            // SMB does not supply volume GUID names; retain the resolved UNC namespace.
+            if (CanonicalPath.StartsWith(@"\\", StringComparison.Ordinal)) return CanonicalPath;
+            return FinalPath(handles[^1], 1);
+        }
         private Info info;
         public string Identity => $"{info.VolumeSerialNumber:x8}:{info.FileIndexHigh:x8}{info.FileIndexLow:x8}:{ModifiedNs}:{Size}";
         public bool IsDirectory => (info.FileAttributes & 16) != 0;
@@ -340,6 +359,9 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
                     result.Lock(current);
                 }
                 string canonical = FinalPath(result.handles[^1]);
+                result.CanonicalPath = canonical.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)
+                    ? @"\\" + canonical[8..] : canonical.StartsWith(@"\\?\", StringComparison.Ordinal)
+                    ? canonical[4..] : canonical;
                 if (!canonical.TrimEnd('\\').Equals(canonicalRoot, StringComparison.OrdinalIgnoreCase) &&
                     !canonical.StartsWith(canonicalRoot + "\\", StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Path resolves outside the source.");
@@ -358,7 +380,7 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
             if (!GetFileInformationByHandle(handle, out Info entry)) throw new Win32Exception();
             if ((entry.FileAttributes & 1024) != 0) throw new IOException("Reparse points are not supported in watched paths.");
         }
-        public static SafeFileHandle OpenHandle(string path, uint access, uint share)
+        public static string ExtendedPath(string path)
         {
             // P/Invoke does not receive System.IO's automatic extended-path handling.
             // Preserve long local and UNC paths when opening metadata and content handles.
@@ -368,7 +390,11 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
                 path = path.StartsWith(@"\\", StringComparison.Ordinal)
                     ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
             }
-            SafeFileHandle handle = CreateFileW(path, access, share, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            return path;
+        }
+        public static SafeFileHandle OpenHandle(string path, uint access, uint share)
+        {
+            SafeFileHandle handle = CreateFileW(ExtendedPath(path), access, share, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
             if (handle.IsInvalid)
             {
                 int error = Marshal.GetLastPInvokeError();
@@ -378,10 +404,10 @@ public sealed class StorageFileAccess(IStorageSourceManager manager)
             }
             return handle;
         }
-        private static string FinalPath(SafeFileHandle handle)
+        private static string FinalPath(SafeFileHandle handle, uint volumeFormat = 0)
         {
             var buffer = new StringBuilder(32768);
-            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, volumeFormat);
             if (length == 0 || length >= buffer.Capacity) throw new IOException("Cannot resolve the source identity.");
             return buffer.ToString();
         }

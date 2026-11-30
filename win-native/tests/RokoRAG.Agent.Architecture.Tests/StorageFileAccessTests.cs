@@ -9,6 +9,77 @@ namespace RokoRAG.Agent.Architecture.Tests;
 
 public sealed class StorageFileAccessTests
 {
+    // Exercise actual Windows sharing, probe cleanup, checksum failure and recovery after a lost acknowledgement.
+    [Fact]
+    public async Task BackupDeliveryPublishesOnlyOneVerifiedPackage()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory("rokorag-export-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root.FullName, "Docs"));
+            var backups = Directory.CreateDirectory(Path.Combine(root.FullName, "Backups"));
+            var repository = new InMemoryStorageSourceRepository(Guid.NewGuid());
+            await repository.InitializeAsync(default);
+            var manager = new StorageSourceManager(repository, new WindowsStorageBindingService(), NullLogger<StorageSourceManager>.Instance);
+            var source = (await manager.CreateAsync(new CreateStorageSource("Data", StorageProviderKind.LocalNtfs,
+                StorageLocatorKind.LocalPath, root.FullName, StorageAuthenticationMode.ServiceContext, null, 0), default)).Source;
+            await manager.ActivateAsync(source.SourceId, source.Revision, default);
+            var access = new StorageFileAccess(manager);
+            for (int retry = 0; retry < 100 && (await manager.FindAsync(source.SourceId, default))!.Source.Lifecycle != StorageSourceLifecycle.Active; retry++)
+                await Task.Delay(10);
+            var probe = JsonSerializer.SerializeToElement(await access.ExecuteAsync(source.SourceId, "probe-export", "Backups", null, null, default));
+            Assert.Equal(backups.FullName, probe.GetProperty("windowsPath").GetString(), ignoreCase: true);
+            Assert.Empty(backups.EnumerateFileSystemInfos());
+            // Listing still succeeds when the Windows identity lacks file creation rights.
+            var original = backups.GetAccessControl();
+            var restricted = backups.GetAccessControl();
+            using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+            restricted.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user.User!,
+                System.Security.AccessControl.FileSystemRights.CreateFiles, System.Security.AccessControl.AccessControlType.Deny));
+            try
+            {
+                backups.SetAccessControl(restricted);
+                await access.ExecuteAsync(source.SourceId, "folders", "Backups", null, null, default);
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                    access.ExecuteAsync(source.SourceId, "probe-export", "Backups", null, null, default));
+            }
+            finally
+            {
+                restricted.SetSecurityDescriptorBinaryForm(original.GetSecurityDescriptorBinaryForm(),
+                    System.Security.AccessControl.AccessControlSections.Access);
+                backups.SetAccessControl(restricted);
+            }
+            string key = probe.GetProperty("directoryKey").GetString()!;
+            var alias = (await manager.CreateAsync(new CreateStorageSource("Backup alias", StorageProviderKind.LocalNtfs,
+                StorageLocatorKind.LocalPath, backups.FullName, StorageAuthenticationMode.ServiceContext, null,
+                (await repository.GetSnapshotAsync(default)).ConfigurationRevision), default)).Source;
+            await manager.ActivateAsync(alias.SourceId, alias.Revision, default);
+            for (int retry = 0; retry < 100 && (await manager.FindAsync(alias.SourceId, default))!.Source.Lifecycle != StorageSourceLifecycle.Active; retry++)
+                await Task.Delay(10);
+            var viaAlias = JsonSerializer.SerializeToElement(await access.ExecuteAsync(alias.SourceId, "resolve-export", ".", null, null, default));
+            Assert.Equal(key, viaAlias.GetProperty("directoryKey").GetString());
+            Assert.Equal(probe.GetProperty("comparisonPath").GetString(), viaAlias.GetProperty("comparisonPath").GetString());
+            string name = $"backup-{Guid.NewGuid():D}-20260102T120000Z-{Guid.NewGuid():N}.tar.age";
+            byte[] bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(512);
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            Task<bool> Deliver(byte[] content, ExportRetention? policy = null) =>
+                access.PublishExportAsync(source.SourceId, "Backups", key, name, bytes.Length, hash, new MemoryStream(content), default, policy);
+            // An impossible reserve models a full destination without consuming the test host's disk.
+            await Assert.ThrowsAsync<IOException>(() => Deliver(bytes, new("manual", 1, double.MaxValue, 1, false)));
+            await Assert.ThrowsAsync<IOException>(() => Deliver(bytes[..128]));
+            Assert.Empty(backups.EnumerateFileSystemInfos());
+            Assert.True(await Deliver(bytes));
+            Assert.True(await Deliver(bytes));
+            Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(backups.GetFiles()).FullName));
+            File.WriteAllText(Path.Combine(root.FullName, "Docs", "indexed.txt"), "indexed");
+            var scanned = new List<string>();
+            await foreach (var entry in access.ScanFilesAsync(source.SourceId, "Docs", [], null, default))
+                scanned.Add(entry.RelativePath);
+            Assert.Equal(["Docs/indexed.txt"], scanned);
+        }
+        finally { root.Delete(recursive: true); }
+    }
     // Rejects ambiguous and escaping paths.
     [Theory]
     [InlineData("../outside")]

@@ -1,4 +1,6 @@
 using System.Security.AccessControl;
+using System.Diagnostics;
+using Process = System.Diagnostics.Process;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -54,13 +56,15 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         return Helper("reconcile-claude-signin") == "ready";
     }
 
+    internal JsonObject Plan() => JsonNode.Parse(Helper("plan"))!.AsObject();
+
     public void Execute(bool apply, InstallInputs? inputs = null, Action<string>? progress = null, EventWaitHandle? stop = null,
         EventWaitHandle? publish = null, int? maintenancePort = null, Action<string>? activity = null)
     {
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         if ((string?)manifest["platform"] != "linux/amd64" || (string?)manifest["artifact"] != "docker")
             throw new InvalidDataException("Select an extracted linux-amd64 RokoRAG application release.");
-        var plan = JsonNode.Parse(Helper("plan"))!.AsObject();
+        var plan = Plan();
         Runtime.Validate(plan);
         var origin = new UriBuilder("https", (string)profile.Document["ingress"]!["hostname"]!, profile.HttpsPort).Uri;
         Console.WriteLine($"{profile.Name}: {plan["services"]!.AsObject().Count} services, Console at {origin}.");
@@ -143,20 +147,43 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         }
         try
         {
-            if (!prepared["services"]!.AsObject().ContainsKey("mcp-claude") || stopping.WaitOne(0)) stopping.WaitOne();
-            else
+            Process? exportWorker = null;
+            try
             {
                 bool failed = false;
-                do
+                while (!stopping.WaitOne(0))
                 {
-                    try { ReconcileClaudeSignIn(); failed = false; }
+                    if (exportWorker == null || exportWorker.HasExited)
+                    {
+                        exportWorker?.Dispose();
+                        var worker = new ProcessStartInfo(Python) { WorkingDirectory = source,
+                            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
+                        foreach (var arg in new[] { "-m", "scripts.deployment.windows_plan", "backup-worker",
+                            profilePath, release, stateBase }) worker.ArgumentList.Add(arg);
+                        exportWorker = Process.Start(worker);
+                    }
+                    try
+                    {
+                        if (prepared["services"]!.AsObject().ContainsKey("mcp-claude")) ReconcileClaudeSignIn();
+                        failed = false;
+                    }
                     catch (InvalidOperationException error)
                     {
                         if (!failed && inputs == null) Console.Error.WriteLine(error.Message);
                         failed = true;
                     }
                     // Let Native acknowledge new Cloudflare settings without a redeploy.
-                } while (!stopping.WaitOne(TimeSpan.FromSeconds(30)));
+                    if (stopping.WaitOne(TimeSpan.FromSeconds(30))) break;
+                }
+            }
+            finally
+            {
+                if (exportWorker is { HasExited: false })
+                {
+                    exportWorker.Kill(entireProcessTree: true);
+                    exportWorker.WaitForExit();
+                }
+                exportWorker?.Dispose();
             }
             if (stop != null)
             {
@@ -171,7 +198,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
 
     internal void CheckUpgradeImages(IProgress<string> progress, bool offline)
     {
-        var plan = JsonNode.Parse(Helper("plan"))!.AsObject();
+        var plan = Plan();
         Runtime.Validate(plan);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         VerifyReleaseFiles(release, manifest);

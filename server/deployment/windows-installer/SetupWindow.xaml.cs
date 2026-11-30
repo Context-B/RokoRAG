@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.ComponentModel;
 using System.IO;
 using System.Net.Mail;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text.Json;
@@ -30,7 +29,8 @@ public partial class SetupWindow : Window
     string account = SetupInstallation.NativeServiceAccount ?? SetupInstallation.Account;
     string address = "";
     int port;
-    SetupInstallation.Resources draftResources = new(8192, null, "", "");
+    SetupInstallation.Resources draftResources = null!;
+    InstallationSpace diskSpace = null!;
     string administrator = "", email = "";
     string? nativeSecret, administratorSecret;
     bool atSignIn, createLocalAccount, busy;
@@ -207,7 +207,9 @@ public partial class SetupWindow : Window
     {
         if (!File.Exists(SetupInstallation.ProfilePath))
         {
-            draftResources = draftResources with { Memory = Math.Min(draftResources.Memory, SetupInstallation.SystemMemoryLimitMiB()) };
+            var host = WindowsHost.Read();
+            draftResources = new(host.DefaultMemoryMiB, host.DefaultCpus, "", "",
+                Parsing: host.DefaultConcurrency, Embedding: host.DefaultConcurrency);
             return;
         }
         var saved = JsonNode.Parse(File.ReadAllText(SetupInstallation.ProfilePath))!;
@@ -260,32 +262,37 @@ public partial class SetupWindow : Window
                 var path = TextField("_Storage folder", storage);
                 var pathError = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
                 Fields.Children.Add(pathError);
-                long requiredSpace = DiskEstimate();
                 var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced };
                 var tuning = new StackPanel(); tuningOptions.Content = tuning; Fields.Children.Add(tuningOptions);
-                var resources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft(), tuningOptions,
-                    valid => Next.IsEnabled = valid && pathError.Text.Length == 0);
-                bool ValidateStorage()
+                string doclingDevice = draftResources.DoclingGpu, embedDevice = draftResources.FastEmbedGpu;
+                bool ValidateStorage(bool resourcesValid)
                 {
-                    string? message = StorageError(path.Text.Trim(), requiredSpace);
+                    string? message = diskSpace.StorageError(path.Text.Trim(), doclingDevice, embedDevice);
                     pathError.Text = message ?? "";
                     pathError.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
                     AutomationProperties.SetHelpText(path, pathError.Text);
                     if (message == null) path.ClearValue(Control.ForegroundProperty);
                     else path.Foreground = Brushes.Firebrick;
-                    Next.IsEnabled = message == null && resources.IsValid();
+                    Next.IsEnabled = message == null && resourcesValid;
                     return message == null;
                 }
-                path.TextChanged += (_, _) => ValidateStorage();
-                ValidateStorage();
+                var resources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft(), tuningOptions,
+                    valid => ValidateStorage(valid), (docling, embed, valid) =>
+                    {
+                        doclingDevice = docling;
+                        embedDevice = embed;
+                        ValidateStorage(valid);
+                    });
+                path.TextChanged += (_, _) => ValidateStorage(resources.IsValid());
+                ValidateStorage(resources.IsValid());
                 collect = () =>
                 {
-                    if (!ValidateStorage()) { path.Focus(); throw new FieldValidationException(); }
+                    if (!ValidateStorage(resources.IsValid())) { path.Focus(); throw new FieldValidationException(); }
                     draftResources = resources.Read();
                     storage = path.Text.Trim();
                 };
-                Description.Text += $" Allow about {requiredSpace / (1L << 30)} GiB for setup and storage.";
-                path.IsReadOnly = File.Exists(SetupInstallation.ProfilePath);
+                Description.Text += " Setup checks free space on the Windows staging drive and the selected storage drive.";
+                path.IsReadOnly = !SetupInstallation.CanTuneDraft();
                 break;
             case 3:
                 Description.Text = "Native uses a Windows account to read folders and check permissions. Choose an account that can read the folders you want to index. Setup uses its password only to register the Windows service.";
@@ -376,6 +383,8 @@ public partial class SetupWindow : Window
                 bool imported = suppliedCertificate != null || (!useGeneratedCertificate && File.Exists(SetupInstallation.ProfilePath)
                     && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual");
                 Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {(imported ? "provided by you" : "generated on this PC")}";
+                Description.Text += $"\nWSL memory: {draftResources.Memory:N0} MiB\nWSL processors: {draftResources.Cpus?.ToString() ?? "WSL default"}" +
+                    $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}";
                 var startup = new CheckBox { Content = "Start RokoRAG when I sign in to Windows", IsChecked = atSignIn };
                 Fields.Children.Add(startup);
                 collect = () => atSignIn = startup.IsChecked == true;
@@ -392,28 +401,6 @@ public partial class SetupWindow : Window
         }
     }
 
-    static string? StorageError(string candidate, long requiredSpace)
-    {
-        if (!Path.IsPathFullyQualified(candidate) || candidate.StartsWith(@"\\"))
-            return "Choose an absolute storage folder on a local drive.";
-        try
-        {
-            var drive = new DriveInfo(Path.GetPathRoot(candidate)!);
-            return drive.DriveType == DriveType.Fixed && drive.AvailableFreeSpace >= requiredSpace ? null :
-                $"Choose a local storage drive with at least {requiredSpace / (1L << 30)} GiB free.";
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return "Choose a storage folder on an accessible local drive.";
-        }
-    }
-
-    long DiskEstimate()
-    {
-        var bundled = SetupRelease.Incoming.ArchiveFile(SetupInstallation.Source)?.Length ?? 0;
-        // Allow space for temporary imports and initial index/database growth.
-        return Math.Max(20L << 30, 2 * bundled + (10L << 30));
-    }
 
     async void CheckPc()
     {
@@ -438,13 +425,16 @@ public partial class SetupWindow : Window
         Report("Checking the Windows installation media");
         try
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) || RuntimeInformation.OSArchitecture != Architecture.X64)
-                throw new InvalidOperationException("Install Windows 11 version 24H2 or newer before continuing.");
-            SetupRelease.Incoming.ArchiveFile(SetupInstallation.Source);
+            var host = WindowsHost.Check();
+            Report("Checking release media and available disk space");
+            diskSpace = await Task.Run(() => InstallationSpace.Estimate(draftResources));
+            diskSpace.CheckStaging();
+            string? DriveError(string path) => diskSpace.StorageError(path, draftResources.DoclingGpu, draftResources.FastEmbedGpu);
+            if (DriveError(storage) is string error &&
+                (!SetupInstallation.CanTuneDraft() || !DriveInfo.GetDrives().Any(d => d.DriveType == DriveType.Fixed && DriveError(d.Name) == null)))
+                throw new IOException(error);
             Report("Checking Windows and WSL Containers");
             bool ready = await Task.Run(SetupInstallation.WslReady);
-            if (!ready && !await Task.Run(SetupInstallation.VirtualizationAvailable))
-                throw new InvalidOperationException("Turn on hardware virtualization in the PC’s firmware, then check again. If this is a virtual machine, ask its administrator to enable nested virtualization.");
             if (!ready)
             {
                 Report("Requesting Windows approval to update WSL Containers");
@@ -464,7 +454,14 @@ public partial class SetupWindow : Window
                 if (!await Task.Run(SetupInstallation.WslReady))
                     throw new InvalidOperationException("The required WSL version or container components are still missing.");
             }
-            Feedback.Text = "Windows and WSL Containers are ready.";
+            host = WindowsHost.Check();
+            Feedback.Text = $"Windows and WSL Containers are ready. {host.Processors} logical processors, " +
+                $"{host.MemoryBytes / (double)(1L << 30):0.#} GiB RAM, {host.AvailableBytes / (double)(1L << 30):0.#} GiB currently available.";
+            if (host.AvailableBytes < ((ulong)draftResources.Memory << 20))
+            {
+                Feedback.Text += $" Available RAM is below the {draftResources.Memory:N0} MiB WSL allocation. Close other apps if startup is slow.";
+                AddButton("Check _again", CheckPc);
+            }
             Next.IsEnabled = true;
         }
         catch (Exception error)
@@ -486,7 +483,8 @@ public partial class SetupWindow : Window
     sealed class FieldValidationException : Exception { }
 
     (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) ResourceFields(Panel panel,
-        SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null)
+        SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null,
+        Action<string, string, bool>? devicesChanged = null)
     {
         TextBox NumberField(string label, string value, int digits, Func<string, string?> validate)
         {
@@ -523,7 +521,7 @@ public partial class SetupWindow : Window
             return box;
         }
         const uint minimumMemory = 4 * 1024;
-        uint memoryLimit = SetupInstallation.SystemMemoryLimitMiB();
+        uint memoryLimit = WindowsHost.Read().MaximumMemoryMiB;
         string? MemoryError(string value)
         {
             if (memoryLimit < minimumMemory)
@@ -582,6 +580,11 @@ public partial class SetupWindow : Window
         var docling = Processor("_Docling device", saved.DoclingGpu);
         var parsing = Count("Concurrent parsing _conversions", 1, saved.Pipelines, saved.Parsing);
         var embed = Processor("_FastEmbed device", saved.FastEmbedGpu);
+        void DeviceChanged(object sender, SelectionChangedEventArgs args) =>
+            devicesChanged?.Invoke((string)((ComboBoxItem)docling.SelectedItem).Tag,
+                (string)((ComboBoxItem)embed.SelectedItem).Tag, IsValid());
+        docling.SelectionChanged += DeviceChanged;
+        embed.SelectionChanged += DeviceChanged;
         var embedding = Count("Concurrent _embedding requests", 1, saved.Pipelines, saved.Embedding);
         var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(summary);
@@ -724,6 +727,8 @@ public partial class SetupWindow : Window
             installSteps.Add((DateTimeOffset.UtcNow, operation));
             Feedback.Text = operation + "…";
         }
+        if (diskSpace.StorageError(storage, draftResources.DoclingGpu, draftResources.FastEmbedGpu) is string diskError)
+            throw new IOException(diskError);
         if (!File.Exists(SetupInstallation.ProfilePath))
         {
             if (administratorSecret == null || (!SetupInstallation.HasNative && nativeSecret == null))
@@ -732,7 +737,7 @@ public partial class SetupWindow : Window
             Installation.CheckPort(port);
             SetupInstallation.CreateProfile(address, port, storage, draftResources);
         }
-        else SetupInstallation.SaveDraftResources(draftResources);
+        else SetupInstallation.SaveDraftResources(draftResources, storage);
         SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount));
         busy = true; step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;

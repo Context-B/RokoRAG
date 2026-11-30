@@ -18,6 +18,7 @@ from typing import Callable
 from uuid import UUID
 
 import psycopg
+from console.services import windows_export_service
 
 from console.services.indexing_service import (
     AvailableFolder,
@@ -423,6 +424,14 @@ class WatchedFolderService:
         except psycopg.Error as error:
             raise WatchedFolderError("Unable to load the folder's file totals.") from error
 
+    def _check_backup(self, cursor, source_id, relative_path):
+        """Reserve this watch under the same transaction lock as Windows destination changes."""
+        if windows_export_service.windows_runtime():
+            try:
+                windows_export_service.check_watch(cursor, windows_export_service.resolve_folder, source_id, relative_path)
+            except ValueError as error:
+                raise WatchedFolderError(str(error), {"folder_path": str(error)}) from error
+
     def create_folder(self, values: WatchedFolderInput) -> WatchedFolder:
         normalized, includes, excludes = self._validated(values)
         self._ensure_source_available(values.source_id)
@@ -432,6 +441,7 @@ class WatchedFolderService:
         try:
             with psycopg.connect(self.database_url) as connection:
                 with connection.cursor() as cursor:
+                    self._check_backup(cursor, values.source_id, normalized)
                     cursor.execute(
                         "INSERT INTO crawl.folders (source_id, folder_path, relative_path, is_active, "
                         "filesystem_device_id, filesystem_directory_id, identity_recorded_at, sync_retry_policy, sync_retry_hours) "
@@ -483,6 +493,7 @@ class WatchedFolderService:
         try:
             with psycopg.connect(self.database_url) as connection:
                 with connection.cursor() as cursor:
+                    self._check_backup(cursor, values.source_id, normalized)
                     cursor.execute(
                         "UPDATE crawl.folders SET source_id = %s, folder_path = %s, relative_path = %s, "
                         "is_active = %s, filesystem_device_id = %s, "

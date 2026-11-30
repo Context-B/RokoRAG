@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -26,36 +24,6 @@ internal static class SetupInstallation
     internal static string Source => PackageLayout.InstalledSource ?? throw new InvalidOperationException("Open the installed copy of RokoRAG Setup.");
     internal static string DefaultStorage => Path.Combine(Path.GetDirectoryName(Root)!, "wsl");
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct MemoryStatus
-    {
-        public uint Length, MemoryLoad;
-        public ulong TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile,
-            TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
-
-    internal static uint SystemMemoryLimitMiB()
-    {
-        var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
-        if (!GlobalMemoryStatusEx(ref status))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Setup could not read this PC’s total physical RAM.");
-        return MemoryLimitMiB(status.TotalPhysical);
-    }
-
-    internal static uint MemoryLimitMiB(ulong physicalBytes)
-    {
-        // Budget whole GiB from total RAM so the limit stays stable as other apps open.
-        ulong total = physicalBytes >> 30;
-        ulong reserve = total switch { <= 32 => 8, <= 64 => 12, <= 128 => 16, <= 256 => 24, _ => 32 };
-        if (total <= reserve) return 0;
-        ulong remaining = total - reserve;
-        // Reserve 2.5% for virtualization, rounding up to the next whole GiB.
-        ulong overhead = (remaining + 39) / 40;
-        return (uint)Math.Min(uint.MaxValue, (remaining - overhead) * 1024);
-    }
     static string Exe => Environment.ProcessPath!;
     static string StatusEvent => MaintenanceStop.EventName;
     static string PublishEvent => StatusEvent + ".publish";
@@ -138,12 +106,13 @@ internal static class SetupInstallation
         }
     }
 
-    internal static void SaveDraftResources(Resources resources)
+    internal static void SaveDraftResources(Resources resources, string storage)
     {
         if (!CanTuneDraft()) return;
         // A previous attempt may already have saved pairing or HTTPS choices.
         var profile = DeploymentProfile.Read(ProfilePath);
         resources.Apply(profile.Document);
+        profile.Document["wsl_containers"]!["storage_path"] = storage;
         Installation.Write(ProfilePath, profile.Document.ToJsonString());
     }
 
@@ -189,12 +158,6 @@ internal static class SetupInstallation
             && Microsoft.WSL.Containers.WslcService.GetMissingComponents().Count == 0;
     }
 
-    internal static bool VirtualizationAvailable()
-    {
-        var powerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        return Commands.Run(powerShell, ["-NoProfile", "-NonInteractive", "-Command",
-            "[bool]((Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or ((Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled -contains $true))"]).Equals("True", StringComparison.OrdinalIgnoreCase);
-    }
 
     internal static void CheckSessionName()
     {

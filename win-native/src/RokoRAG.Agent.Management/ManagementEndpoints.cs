@@ -71,6 +71,34 @@ public static class ManagementEndpoints
             return await next(context);
         });
         MapStorageRoutes(controller);
+        controller.MapGet("/{sourceId:guid}/backup-package", async (Guid sourceId, string path,
+            string directoryKey, string name, long size, string sha256, string retention, int keep, double reserveGiB,
+            double reservePercent, bool rollover, [Microsoft.AspNetCore.Mvc.FromServices] StorageFileAccess access, CancellationToken cancellation) =>
+        {
+            try { return Results.Ok(new { verified = await access.PublishExportAsync(sourceId, path, directoryKey,
+                name, size, sha256, null, cancellation, new(retention, keep, reserveGiB, reservePercent, rollover)) }); }
+            catch (ArgumentException) { return Results.BadRequest(); }
+            catch (IOException) { return Results.Problem("The saved package could not be verified.", statusCode: 412); }
+        });
+        controller.MapPut("/{sourceId:guid}/backup-package", async (Guid sourceId, string path,
+            string directoryKey, string name, string sha256, string retention, int keep, double reserveGiB,
+            double reservePercent, bool rollover, HttpContext context, [Microsoft.AspNetCore.Mvc.FromServices] StorageFileAccess access) =>
+        {
+            if (context.Request.ContentLength is not long size || size <= 0)
+                return Results.BadRequest();
+            // Encrypted database packages exceed Kestrel's general request limit. Require an exact length.
+            var limit = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+            if (limit is { IsReadOnly: false }) limit.MaxRequestBodySize = size;
+            try
+            {
+                await access.PublishExportAsync(sourceId, path, directoryKey, name, size, sha256,
+                    context.Request.Body, context.RequestAborted, new(retention, keep, reserveGiB, reservePercent, rollover));
+                return Results.Ok(new { verified = true });
+            }
+            catch (ArgumentException) { return Results.BadRequest(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            { return Results.Problem("Verify the backup destination, write access, checksum and free space.", statusCode: 412); }
+        });
         controller.MapPost("/{sourceId:guid}:credential-authorization", async (Guid sourceId,
             IServiceProvider services, CancellationToken cancellationToken) =>
         {

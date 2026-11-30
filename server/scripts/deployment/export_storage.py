@@ -133,3 +133,12 @@ def rollover(root, installation, policy, *, required=0, now=None):
             except FileNotFoundError:
                 pass
     require_space(root, policy, required)
+
+
+def due(policy, last_attempt, now):
+    """Return whether a UTC daily run is due after the most recent attempted backup."""
+    hour, minute = map(int, policy['hour'].split(':'))
+    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if scheduled > now:
+        scheduled -= timedelta(days=1)
+    return not last_attempt or datetime.fromisoformat(last_attempt) < scheduled

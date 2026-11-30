@@ -184,3 +184,31 @@ def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
                 key = tde_recovery.decrypt(destination, manifest, identity)
                 del key
         yield destination, manifest
+
+
+def publish_package(destination, database_tar, metadata, recipient, *, tde_key, check=None):
+    """Shared by the production exporter and isolated restore acceptance test."""
+    from scripts.deployment import tde_seal, export_storage as storage
+    destination = Path(destination)
+    partial = destination.with_name('.' + destination.name + '.partial')
+    if destination.exists() or partial.exists():
+        raise storage.ExportError('Backup output already exists.')
+    try:
+        ciphertext, recovery = tde_seal.seal(tde_key, recipient)
+        with tempfile.TemporaryDirectory(dir=Path(database_tar).parent, prefix='sealed-key-') as directory:
+            sealed = Path(directory) / 'tde.keyring.age'
+            with sealed.open('xb') as stream:
+                stream.write(ciphertext)
+            metadata = dict(metadata, tde_recovery=recovery, recovery_tooling='tde-keyring-included',
+                            external_keys_required=['age identity'])
+            create(partial, {'database.tar': Path(database_tar), tde_seal.MEMBER: sealed},
+                                  metadata, recipient, staging=Path(database_tar).parent, check=check)
+        os.rename(partial, destination)
+        if os.name == 'posix':
+            descriptor = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    finally:
+        partial.unlink(missing_ok=True)

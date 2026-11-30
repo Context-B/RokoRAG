@@ -11,6 +11,11 @@
       <Payload SourceFile="$(var.Bootstrapper)\mbanative.dll" />
     </BootstrapperApplication>
     <Variable Name="RokoSetupDllSha256" Type="string" Value="$(var.SetupDllSha256)" />
+    <Variable Name="RokoAppBytes" Type="numeric" Value="$(var.AppBytes)" />
+    <Variable Name="RokoMachineBytes" Type="numeric" Value="$(var.MachineBytes)" />
+    <Variable Name="RokoCacheBytes" Type="numeric" Value="$(var.CacheBytes)" />
+    <Variable Name="RokoArchiveBytes" Type="numeric" Value="$(var.ArchiveBytes)" />
+    <Variable Name="RokoDataBytes" Type="numeric" Value="$(var.DataBytes)" />
     <netfx:DotNetCoreSearch Id="DesktopSearch" Variable="DesktopRuntime" RuntimeType="desktop" Platform="x64" MajorVersion="10" />
     <netfx:DotNetCoreSearch Id="AspNetSearch" Variable="AspNetRuntime" RuntimeType="aspnet" Platform="x64" MajorVersion="10" />
     <Chain>

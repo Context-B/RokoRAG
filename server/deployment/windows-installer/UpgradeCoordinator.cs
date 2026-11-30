@@ -57,18 +57,14 @@ internal static class UpgradeCoordinator
 
     static long TreeSize(string path) => RecoveryFiles.Files(new DirectoryInfo(path)).Sum(file => file.Length);
 
-    static void CheckSpace(string state, string storage)
+    static void CheckSpace(string state, string storage, long staging, long images)
     {
         // Reserve a snapshot and a separate restore copy, plus space to stage
         // registry images before stopping the active deployment.
-        const long imageReserve = 20L << 30;
-        string stateDrive = Path.GetPathRoot(state)!;
-        string storageDrive = Path.GetPathRoot(storage)!;
-        long stateBytes = checked(2 * TreeSize(state));
-        long storageBytes = checked(2 * TreeSize(storage) + imageReserve);
-        if (new DriveInfo(stateDrive).AvailableFreeSpace < stateBytes ||
-            new DriveInfo(storageDrive).AvailableFreeSpace < storageBytes + (stateDrive == storageDrive ? stateBytes : 0))
-            throw new IOException("Free more space for the application images, upgrade backup, and recovery copy before retrying.");
+        long stateBytes = checked(2 * TreeSize(state) + staging);
+        long storageBytes = checked(2 * TreeSize(storage) + images);
+        WindowsDisk.Require(state, stateBytes);
+        WindowsDisk.Require(storage, WindowsDisk.RequiredData(state, storage, stateBytes, storageBytes));
     }
 
     internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval,
@@ -87,6 +83,7 @@ internal static class UpgradeCoordinator
         }
 
         var (previous, incoming) = CheckRelease();
+        WindowsHost.Check();
         bool installerStopped = MaintenanceStop.Matches(previous.Id);
         string initialStage = SetupInstallation.CurrentStatus().Stage;
         bool offline = installerStopped || (initialStage == "stopped" && !SetupInstallation.IsRunning());
@@ -94,7 +91,9 @@ internal static class UpgradeCoordinator
             throw new InvalidOperationException("Start the installed release from RokoRAG Control and wait for it to become ready before updating.");
         if (!SetupInstallation.WslReady()) throw new InvalidOperationException("The required WSL components must be available before updating.");
         var (installation, storage) = Storage();
-        CheckSpace(installation.State, storage);
+        var selected = resources ?? SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
+        var estimate = InstallationSpace.Estimate(selected);
+        CheckSpace(installation.State, storage, estimate.StagingBytes, estimate.DataBytes(selected.DoclingGpu, selected.FastEmbedGpu));
         previous.Verify();
         progress.Report("Staging and verifying the incoming release files…");
         incoming.Stage();
@@ -121,7 +120,9 @@ internal static class UpgradeCoordinator
             }
             finally { File.Delete(preview); }
         }
-        CheckSpace(installation.State, storage);
+        // The release and its images are now on disk. Recalculate recovery
+        // space against the enlarged VHDX without reserving the images twice.
+        CheckSpace(installation.State, storage, 0, 0);
         using var machine = requestApproval("update the Native file service");
         machine.Run(new { operation = "native-upgrade-check", controller });
         Transaction update;

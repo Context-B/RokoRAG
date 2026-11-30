@@ -31,10 +31,12 @@ class Store:
                 CREATE TABLE IF NOT EXISTS jobs (
                     id TEXT PRIMARY KEY, action TEXT NOT NULL, payload TEXT NOT NULL,
                     state TEXT NOT NULL, stage TEXT NOT NULL, created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL, message TEXT NOT NULL);
+                    updated_at TEXT NOT NULL, message TEXT NOT NULL, audit_context TEXT);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_job ON jobs ((1))
                     WHERE state IN ('queued', 'running');
             ''')
+            # Console and worker can open an upgraded job store concurrently on first use.
+            db.execute('BEGIN IMMEDIATE')
             if 'audit_context' not in {row[1] for row in db.execute('PRAGMA table_info(jobs)')}:
                 db.execute('ALTER TABLE jobs ADD COLUMN audit_context TEXT')
 
@@ -59,7 +61,8 @@ class Store:
             db.execute('INSERT INTO documents VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
                        (name, json.dumps(value)))
 
-    def enqueue(self, action, payload, *, audit_context=None):
+    def enqueue(self, action, payload, *, audit_context=None, mark_attempt=False):
+        """Admit one job, optionally advancing the scheduler's attempt clock in the same transaction."""
         identity, now = uuid.uuid4().hex, timestamp()
         try:
             with self.connect() as db:
@@ -67,6 +70,8 @@ class Store:
                            'VALUES (?,?,?,\'queued\',\'pending\',?,?,?,?)',
                            (identity, action, json.dumps(payload), now, now, 'Waiting to start.',
                             json.dumps(audit_context.snapshot()) if audit_context else None))
+                if mark_attempt:
+                    db.execute("INSERT OR REPLACE INTO documents VALUES ('last_attempt',?)", (json.dumps(now),))
         except sqlite3.IntegrityError:
             raise ValueError('Another backup operation is in progress.') from None
         return identity
@@ -86,10 +91,14 @@ class Store:
         job['payload'] = json.loads(job['payload'])
         return job
 
-    def progress(self, identity, stage, message, state='running'):
+    def progress(self, identity, stage, message, state='running', *, documents=None):
+        """Commit a job transition and its associated delivery metadata in one SQLite transaction."""
         if state not in {'running', 'completed', 'failed'}:
             raise ValueError('Invalid backup job state.')
         with self.connect() as db:
+            for name, value in (documents or {}).items():
+                db.execute('INSERT INTO documents VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                           (name, json.dumps(value)))
             db.execute('UPDATE jobs SET state=?,stage=?,message=?,updated_at=? WHERE id=?',
                        (state, stage, message, timestamp(), identity))
             if state in {'completed', 'failed'}:

@@ -13,6 +13,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--measure-clean-install", var bytes] && long.TryParse(bytes, out long archiveBytes) && archiveBytes >= 0)
+        {
+            // Read the packaged release using the normal renderer without opening
+            // a wizard or touching the build machine's installed deployment.
+            try { Console.WriteLine(InstallationSpace.CleanInstallDataBytes(archiveBytes)); Shutdown(); }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Shutdown(1); }
+            return;
+        }
         if (PackageLayout.InstalledSource == null ||
             !File.Exists(Path.Combine(AppContext.BaseDirectory, "installer-manifest.json")))
         {

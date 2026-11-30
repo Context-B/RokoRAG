@@ -7,7 +7,24 @@ them to an export folder on the Linux host. You copy them from there to
 independent storage. Backups are optional. To restore one, see
 [Restore a backup](restore-backup.md).
 
-## Set up backups
+## Windows installations
+
+In **Console → Backup exports**, choose a Native file location and browse to the
+Windows destination. A browseable root can contain both watched and backup
+folders. For example, if `D:\Data\Documents` is watched, choose
+`D:\Data\Backups`. A paused watch still reserves its folder and descendants.
+The destination also cannot contain a watched folder.
+
+Paste the public `age1…` recipient and save. Check the resolved Windows path,
+then select **Back up now**. Enable the daily UTC schedule only if automatic
+exports are wanted. The Windows deployment stages the database privately in WSL
+and publishes a verified encrypted package with its matching recovery material.
+Keep the private age identity separately. An interrupted delivery retries the
+same package. Finish or cancel outstanding work before changing the destination.
+Existing packages stay in the previous folder. Offline restore in local Setup
+is a separate milestone.
+
+## Set up backups on Linux
 
 Each numbered step is one action, grouped into stages that end with a
 **Checkpoint**.

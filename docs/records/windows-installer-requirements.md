@@ -36,6 +36,26 @@ proceed, and resume after a required reboot. The user can complete the evaluatio
 with the installer and a browser, without PowerShell, Docker Desktop, a separate
 Linux host, or developer tools.
 
+The evaluation targets Windows 11 x64 24H2 or later and Windows Server 2025
+with Desktop Experience. A Hyper-V guest needs nested virtualization. The
+candidate minimum is two logical processors, 8 GiB of guest RAM and 30 GB
+free on local storage. Qualify this minimum on both OS families by installing,
+indexing and retrieving a representative document on CPU. Record elapsed time,
+peak memory and peak disk use. The existing 16-processor installation provides
+the comparison point.
+
+For fresh installs, assign half the guest processors rounded down, with a
+minimum of two. Default WSL memory to half of RAM below 16 GiB, 8 GiB from
+16 GiB to below 48 GiB, and 16 GiB at 48 GiB and above. Start with four file
+pipelines, one parse and one embedding request. Raise both concurrency defaults
+to two when WSL receives at least four processors and 8 GiB. Advanced displays
+the chosen values. Review, retries and upgrades preserve saved selections.
+
+Warn when currently available RAM is below the WSL allocation. Estimate the
+selected release's image, import, model and staging space per drive and show
+any requirement above 30 GB. Check upgrade images and recovery space while the
+installed release is still available.
+
 ### Storage and runtime
 
 The existing setup paths save deployment settings. The WSL deployer uses a named
@@ -108,12 +128,16 @@ certificate profile and restore service at the saved address.
 
 ### Local backup exports and restore
 
-Advanced setup offers an optional local Windows export folder. The Console's
-Backup exports page manages the public age recipient, schedule, retention,
-and manual exports. Use a WSL filesystem volume for PostgreSQL staging and
-write only encrypted packages to the selected Windows folder. Control allows
-users to change the folder and restore an export offline into the same
-installation and release. Accept an age identity for the restore only, verify
+Windows backups start unconfigured. Console → Backup exports owns the Native
+folder selection, public age recipient, schedule, retention and manual exports.
+Validate write access as the delivering Windows identity. Reserve all configured
+indexing subtrees, including paused watches, in both directions. Schedule only
+after explicit opt-in. Stage PostgreSQL on a private WSL volume and publish each
+encrypted package after checksum verification. Destination changes apply to
+future jobs once active work and pending delivery have finished or been cancelled.
+
+Offline restore is a separate milestone for local Setup. Restore an export into
+the same installation and release. Accept an age identity for restore only, verify
 the Native TDE key before activating restored data, and preserve the current
 installation when verification fails. Qualification uses the same PC and
 verifies that authorized documents can be retrieved and access restrictions

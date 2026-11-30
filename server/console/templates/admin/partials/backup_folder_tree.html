@@ -1,0 +1,4 @@
+{% if not parent and not error %}
+<label><input type="radio" name="folder_path" value="." required> Use source root</label>
+{% endif %}
+{% include "admin/partials/watched_folder_tree.html" %}

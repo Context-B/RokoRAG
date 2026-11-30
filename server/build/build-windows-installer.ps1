@@ -363,7 +363,14 @@ Write-UserComponents $app $components
 Sign-WindowsFile (Join-Path $stage 'Native.msi')
 Sign-WindowsFile (Join-Path $stage 'Application.msi')
 $setupDllSha256 = (Get-FileHash -LiteralPath (Join-Path $app 'RokoRAG.Setup.dll')).Hash
-& $Wix build -arch x64 -ext WixToolset.Netfx.wixext -d "Version=$Version" -d "SetupDllSha256=$setupDllSha256" -d "Output=$stage" -d "Bootstrapper=$bootstrapper" -d "Runtime=$($runtime.runtime.version)" @remoteFiles -out $unsigned (Join-Path $installer 'Bundle.wxs')
+# Burn can check destination space before elevating or installing the wizard.
+$appBytes = (Get-ChildItem -LiteralPath $app -Recurse -File -Force | Measure-Object Length -Sum).Sum
+$machineBytes = (Get-ChildItem -LiteralPath $machine -Recurse -File -Force | Measure-Object Length -Sum).Sum
+$cacheBytes = (Get-Item -LiteralPath (Join-Path $stage 'Native.msi'), (Join-Path $stage 'Application.msi') | Measure-Object Length -Sum).Sum
+$archiveBytes = if ($archivePath) { (Get-Item -LiteralPath $archiveSource).Length } else { 0 }
+$dataBytes = [long](& dotnet (Join-Path $app 'RokoRAG.Setup.dll') --measure-clean-install $archiveBytes)
+if ($dataBytes -le 0) { throw 'The staged wizard could not size its clean installation.' }
+& $Wix build -arch x64 -ext WixToolset.Netfx.wixext -d "Version=$Version" -d "SetupDllSha256=$setupDllSha256" -d "AppBytes=$([long]$appBytes)" -d "MachineBytes=$([long]$machineBytes)" -d "CacheBytes=$([long]$cacheBytes)" -d "ArchiveBytes=$archiveBytes" -d "DataBytes=$dataBytes" -d "Output=$stage" -d "Bootstrapper=$bootstrapper" -d "Runtime=$($runtime.runtime.version)" @remoteFiles -out $unsigned (Join-Path $installer 'Bundle.wxs')
 if (!$UnsignedForTesting) {
     $engine = Join-Path $stage 'engine.exe'
     $reattached = Join-Path $stage 'signed-engine-bundle.exe'

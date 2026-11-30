@@ -231,14 +231,7 @@ def clear_runtime_key(config):
         subprocess.run(['systemctl', 'daemon-reload'], check=True)
 
 
-def verify_database(docker, config):
-    containers = docker.run('ps', '-q', '--filter',
-        'label=com.docker.swarm.service.name=' + config['stack'] + '_postgres').split()
-    if len(containers) != 1:
-        raise ValueError('TDE verification requires one running PostgreSQL container.')
-    result = docker.run('exec', '--user', 'postgres', containers[0], 'psql', '-XAt',
-        '-v', 'ON_ERROR_STOP=1', '-U', config['settings'].get('POSTGRES_USER', 'rokorag'),
-        '-d', config['settings'].get('POSTGRES_DB', 'rokorag'), '-c', """
+VERIFY_DATABASE_SQL = """
 SELECT current_setting('pg_tde.wal_encrypt') = 'on'
    AND current_setting('server_encoding') = 'UTF8'
    AND current_setting('default_table_access_method') = 'tde_heap'
@@ -248,7 +241,17 @@ SELECT current_setting('pg_tde.wal_encrypt') = 'on'
        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
        AND n.nspname NOT LIKE 'pg_toast%' AND a.amname <> 'tde_heap');
 SELECT pg_tde_verify_default_key();
-""")
+"""
+
+
+def verify_database(docker, config):
+    containers = docker.run('ps', '-q', '--filter',
+        'label=com.docker.swarm.service.name=' + config['stack'] + '_postgres').split()
+    if len(containers) != 1:
+        raise ValueError('TDE verification requires one running PostgreSQL container.')
+    result = docker.run('exec', '--user', 'postgres', containers[0], 'psql', '-XAt',
+        '-v', 'ON_ERROR_STOP=1', '-U', config['settings'].get('POSTGRES_USER', 'rokorag'),
+        '-d', config['settings'].get('POSTGRES_DB', 'rokorag'), '-c', VERIFY_DATABASE_SQL)
     if result.strip().splitlines()[:1] != ['t']:
         raise ValueError('PostgreSQL TDE/UTF8 verification failed; dependent services were not started.')
 

@@ -5,44 +5,17 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
-import tempfile
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from scripts.deployment import backup_package, export_storage as storage, tde, tde_recovery
+from scripts.deployment.backup_package import publish_package
 from scripts.deployment.docker_operations import DeploymentError
 
 CONTAINER_ROOT = '/run/rokorag-backup-export'
 # Streamed WAL uses backup-specific key metadata, unlike the source manifest.
 VERIFY_OPTIONS = ('-s', '-n', '--ignore=pg_tde/wal_keys')
-
-
-def publish_package(destination, database_tar, metadata, recipient, *, tde_key, check=None):
-    """Shared by the production exporter and isolated restore acceptance test."""
-    destination = Path(destination)
-    partial = destination.with_name('.' + destination.name + '.partial')
-    if destination.exists() or partial.exists():
-        raise storage.ExportError('Backup output already exists.')
-    try:
-        ciphertext, recovery = tde_recovery.seal(tde_key, recipient)
-        with tempfile.TemporaryDirectory(dir=Path(database_tar).parent, prefix='sealed-key-') as directory:
-            sealed = Path(directory) / 'tde.keyring.age'
-            with sealed.open('xb') as stream:
-                stream.write(ciphertext)
-            metadata = dict(metadata, tde_recovery=recovery, recovery_tooling='tde-keyring-included',
-                            external_keys_required=['age identity'])
-            backup_package.create(partial, {'database.tar': Path(database_tar), tde_recovery.MEMBER: sealed},
-                                  metadata, recipient, staging=Path(database_tar).parent, check=check)
-        os.rename(partial, destination)
-        if os.name == 'posix':
-            descriptor = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-    finally:
-        partial.unlink(missing_ok=True)
 
 
 def cleanup_work(docker, root, record):

@@ -5,20 +5,11 @@ import os
 from pathlib import Path
 import stat
 
+
 from scripts.deployment import tde
 from scripts.deployment.encryption_keys import EncryptionKeys
 from rokorag.native.v1.encryption_key_pb2 import DATABASE_TDE_KEYRING
-
-MEMBER = 'recovery/tde.keyring.age'
-MAX_KEY = 2560
-MAX_CIPHERTEXT = 16384
-INSTRUCTIONS = (
-    'Decrypt the backup and recovery/tde.keyring.age with the same age private key. '
-    'Keep the raw keyring only in protected memory or a private noswap tmpfs. '
-    'Use the recorded PostgreSQL image and installation identity. '
-    'This preserves database keys, not installation settings or Native pairing; '
-    'replacement-installation recovery is not yet supported.'
-)
+from scripts.deployment.tde_seal import MEMBER, MAX_KEY, MAX_CIPHERTEXT, INSTRUCTIONS, seal
 
 
 def capture(docker, config, container, *, audit_context=None):
@@ -51,16 +42,6 @@ def capture(docker, config, container, *, audit_context=None):
     if not hmac.compare_digest(key, native):
         raise ValueError('Native and PostgreSQL TDE keyrings disagree; backup refused.')
     return key, stamp(after)
-
-
-def seal(key, recipient):
-    import pyrage
-    if not isinstance(key, bytes) or not 1 <= len(key) <= MAX_KEY:
-        raise ValueError('Invalid recovery keyring size.')
-    ciphertext = pyrage.encrypt(key, [pyrage.x25519.Recipient.from_str(recipient)])
-    metadata = dict(version=1, keyring_member=MEMBER, sha256=hashlib.sha256(key).hexdigest(),
-                    instructions=INSTRUCTIONS)
-    return ciphertext, metadata
 
 
 def validate_manifest(manifest):

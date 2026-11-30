@@ -73,6 +73,14 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
         config['native_pairing'] = dict(protocol_version=3, identity=identity,
                                         credential={'key': 'native_key', 'certificate': 'native_certificate'})
     stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release)
+    for service in ('console', 'rokorag'):
+        stack['services'][service]['environment']['ROKORAG_WINDOWS_EXPORTS'] = '1'
+    stack['volumes']['backup_staging'] = {'name': config['stack'] + '-backup-staging'}
+    stack['volumes']['backup_jobs'] = {'name': config['stack'] + '-backup-jobs'}
+    stack['services']['console']['volumes'].append(dict(type='volume', source='backup_jobs',
+                                                        target='/var/lib/rokorag/backup-jobs'))
+    stack['services']['postgres']['volumes'].append(dict(type='volume', source='backup_staging',
+                                                         target='/run/rokorag-backup-export'))
     return stack, assets
 
 
@@ -159,7 +167,7 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
-                                          'verify-gateway', 'images', 'reconcile-claude-signin', 'certificate',
+                                          'verify-gateway', 'images', 'backup-worker', 'reconcile-claude-signin', 'certificate',
                                           'import-certificate', 'generate-certificate'])
     for arg in ('profile', 'release', 'base'):
         parser.add_argument(arg, type=Path)
@@ -169,6 +177,10 @@ def main():
     config = load_profile(args.profile)
     state = args.base / config['stack']
     with installation_base(args.base):
+        if args.action == 'backup-worker':
+            from scripts.deployment.windows_exports import run_worker
+            run_worker(config, state)
+            return
         if args.action == 'reconcile-claude-signin':
             from scripts.deployment.windows_identity import reconcile_claude
             print(reconcile_claude(config, state))

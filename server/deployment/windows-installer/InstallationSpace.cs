@@ -1,0 +1,90 @@
+using System.IO;
+using System.Text.Json.Nodes;
+using RokoRAG.Deploy;
+
+namespace RokoRAG.Setup;
+
+// Inspect the same release and rendered services that install will use. Keep the
+// catalog in memory so editing the drive or GPU does not rerun the planner.
+internal sealed class InstallationSpace(long staging, long archive, Dictionary<string, JsonObject> services)
+{
+    internal long StagingBytes => staging;
+    internal long DataBytes(string doclingGpu, string fastEmbedGpu)
+    {
+        var sizes = new Dictionary<string, long>();
+        foreach (var (name, variants) in services)
+        {
+            var variant = variants["default"] ?? variants[(name == "fastembed" ? fastEmbedGpu : doclingGpu).Length == 0 ? "cpu" : "gpu"];
+            if (variant == null) throw new InvalidDataException($"The release is missing an image variant for {name}.");
+            sizes[(string)variant["reference"]!] = (long?)variant["sizeBytes"] ?? 0;
+        }
+        // The filtered import and expanded images coexist on the data drive.
+        // Reserve the existing 10 GiB allowance for models and initial index growth.
+        return checked(sizes.Values.Sum() + archive + (10L << 30));
+    }
+
+    internal static InstallationSpace Estimate(SetupInstallation.Resources resources)
+    {
+        var release = SetupRelease.Incoming;
+        string source = SetupInstallation.Source;
+        long archiveBytes = release.ArchiveFile(source)?.Length ?? 0;
+        long stageBytes = Directory.Exists(release.DirectoryPath) ? 0 :
+            RecoveryFiles.Files(new DirectoryInfo(AppContext.BaseDirectory)).Sum(f => f.Length) +
+            (File.Exists(Path.Combine(source, "images", "local-images.tar")) ? 0 : archiveBytes);
+        var existing = File.Exists(SetupInstallation.ProfilePath) ? DeploymentProfile.Read(SetupInstallation.ProfilePath) : null;
+        return new(stageBytes, archiveBytes, SelectedServices(source, existing, resources));
+    }
+
+    // Burn runs before the WPF runtime is available. Package a baseline
+    // computed from the actual fresh-install CPU plan so its first disk check
+    // uses the same image selection as the wizard.
+    internal static long CleanInstallDataBytes(long archiveBytes)
+    {
+        var resources = new SetupInstallation.Resources(4096, 2, "", "", 4, 1, 1);
+        return new InstallationSpace(0, archiveBytes, SelectedServices(SetupInstallation.Source, null, resources)).DataBytes("", "");
+    }
+
+    static Dictionary<string, JsonObject> SelectedServices(string source, DeploymentProfile? existing, SetupInstallation.Resources resources)
+    {
+        string preview = Path.Combine(Path.GetTempPath(), $"rokorag-space-{Guid.NewGuid():N}.json");
+        try
+        {
+            if (existing != null)
+            {
+                resources.Apply(existing.Document);
+                DeploymentProfile.EnableChatClientServices(existing.Document["settings"]!.AsObject());
+                Installation.Write(preview, existing.Document.ToJsonString());
+            }
+            else
+            {
+                var template = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "deployment", "swarm", "development.json")))!.AsObject();
+                resources.ApplySettings(template["settings"]!.AsObject());
+                DeploymentProfile.Create(preview, template, source, SetupInstallation.Name, "localhost", 9443,
+                    SetupInstallation.DefaultStorage, resources.Memory, resources.Cpus);
+            }
+            var plan = new Installation(DeploymentProfile.Read(preview), preview, source, source).Plan();
+            var references = plan["services"]!.AsObject().Select(s => (string)s.Value!["image"]!).ToHashSet();
+            var images = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "release-manifest.json")))!["images"]!.AsObject();
+            return images.Where(s => s.Value!.AsObject().Any(v => references.Contains((string)v.Value!["reference"]!)))
+                .ToDictionary(s => s.Key, s => s.Value!.AsObject());
+        }
+        finally { File.Delete(preview); }
+    }
+
+    internal void CheckStaging() => WindowsDisk.Require(SetupInstallation.Root, staging);
+
+    internal string? StorageError(string path, string doclingGpu, string fastEmbedGpu)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\"))
+            return "Choose an absolute storage folder on a local drive.";
+        try
+        {
+            CheckStaging();
+            long needed = WindowsDisk.RequiredData(SetupInstallation.Root, path, staging, DataBytes(doclingGpu, fastEmbedGpu));
+            WindowsDisk.Require(path, needed);
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        { return error.Message; }
+    }
+}

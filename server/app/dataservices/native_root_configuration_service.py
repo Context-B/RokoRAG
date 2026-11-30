@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+import os
 import psycopg
 
 from app.core.config import settings
@@ -133,6 +134,23 @@ class NativeRootConfigurationService:
             raise StorageSourcePersistenceError("Unable to save the watched root.") from error
         return self._root(row)
 
+    @staticmethod
+    def _guard_rebind(connection, source_id, source_location, source_type):
+        """Protect backup and watch selections when Native cannot verify a proposed inactive source."""
+        # Editing a source is only permitted while inactive. Native cannot verify a
+        # proposed rebind then, so protect existing reservations from indirect moves.
+        saved = connection.execute("SELECT source_id, windows_path FROM crawl.windows_export_configuration "
+                                   "WHERE singleton FOR UPDATE").fetchone()
+        if saved and saved[0]:
+            changed = connection.execute("SELECT 1 FROM crawl.storage_sources WHERE id=%s AND "
+                                         "(source_location IS DISTINCT FROM %s OR native_source_type IS DISTINCT FROM %s)",
+                                         (source_id, source_location, source_type)).fetchone()
+            watch = connection.execute("SELECT relative_path FROM crawl.folders WHERE source_id=%s LIMIT 1",
+                                       (source_id,)).fetchone()
+            if changed and (saved[0] == source_id or watch):
+                role = f"{saved[1]} is the backup destination" if saved[0] == source_id else f"{watch[0]} is watched for indexing"
+                raise StorageSourceConflictError(f"Native cannot verify a new path for this inactive source. {role}.")
+
     def update(self, source_id: UUID, *, expected_revision: int, display_name: str,
                source_type: str, source_location: str) -> DesiredNativeRoot:
         locator_kind = "mapped_drive" if source_type == "mapped_drive" else (
@@ -140,6 +158,8 @@ class NativeRootConfigurationService:
         try:
             with psycopg.connect(self.database_url) as connection:
                 self._advance(connection)
+                if os.environ.get('ROKORAG_WINDOWS_EXPORTS') == '1':
+                    self._guard_rebind(connection, source_id, source_location, source_type)
                 row = connection.execute(
                     """
                     UPDATE crawl.storage_sources

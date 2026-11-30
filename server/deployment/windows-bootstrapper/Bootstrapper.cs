@@ -173,6 +173,36 @@ internal sealed class Bootstrapper : BootstrapperApplication
             // an upgrade. Its parent already owns all maintenance decisions.
             if (!Related && action is LaunchAction.Install or LaunchAction.Uninstall or LaunchAction.Repair)
             {
+                if (action == LaunchAction.Install)
+                {
+                    WindowsHost.Check();
+                    var destinations = new[]
+                    {
+                        (Environment.SpecialFolder.LocalApplicationData, "RokoAppBytes"),
+                        (Environment.SpecialFolder.ProgramFiles, "RokoMachineBytes"),
+                        (Environment.SpecialFolder.CommonApplicationData, "RokoCacheBytes")
+                    };
+                    var volumes = destinations.GroupBy(d => Path.GetPathRoot(Environment.GetFolderPath(d.Item1)), StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(v => v.Key, v => v.Sum(d => engine.GetVariableNumeric(d.Item2)), StringComparer.OrdinalIgnoreCase);
+                    bool fresh = !File.Exists(Path.Combine(MaintenanceStop.Root, "ready"));
+                    if (fresh)
+                    {
+                        // Programs and the verified release copy both live in LocalAppData.
+                        var stageDrive = Path.GetPathRoot(MaintenanceStop.Root);
+                        volumes[stageDrive] += engine.GetVariableNumeric("RokoAppBytes") + engine.GetVariableNumeric("RokoArchiveBytes");
+                    }
+                    foreach (var volume in volumes) WindowsDisk.Require(volume.Key, volume.Value);
+                    if (fresh)
+                    {
+                        long data = engine.GetVariableNumeric("RokoDataBytes");
+                        long Required(DriveInfo drive) => Math.Max(WindowsDisk.MinimumFree,
+                            data + (volumes.TryGetValue(drive.Name, out long files) ? files : 0));
+                        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).ToArray();
+                        if (!drives.Any(d => d.AvailableFreeSpace >= Required(d)))
+                            throw new IOException("Free space or attach a local data drive. " + string.Join(" ", drives.Select(d =>
+                                $"{d.Name} has {d.AvailableFreeSpace / 1e9:N2} GB free and needs {Required(d) / 1e9:N2} GB.")));
+                    }
+                }
                 if (Directory.Exists(MaintenanceStop.Root))
                 {
                     maintenanceLock = MaintenanceStop.UpdateLock();
@@ -185,7 +215,6 @@ internal sealed class Bootstrapper : BootstrapperApplication
                 if (updateMode != null)
                 {
                     var programs = new List<string>();
-                    if (MaintenanceStop.Running()) programs.Add("RokoRAG application");
                     foreach (var process in LauncherLocks.Find(MaintenanceStop.Launcher))
                         programs.Add($"RokoRAG Setup or Control (PID {process.Pid})");
                     if (programs.Count != 0)
@@ -194,17 +223,20 @@ internal sealed class Bootstrapper : BootstrapperApplication
                         var choice = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                         decision = choice;
                         window.SetWizardActions("Before we can apply the updates, you need to close the following programs.\n\n" +
-                            string.Join("\n", programs) + "\n\nThe Console and search will be unavailable during maintenance.",
+                            string.Join("\n", programs),
                             ("Cancel", () => choice.TrySetResult(false)),
                             ("Back", () => { back = true; choice.TrySetResult(false); }),
-                            ("Stop RokoRAG now", () => choice.TrySetResult(true)));
+                            ("Close windows and continue", () => choice.TrySetResult(true)));
                         var stop = await choice.Task;
                         decision = null;
                         if (back) { ReleaseMaintenanceLock(); ShowUpdateModes(); return; }
                         if (!stop) { Finish(1602); return; }
                     }
                 }
-                if (MaintenanceStop.Running())
+                // Coordinated releases run from their protected release directory.
+                // Keep serving until the incoming wizard has verified disks and images.
+                bool coordinatedInstall = action == LaunchAction.Install && MaintenanceStop.ActiveRelease() != null;
+                if (!coordinatedInstall && MaintenanceStop.Running())
                 {
                     if (Interactive && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
                     { Finish(1602); return; }

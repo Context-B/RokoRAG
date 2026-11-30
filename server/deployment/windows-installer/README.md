@@ -101,7 +101,8 @@ Open the newer bundle and select **Quick Setup** to use saved settings or
 **Advanced Setup** to change memory, processor count, and the GPUs used by Docling
 and FastEmbed on the review page. Leave a GPU field blank to use CPU, or enter
 a GPU UUID shown by `nvidia-smi -L`. If Setup lists running
-programs, choose **Stop RokoRAG now** to continue. After Windows prepares
+Setup or Control windows, choose **Close windows and continue**. The running
+deployment stays available during the incoming release checks. After Windows prepares
 the packages, review recovery space and downtime. Choose **Back** to
 return to the version summary or **Install update** to begin. If the PC
 restarts during the update, reopen Setup and choose **Resume update**. Application

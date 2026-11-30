@@ -14,17 +14,10 @@ from uuid import UUID
 
 from scripts.deployment import docker_operations as ops, export_storage as storage
 from scripts.deployment.backup_store import Store, timestamp
+from scripts.deployment.export_storage import due
 from scripts.deployment.export_engine import Engine
 from scripts.deployment.ingress_manager import write
 from scripts.deployment.installation_paths import installation_directory
-
-
-def due(policy, last_attempt, now):
-    hour, minute = map(int, policy['hour'].split(':'))
-    scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if scheduled > now:
-        scheduled -= timedelta(days=1)
-    return not last_attempt or datetime.fromisoformat(last_attempt) < scheduled
 
 
 class Manager:
