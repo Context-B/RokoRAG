@@ -1186,15 +1186,8 @@ public partial class SetupWindow : Window
         var installed = SetupRelease.Active;
         var incoming = SetupRelease.Incoming;
         bool matchingRelease = installed == incoming;
-        string statusText = status.Stage switch
-        {
-            "ready" => "Running",
-            "stopped" => "Stopped. Start RokoRAG to open the Console.",
-            "stopping" => "Stopping RokoRAG. The Console is unavailable.",
-            "failed" => "RokoRAG could not start. The Console is unavailable.",
-            _ => "Starting RokoRAG. The Console will be available when it is ready."
-        };
-        Description.Text = $"{SetupInstallation.ConsoleUri()}\n\nInstalled version: {installed?.Version ?? "Earlier evaluation build"}\n{statusText}";
+        string details = $"{SetupInstallation.ConsoleUri()}\nInstalled version: {installed?.Version ?? "Earlier evaluation build"}";
+        Description.Text = details;
         if (status.Error != null && lastFailure == null) Feedback.Text = status.Error;
         Next.IsEnabled = status.Stage == "ready";
         void AddStatusActions()
@@ -1234,28 +1227,73 @@ public partial class SetupWindow : Window
             AddStatusActions();
             return;
         }
+        Heading.Text = status.Stage switch
+        {
+            "ready" => "Running",
+            "stopped" => "Stopped",
+            "stopping" => "Stopping",
+            "failed" => "Startup failed",
+            _ => "Starting"
+        };
+        Description.Text = "";
+        if (SetupInstallation.IsRunning())
+        {
+            AddButton("_Stop RokoRAG", async () =>
+            {
+                if (!await Decide("Stop RokoRAG?", "Searches stop until you start RokoRAG again. Your data is kept.", "_Stop now")) return;
+                busy = updating = true;
+                Next.IsEnabled = false;
+                Feedback.Text = "Stopping RokoRAG…";
+                try { using var operation = LockControl(); await Task.Run(MaintenanceStop.Stop); lastFailure = null; }
+                catch (Exception error) { lastFailure = error.Message; }
+                finally { busy = updating = false; ShowControl(); }
+            });
+        }
+        else
+            AddButton("_Start RokoRAG", async () =>
+            {
+                try
+                {
+                    if (busy) return;
+                    busy = true;
+                    using var operation = LockControl();
+                    if (matchingRelease && !SetupInstallation.HasNative)
+                        throw new InvalidOperationException("The Native file service is missing. Choose Repair the Native file service, then start RokoRAG again.");
+                    await Task.Run(() => SetupInstallation.Start(new()));
+                    await WaitForDeployment(); ShowControl();
+                }
+                catch (Exception error) { Feedback.Text = error.Message; }
+                finally { busy = false; }
+            });
+        if (matchingRelease) AddButton("Repair the _Native file service", async () =>
+        {
+            if (busy) return;
+            try
+            {
+                busy = updating = true;
+                using var operation = LockControl();
+                using var machine = await RequestWindowsApproval("repair the Native file service");
+                await Task.Run(() => machine.Run(new { operation = "native" }));
+                Feedback.Text = "The Native file service is ready.";
+            }
+            catch (Exception error) { Feedback.Text = error.Message; }
+            finally { busy = updating = false; }
+        });
+        Fields.Children.Add(new TextBlock
+        {
+            Text = details, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 12)
+        });
         if (!matchingRelease)
         {
             try
             {
                 var target = UpgradeCoordinator.CheckRelease().Target;
-                Description.Text += $"\n\nUpdate available: {target.Version}";
+                Fields.Children.Add(new TextBlock { Text = $"Update available: {target.Version}" });
                 AddButton("Open _Setup", async () => await HandOffToSetup());
-                Fields.Children.Add(new TextBlock { Text = "Administration", FontWeight = FontWeights.SemiBold,
-                    Margin = new Thickness(0, 12, 0, 8) });
             }
             catch (InvalidOperationException) { /* This installed package is not an applicable update. */ }
         }
         AddStatusActions();
-        if (matchingRelease && installed != null)
-        {
-            var advancedSettings = new Expander { Header = "Advanced settings" };
-            var settings = new StackPanel();
-            advancedSettings.Content = settings;
-            Fields.Children.Add(advancedSettings);
-            AddButton("_Provide an HTTPS certificate…", async () => await ChangeCertificate(installed), settings);
-            AddButton("_Generate a new evaluation certificate…", async () => await ChangeCertificate(installed, generated: true), settings);
-        }
         var saved = File.Exists(SetupInstallation.ResumePath)
             ? JsonSerializer.Deserialize<SetupInstallation.ResumeState>(File.ReadAllText(SetupInstallation.ResumePath)) : null;
         if (saved != null)
@@ -1277,51 +1315,15 @@ public partial class SetupWindow : Window
             };
             Fields.Children.Add(startup);
         }
-        if (SetupInstallation.IsRunning())
+        if (matchingRelease && installed != null)
         {
-            AddButton("_Stop RokoRAG", async () =>
-            {
-                if (!await Decide("Stop RokoRAG?", "Searches stop until you start RokoRAG again. Your data is kept.", "_Stop now")) return;
-                busy = updating = true;
-                Next.IsEnabled = false;
-                Feedback.Text = "Stopping RokoRAG…";
-                try { using var operation = LockControl(); await Task.Run(MaintenanceStop.Stop); lastFailure = null; }
-                catch (Exception error) { lastFailure = error.Message; }
-                finally { busy = updating = false; ShowControl(); }
-            });
-            if (matchingRelease) AddButton("Repair the _Native file service", async () =>
-            {
-                try
-                {
-                    busy = updating = true;
-                    using var operation = LockControl();
-                    using var machine = await RequestWindowsApproval("repair the Native file service");
-                    await Task.Run(() => machine.Run(new { operation = "native" }));
-                    Feedback.Text = "The Native file service is ready.";
-                }
-                catch (Exception error) { Feedback.Text = error.Message; }
-                finally { busy = updating = false; }
-            });
+            var advancedSettings = new Expander { Header = "Advanced settings" };
+            var settings = new StackPanel();
+            advancedSettings.Content = settings;
+            Fields.Children.Add(advancedSettings);
+            AddButton("_Provide an HTTPS certificate…", async () => await ChangeCertificate(installed), settings);
+            AddButton("_Generate a new evaluation certificate…", async () => await ChangeCertificate(installed, generated: true), settings);
         }
-        else
-            AddButton("_Start or repair RokoRAG", async () =>
-            {
-                try
-                {
-                    if (busy) return;
-                    busy = true;
-                    using var operation = LockControl();
-                    if (matchingRelease && (SetupInstallation.CurrentStatus().Stage == "failed" || !SetupInstallation.HasNative))
-                    {
-                        using var machine = await RequestWindowsApproval("repair the Native file service");
-                        await Task.Run(() => machine.Run(new { operation = "native" }));
-                    }
-                    SetupInstallation.Start(new());
-                    await WaitForDeployment(); ShowControl();
-                }
-                catch (Exception error) { Feedback.Text = error.Message; }
-                finally { busy = false; }
-            });
     }
 
     async Task<bool> RestoreInstallerStop()

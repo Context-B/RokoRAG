@@ -12,7 +12,15 @@
     <ScrollViewer x:Name="WizardScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="8,3,12,16">
         <TextBlock x:Name="Heading" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock x:Name="Description" TextWrapping="Wrap" Margin="0,12,0,16"/>
+        <TextBlock x:Name="Description" TextWrapping="Wrap" Margin="0,12,0,16">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock">
+              <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
         <StackPanel x:Name="Fields"/>
         <TextBlock x:Name="Feedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,8"/>
       </StackPanel>
