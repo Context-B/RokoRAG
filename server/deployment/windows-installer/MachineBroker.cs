@@ -20,11 +20,14 @@ internal sealed class MachineBroker : IDisposable
     readonly NamedPipeServerStream pipe;
     readonly StreamReader reader;
 
-    public MachineBroker()
+    public MachineBroker(bool recoverIdentity = false)
     {
         // Match the loaded wizard to its own MSI payload even after same-release rebuilds.
         var build = typeof(MachineBroker).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version;
-        var script = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG", "Setup", build, "machine.ps1");
+        var machine = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG", "Setup", build);
+        var script = Path.Combine(machine, "machine.ps1");
+        var recovery = Path.Combine(machine, "recovery", "RokoRAG.IdentityRecovery.exe");
+        if (recoverIdentity && !File.Exists(recovery)) throw new InvalidOperationException("Repair this Setup bundle to install administrator sign-in recovery.");
         if (!File.Exists(script)) throw new InvalidOperationException($"The machine components for wizard build {build} are missing. Repair this RokoRAG Setup bundle.");
         string name = $"RokoRAG.Setup.{Guid.NewGuid():N}";
         var security = new PipeSecurity();
@@ -37,12 +40,14 @@ internal sealed class MachineBroker : IDisposable
             PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 0, 0, security);
         try
         {
-            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+            var info = new ProcessStartInfo(recoverIdentity ? recovery : Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = machine,
                 // The helper is installed locally by MSI. Scope the policy to this invocation
                 // so Windows client defaults work and administrator-enforced Group Policy wins.
-                Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{script}\" -Pipe {name} -ClientProcess {Environment.ProcessId}"
+                Arguments = recoverIdentity ? $"{name} {Environment.ProcessId}" :
+                    $"-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \"{script}\" -Pipe {name} -ClientProcess {Environment.ProcessId}"
             };
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Windows could not start the elevated setup process.");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

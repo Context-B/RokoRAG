@@ -167,3 +167,24 @@ Keep enough local disk space for the private verification volume, a verified rol
 Setup checks the restored Windows folders through Native and reports paths that need attention. Fix drive mappings or permissions and re-enable affected watches in the Console. **Sync now** queues reachable active watches. **Later** resumes normal processing and schedules. Paused watches keep their reservations.
 
 The physical recovery acceptance test uses disposable storage. On a Windows build host, set `RUN_TDE_BACKUP_TEST=1` and `ROKORAG_WINDOWS_RECOVERY_CONSOLE` to the locally built Console image tag, then run `pytest tests/test_tde_backup.py` from `server`. It removes the source database, imports the recovery images into a fresh two-core WSLC guest, opens the restored PostgreSQL cluster using the recovered key, and checks document and vector queries.
+
+## Recover administrator sign-in
+
+On the Windows machine that hosts the installation, open **Start → RokoRAG → RokoRAG** to open Control. If the deployment is stopped, choose **Start RokoRAG** and wait for **Running**. Choose **Recover administrator sign-in…**, approve the Windows administrator prompt, enter the local RokoRAG administrator username, and choose **Find account**. A different Windows administrator can supply credentials at the Windows prompt.
+
+| Choose | What you need | Next sign-in |
+| --- | --- | --- |
+| **I lost my authenticator** | Your existing RokoRAG password | Select the lost device and enroll the replacement phone. |
+| **I forgot my password** | Your enrolled authenticator | Enter and confirm a temporary password. Sign in with it and your authenticator, then choose a permanent password. |
+| **I lost both** | Windows administrator approval | Enter and confirm a temporary password and select the lost device. Use the temporary password, choose a permanent one, and enroll the replacement phone. |
+
+Review the username and selected changes before confirming. After recovery, open the Console and complete sign-in. If recovery is interrupted, reopen it for the same account and resume. If the password change could not be confirmed, enter a new temporary password. Other enrolled devices and role assignments are preserved. For a federated account, use your organization's identity provider. If Control reports a revoked maintenance credential, identity maintenance must be restored before Control can recover the account.
+
+For release acceptance, run the recovery tests from the repository root:
+
+```powershell
+dotnet run --project server/tests/windows-identity-recovery -c Release
+server/.venv/Scripts/python.exe server/tests/windows-identity-recovery/live.py --session rokorag
+```
+
+The live test starts a disposable loopback Keycloak container using the session's installed image. It exercises all three recovery choices and signs in again with a fresh browser session after each. On the packaged Windows VM, also cancel the Windows administrator prompt and verify that the original credentials still work. Then open Control as the installation owner, approve recovery using a different Windows administrator, and verify that the owner can sign in to the original installation.

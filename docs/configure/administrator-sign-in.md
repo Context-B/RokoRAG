@@ -93,7 +93,12 @@ Indexed data, installation settings and Native pairing are retained. If initial
 account creation is required, run setup interactively without `--yes`. Unattended
 updates do not prompt once the initial Identity administrator grant is recorded.
 
-Recover an existing account through Keycloak's normal administrative recovery
+On **Windows WSLC**, a sole local Identity administrator who lost their phone,
+forgot their password, or lost both can use **RokoRAG Control → Recover administrator sign-in…**
+on the host. Windows administrator approval is required. Follow the
+[Windows recovery steps](../../server/deployment/windows-installer/README.md#recover-administrator-sign-in).
+
+On Linux, recover an existing account through Keycloak's normal administrative recovery
 process. Rerunning installation does not reset credentials.
 
 If every human account has been deleted from a local installation, rerun server

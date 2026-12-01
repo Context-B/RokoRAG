@@ -1495,6 +1495,24 @@ public partial class SetupWindow : Window
         Description.Text = "";
         if (SetupInstallation.IsRunning())
         {
+            if (status.Stage == "ready")
+                AddButton("Recover administrator _sign-in…", async () =>
+                {
+                    if (busy) return;
+                    busy = updating = true;
+                    try
+                    {
+                        using var operation = LockControl();
+                        using var broker = await Task.Run(() => new MachineBroker(recoverIdentity: true));
+                        await SignInRecovery.Connect(broker);
+                        var dialog = new SignInRecovery(broker) { Owner = this };
+                        if (dialog.ShowDialog() == true) await OpenConsole();
+                    }
+                    catch (Win32Exception error) when (error.NativeErrorCode == 1223)
+                    { Feedback.Text = "Windows administrator approval was canceled."; }
+                    catch (Exception error) { Feedback.Text = error.Message; }
+                    finally { busy = updating = false; }
+                });
             AddButton("_Stop RokoRAG", async () =>
             {
                 if (!await Decide("Stop RokoRAG?", "Searches stop until you start RokoRAG again. Your data is kept.", "_Stop now")) return;

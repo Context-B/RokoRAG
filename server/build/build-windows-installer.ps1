@@ -325,6 +325,10 @@ Copy-VerifiedRelease $native $nativePath (Join-Path $machine 'native-release')
 foreach ($script in 'machine.ps1','native-upgrade.ps1') {
     Copy-Item -LiteralPath (Join-Path $installer $script) -Destination $machine
 }
+$recovery = Join-Path $machine 'recovery'
+& dotnet publish (Join-Path $server 'deployment/windows-identity-recovery/RokoRAG.IdentityRecovery.csproj') -c Release -r win-x64 --self-contained false -o $recovery `
+    --artifacts-path (Join-Path $stage 'dotnet') "-p:FileVersion=$fileVersion"
+Sign-WindowsFile (Join-Path $recovery 'RokoRAG.IdentityRecovery.exe')
 $setup = Join-Path $machine 'setup'
 New-Item -ItemType Directory -Path $setup | Out-Null
 foreach ($file in 'runtime-account.ps1','wsl-account.ps1','native-audit.ps1','native-payload.ps1','runtime-security.cs') {
