@@ -54,6 +54,7 @@ Open `server/build/dist/RokoRAG-Setup.exe` after a successful build. Each
 successful rebuild replaces that file. The script prints the installer version
 and full path. If the installer is running, close it before publishing a new copy.
 Use `-UnsignedForTesting` for the separate `RokoRAG-Setup-unsigned-test.exe`.
+
 Release automation can pass the build inputs explicitly and choose an output
 folder with `-OutputDirectory`.
 
@@ -135,3 +136,15 @@ decline a certificate trust prompt, and decline a conflicting pairing. Verify
 that the existing installation stays usable after each retry. Complete the
 [installer acceptance checks](../../../docs/records/windows-installer-requirements.md#acceptance-checks)
 before marking the installer ready for customer evaluation.
+
+### Investigating a startup failure
+
+If an earlier install migrated PostgreSQL and stopped before the Console became ready, reopen Setup with the saved storage and profile. Matching migration settings use the ordinary retry path. When the migration fingerprint changes, Setup shows the database volume and offers **Create recovery copy and continue**. Setup checks ownership and disk space, copies and verifies the stopped WSL disk, deployment state and profile, then starts the candidate in maintenance mode. After a failed startup it restores the incomplete installation. Copy diagnostics includes the migration fingerprints and the last incomplete candidate’s status.
+
+An interrupted recovery appears when Setup reopens. Select **Resume update** to finish publication or restore the snapshot. Developers can exercise the guard and an offline database rollback using `dotnet run --project server/tests/windows-readiness -r win-x64 -- --incomplete-recovery`.
+
+On the failed Install screen, choose **Copy diagnostics** or **Save diagnostics** before retrying. If Setup was closed, reopen it and choose **Copy previous startup diagnostics** on **Check this PC**. The report includes the opening screen decision, saved resources when available, and the failed container’s state, elapsed wait, final probe and redacted log excerpts. The guest memory measurement is Linux-visible RAM in KiB. A missing out-of-memory flag means WSLC did not supply a value. Setup retains the report after closing the session, until the next deployment starts.
+
+For a small-host regression, compare a clean install with an install following an interrupted older wizard on equivalent 2-CPU, 8 GiB Windows guests. Preserve the interrupted guest’s storage and profile. Record the bundle versions, screens shown, resource summary and diagnostic from each run. Verify Console sign-in and a document conversion on each guest.
+
+Developers can run `dotnet run --project server/tests/windows-readiness -r win-x64` from the repository root to exercise a failed probe in a disposable WSLC session. Append `-- --docling-release <application-release-directory>` to exercise the packaged CPU Docling image and a document conversion in isolation.

@@ -1,0 +1,70 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.WSL.Containers;
+using RokoRAG.Deploy;
+using RokoRAG.Setup;
+
+// Integration regression: the installer must be able to explain an unhealthy
+// service after terminating its session, without copying secrets from its logs.
+string name = "readiness-test-" + Guid.NewGuid().ToString("N");
+var directory = Directory.CreateTempSubdirectory(name);
+var profile = new DeploymentProfile(name, directory.FullName, 4096, 2, new JsonObject());
+var commands = new Commands(name);
+var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
+try
+{
+    if (args is ["--incomplete-recovery"] or ["--incomplete-recovery", _])
+    {
+        IncompleteRecoveryAcceptance.Run(name, directory.FullName, args.ElementAtOrDefault(1));
+        return;
+    }
+    using var session = new Session(settings);
+    session.Start();
+    if (args is ["--docling-release", var release])
+    {
+        DoclingAcceptance.Run(commands, profile, Path.GetFullPath(release));
+        return;
+    }
+    try
+    {
+        commands.Wsl("pull", "busybox:1.36");
+        // Exit code 137 alone cannot establish an OOM kill. Keep it separate
+        // from the engine-reported flag and from a failed health check.
+        commands.Wsl("create", "--name", "exit-test", "busybox:1.36", "sh", "-c", "exit 137");
+        commands.Wsl("start", "exit-test");
+        if (!SpinWait.SpinUntil(() => (string?)JsonNode.Parse(commands.Wsl("inspect", "exit-test"))![0]!["State"]!["Status"] == "exited",
+            TimeSpan.FromSeconds(10))) throw new Exception("The fixture did not exit.");
+        try
+        {
+            Runtime.WaitForContainer(profile, commands, "exit-test", false, null);
+            throw new Exception("An exited service passed readiness.");
+        }
+        catch (ReadinessFailure exited) when (exited.Evidence is { Container: "exit-test", ContainerState: "exited",
+            ExitCode: 137, Health: null } && exited.Evidence.OOMKilled != true) { }
+        commands.Wsl("run", "-d", "--name", "docling-test", "--health-interval", "1s", "--health-retries", "1",
+            "--health-cmd", "echo 'connection refused probe-secret'; exit 1",
+            "busybox:1.36", "sh", "-c", "echo 'MemoryError log-secret' >&2; sleep 300");
+        Runtime.WaitForContainer(profile, commands, "docling-test", false, null);
+        throw new Exception("An unhealthy container passed readiness.");
+    }
+    catch (ReadinessFailure failure)
+    {
+        commands.Wsl("system", "session", "terminate");
+        string report = Path.Combine(directory.FullName, "status.json");
+        // Failure to reopen the profile must not lose the evidence from WSL.
+        SetupInstallation.SaveReadinessFailure(report, Path.Combine(directory.FullName, "missing.json"), "Waiting for docling", failure);
+        string json = File.ReadAllText(report);
+        var status = JsonSerializer.Deserialize<SetupInstallation.Status>(json);
+        var evidence = status?.Readiness;
+        if (status?.Stage != "failed" || evidence is not { Health: "unhealthy", ProbeExitCode: 1, GuestCpus: 2,
+            GuestMemoryKiB: > 0, RequestedMemoryMiB: 4096, ProbeFinishedAt: not null } ||
+            evidence.ProbeOutput != "connection refused" || evidence.LogExcerpt != "MemoryError" ||
+            json.Contains("probe-secret") || json.Contains("log-secret"))
+            throw new Exception("Unexpected persisted readiness evidence: " + json);
+        Console.WriteLine($"Verified redacted health probe and logs after session shutdown. Guest reported {evidence.GuestMemoryKiB} KiB and {evidence.GuestCpus} CPUs.");
+    }
+}
+finally
+{
+    directory.Delete(recursive: true);
+}

@@ -7,7 +7,7 @@ namespace RokoRAG.Deploy;
 
 internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
     JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null,
-    Action<string>? activity = null)
+    Action<string>? activity = null, MigrationConflict? recovery = null)
 {
     readonly string owner = profile.Name;
     readonly JsonObject services = stack["services"]!.AsObject();
@@ -267,10 +267,18 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         void Save() => Installation.Write(ledgerPath, ledger.ToJsonString());
         var job = services["one-time-db-migrate"]!;
         string migration = Fingerprint(job);
-        if (!maintenancePort.HasValue && ledger["migration"] != null && (string?)ledger["migration"] != migration)
-            throw new InvalidOperationException("Release upgrades require backup and migration support. The installed database has been preserved.");
+        string? savedMigration = (string?)ledger["migration"];
+        var conflict = new MigrationConflict(savedMigration, migration, databaseVolume, (string?)ledger["id"], (string?)ledger["databaseCreated"]);
+        if (recovery != null && (!maintenancePort.HasValue || recovery != conflict))
+            throw new InvalidDataException("The database or incoming migration changed after review. Reopen Setup to review it again.");
         var recordedVolume = commands.Inspect("volume", databaseVolume);
         bool hasVolume = recordedVolume != null;
+        bool needsReview = !maintenancePort.HasValue && savedMigration != null && savedMigration != migration;
+        if ((recovery != null || needsReview) && (!Guid.TryParse(conflict.InstallationId, out _) || string.IsNullOrWhiteSpace(conflict.VolumeCreated) ||
+            (string?)recordedVolume?["Labels"]?["rokorag.installation"] != owner || (string?)ledger["database"] != databaseVolume ||
+            (string?)recordedVolume?["CreatedAt"] != conflict.VolumeCreated))
+            throw new DatabaseIdentityFailure();
+        if (needsReview) throw new MigrationReviewRequired(conflict);
         if (ledger["databaseCreated"] != null && (string?)recordedVolume?["CreatedAt"] != (string?)ledger["databaseCreated"])
             throw new InvalidDataException("The saved PostgreSQL volume has been replaced.");
         if (ledger.ContainsKey("database") && (!hasVolume || (string?)ledger["database"] != databaseVolume))
@@ -505,28 +513,63 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             ? test.Skip(1).Select(arg => (string)arg!).ToArray()
             : null;
 
-    void Wait(string name, bool job, string[]? directCheck = null)
+    void Wait(string name, bool job, string[]? directCheck = null) =>
+        WaitForContainer(profile, commands, name, job, directCheck);
+
+    internal static void WaitForContainer(DeploymentProfile profile, Commands commands, string name,
+        bool job, string[]? directCheck)
     {
-        // Allow initial CPU model loading and Keycloak schema initialization.
-        var deadline = DateTime.UtcNow.AddMinutes(5);
-        do
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        JsonNode? info = null;
+        string reason = "Could not inspect the container during startup.";
+        try
         {
-            var info = JsonNode.Parse(commands.Wsl("inspect", name))![0]!["State"]!;
-            if ((string?)info["Status"] == "exited")
+            WaitForReady();
+        }
+        catch (Exception error)
+        {
+            ReadinessFailure failure;
+            try { failure = ReadinessFailure.Capture(profile, commands, name, reason, elapsed.Elapsed, info, error); }
+            catch (Exception)
             {
-                if (job && (int?)info["ExitCode"] == 0) return;
-                throw new InvalidOperationException($"{name} exited with {info["ExitCode"]}. Inspect its logs before retrying.");
+                failure = new(new(name, reason, (long)elapsed.Elapsed.TotalSeconds, null, null, null,
+                    null, null, null, null, profile.Memory, profile.Cpus, null, null,
+                    "Could not read readiness evidence."), error);
             }
-            string? health = (string?)info["Health"]?["Status"];
-            if (health == "unhealthy") throw new InvalidOperationException($"{name} is unhealthy.");
-            if (!job && (bool?)info["Running"] == true && health is null or "healthy")
+            throw failure;
+        }
+
+        void WaitForReady()
+        {
+            // Allow initial CPU model loading and Keycloak schema initialization.
+            do
             {
-                if (directCheck != null)
-                    commands.Wsl(["exec", name, .. directCheck]);
-                return;
-            }
-            Thread.Sleep(1000);
-        } while (DateTime.UtcNow < deadline);
-        throw new TimeoutException($"Timed out waiting for {name}.");
+                info = JsonNode.Parse(commands.Wsl("inspect", name))![0]!["State"]!;
+                if ((string?)info["Status"] == "exited")
+                {
+                    if (job && (int?)info["ExitCode"] == 0) return;
+                    reason = $"Container exited with code {info["ExitCode"]}.";
+                    throw new InvalidOperationException(reason);
+                }
+                string? health = (string?)info["Health"]?["Status"];
+                if (health == "unhealthy")
+                {
+                    reason = "The container health check reported unhealthy.";
+                    throw new InvalidOperationException(reason);
+                }
+                if (!job && (bool?)info["Running"] == true && health is null or "healthy")
+                {
+                    if (directCheck != null)
+                    {
+                        reason = "The startup command failed.";
+                        commands.Wsl(["exec", name, .. directCheck]);
+                    }
+                    return;
+                }
+                Thread.Sleep(1000);
+            } while (elapsed.Elapsed < TimeSpan.FromMinutes(5));
+            reason = "The container did not become ready before the five-minute deadline.";
+            throw new TimeoutException(reason);
+        }
     }
 }

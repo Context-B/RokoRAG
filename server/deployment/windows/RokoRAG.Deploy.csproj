@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="RokoRAG.Readiness.Tests" />
     <InternalsVisibleTo Include="RokoRAG.Setup" />
     <PackageReference Include="Microsoft.WSL.Containers" Version="3.0.5" />
     <PackageReference Include="JsonSchema.Net" Version="7.3.4" />

@@ -43,6 +43,11 @@ public partial class SetupWindow : Window
     readonly string? launchingBundle = Environment.GetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC");
     readonly List<(DateTimeOffset Time, string Operation)> installSteps = new();
     Exception? installError;
+    readonly bool openedWithProfile = File.Exists(SetupInstallation.ProfilePath);
+    readonly bool openedWithResume = File.Exists(SetupInstallation.ResumePath);
+    string openingRoute = "Welcome";
+    SetupInstallation.Opening? attemptOpening;
+    SetupInstallation.Opening CurrentOpening => new(openingRoute, openedWithProfile, openedWithResume);
     string? imagePreflightDetails;
     object? updateReview;
     SetupInstallation.Resources? updateResources;
@@ -102,6 +107,7 @@ public partial class SetupWindow : Window
                 }
                 if (control)
                 {
+                    openingRoute = "Control requested";
                     ShowControl();
                     var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
                     refresh.Tick += (_, _) =>
@@ -114,7 +120,12 @@ public partial class SetupWindow : Window
                     Closed += (_, _) => refresh.Stop();
                     return;
                 }
-                if (File.Exists(SetupInstallation.CompletedPath)) { ShowInstalledSetup(openUpdateReview); return; }
+                if (File.Exists(SetupInstallation.CompletedPath) || UpgradeCoordinator.Pending != null)
+                {
+                    openingRoute = UpgradeCoordinator.Pending != null ? "Interrupted recovery or update" :
+                        openUpdateReview ? "Update review requested for completed install" : "Completed installation";
+                    ShowInstalledSetup(openUpdateReview); return;
+                }
                 await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
                 Restore();
                 Render();
@@ -217,15 +228,22 @@ public partial class SetupWindow : Window
         port = (int)saved["ingress"]!["port"]!;
         storage = (string)saved["wsl_containers"]!["storage_path"]!;
         draftResources = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
+        openingRoute = "Welcome with saved profile";
         advanced = (string?)saved["ingress"]!["mode"] == "manual";
         if (!File.Exists(SetupInstallation.ResumePath)) return;
         var resume = JsonSerializer.Deserialize<SetupInstallation.ResumeState>(File.ReadAllText(SetupInstallation.ResumePath));
         if (resume == null) return;
+        attemptOpening = resume.Opening;
         atSignIn = resume.StartAtSignIn;
         createLocalAccount = resume.CreateLocalAccount;
         if (!SetupInstallation.HasNative) account = resume.Account;
         step = 1;
+        openingRoute = "Check this PC with saved profile and resume record";
     }
+
+    string ResourceSummary() => $"{draftResources.Memory:N0} MiB WSL memory, " +
+        $"{draftResources.Cpus?.ToString() ?? "default"} WSL processors, {draftResources.Pipelines} file pipelines, " +
+        $"{draftResources.Parsing} concurrent parsing, {draftResources.Embedding} concurrent embedding.";
 
     void Render()
     {
@@ -262,7 +280,7 @@ public partial class SetupWindow : Window
                 var path = TextField("_Storage folder", storage);
                 var pathError = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
                 Fields.Children.Add(pathError);
-                var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced };
+                var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced || openedWithProfile };
                 var tuning = new StackPanel(); tuningOptions.Content = tuning; Fields.Children.Add(tuningOptions);
                 string doclingDevice = draftResources.DoclingGpu, embedDevice = draftResources.FastEmbedGpu;
                 bool ValidateStorage(bool resourcesValid)
@@ -293,6 +311,7 @@ public partial class SetupWindow : Window
                 };
                 Description.Text += " Setup checks free space on the Windows staging drive and the selected storage drive.";
                 path.IsReadOnly = !SetupInstallation.CanTuneDraft();
+                if (path.IsReadOnly) Description.Text += " Storage and resource settings are locked because the deployment is running or its storage has already been created.";
                 break;
             case 3:
                 Description.Text = "Native uses a Windows account to read folders and check permissions. Choose an account that can read the folders you want to index. Setup uses its password only to register the Windows service.";
@@ -391,6 +410,7 @@ public partial class SetupWindow : Window
                 break;
             case 7:
                 Description.Text = "Setup will keep completed work so you can retry an interrupted installation.";
+                Description.Text += "\n\nResource settings: " + ResourceSummary();
                 Fields.Children.Add(new ProgressBar { IsIndeterminate = busy, Height = 7 });
                 break;
             case 8:
@@ -416,6 +436,7 @@ public partial class SetupWindow : Window
         var diagnostics = new Button { Content = "Save _diagnostics", HorizontalAlignment = HorizontalAlignment.Left };
         diagnostics.Click += (_, _) => SaveDiagnostics();
         Fields.Children.Add(diagnostics);
+        if (SetupInstallation.CurrentStatus().Readiness != null) AddButton("_Copy previous startup diagnostics", CopyDiagnostics);
         void Report(string operation)
         {
             installSteps.Add((DateTimeOffset.UtcNow, operation));
@@ -738,9 +759,11 @@ public partial class SetupWindow : Window
             SetupInstallation.CreateProfile(address, port, storage, draftResources);
         }
         else SetupInstallation.SaveDraftResources(draftResources, storage);
-        SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount));
+        attemptOpening = CurrentOpening;
+        SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening));
         busy = true; step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
+        var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret };
         try
         {
             Report("Checking whether deployment is already running");
@@ -776,7 +799,6 @@ public partial class SetupWindow : Window
                 Report("Checking trust for the Console certificate");
                 await ApproveCertificateTrust(certificate);
                 Report("Checking the Native pairing");
-                var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret };
                 var identity = Path.Combine(installation.State, "identity", "identity.json");
                 var active = (status["controllers"]?.AsArray() ?? []).FirstOrDefault(item => (bool?)item?["active"] == true);
                 var saved = File.Exists(identity) ? JsonNode.Parse(File.ReadAllText(identity)) : null;
@@ -793,11 +815,24 @@ public partial class SetupWindow : Window
                     inputs.PairingCode = (string?)((await Task.Run(() => machine.Run(new { operation = "pair", controller = activeId })))["code"]);
                 }
                 Report("Staging and verifying the release, then starting the deployment");
-                await Task.Run(() => SetupInstallation.Start(inputs));
-                administratorSecret = null;
+                if (!UpgradeCoordinator.CanReview(SetupInstallation.CurrentStatus()))
+                    await Task.Run(() => SetupInstallation.Start(inputs));
             }
             Report("Waiting for deployment readiness");
-            await WaitForDeployment();
+            try { await WaitForDeployment(); }
+            catch (InvalidOperationException) when (UpgradeCoordinator.CanReview(SetupInstallation.CurrentStatus()))
+            {
+                var reviewed = SetupInstallation.CurrentStatus();
+                var volume = reviewed.Migration!.Volume;
+                if (!await Decide("Recover the incomplete installation?",
+                    $"Database {volume} was migrated by an earlier release. Setup will verify a recovery copy of the stopped database and its settings before trying the incoming migration. If startup fails, Setup will restore the incomplete installation.",
+                    "_Create recovery copy and continue"))
+                    throw new OperationCanceledException("Database recovery was deferred. The saved migration is preserved.");
+                Report("Recovering the incomplete installation");
+                var progress = new Progress<string>(message => Feedback.Text = message);
+                await Task.Run(() => UpgradeCoordinator.RunIncomplete(reviewed, inputs, progress));
+            }
+            administratorSecret = null;
             step = 8; Render();
             Feedback.Text = SetupInstallation.CurrentStatus().Error ?? "";
         }
@@ -806,6 +841,7 @@ public partial class SetupWindow : Window
             installError = error;
             lastFailure = Feedback.Text = $"{installSteps[^1].Operation} failed. {error.Message}";
             AddButton("_Review setup choices", () => { step = 2; Render(); });
+            AddButton("_Copy diagnostics", CopyDiagnostics);
             AddButton("Save _diagnostics", SaveDiagnostics);
         }
         finally
@@ -919,7 +955,9 @@ public partial class SetupWindow : Window
         if (UpgradeCoordinator.Pending is { } pending)
         {
             Heading.Text = "A RokoRAG update needs attention";
-            Description.Text = $"Update from {pending.Previous.Version} to {pending.Target.Version}. Setup will finish the update or recover the previous release.";
+            Description.Text = pending.ReviewedMigration != null
+                ? $"Setup will finish publishing version {pending.Target.Version} or restore the incomplete installation from its recovery copy."
+                : $"Update from {pending.Previous!.Version} to {pending.Target.Version}. Setup will finish the update or recover the previous release.";
             Feedback.Text = lastFailure ?? pending.Failure ?? "";
             SetSetupAction("_Resume update", () => UpdateInstallation(resume: true));
         }
@@ -1427,6 +1465,12 @@ public partial class SetupWindow : Window
             if (finishedTarget == null || lastFailure != null) ShowInstalledSetup();
             else if (SetupRelease.Active == finishedTarget)
                 ShowSetupCompletion("Update complete", $"RokoRAG {finishedTarget.Version} is running. Open RokoRAG Control from the Start menu to manage it.");
+            else if (SetupRelease.Active == null)
+            {
+                await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
+                Restore(); Render();
+                Feedback.Text = "The incomplete installation was preserved. Review the saved settings to retry.";
+            }
             else
                 ShowSetupCompletion("The previous release was restored", $"RokoRAG {SetupRelease.Active?.Version} is running. You can reopen Setup to retry the update.");
         }
@@ -1469,24 +1513,42 @@ public partial class SetupWindow : Window
         };
     }
 
+    string DiagnosticReport()
+    {
+        var data = new { WindowsBuild = Environment.OSVersion.Version.Build, NativeInstalled = SetupInstallation.HasNative,
+            Build = BuildDiagnostics(),
+            Opening = CurrentOpening, InstallAttemptOpening = attemptOpening,
+            Status = SetupInstallation.CurrentStatus(), SetupScreen = Heading.Text, Error = lastFailure,
+            InstallSteps = installSteps.Select(s => new { Utc = s.Time, s.Operation }),
+            InstallFailure = installError == null ? null : new {
+                Operation = installSteps[^1].Operation,
+                Type = installError.GetType().FullName, installError.HResult, installError.StackTrace,
+                Cause = installError.InnerException?.GetType().FullName
+            },
+            ImagePreflightDetails = imagePreflightDetails,
+            Update = UpgradeCoordinator.Pending,
+            LastIncompleteCandidate = File.Exists(UpgradeCoordinator.LastCandidateStatus)
+                ? JsonNode.Parse(File.ReadAllText(UpgradeCoordinator.LastCandidateStatus)) : null };
+        return JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    void CopyDiagnostics()
+    {
+        try
+        {
+            Clipboard.SetText(DiagnosticReport());
+            Feedback.Text = (lastFailure is null ? "" : lastFailure + "\n\n") + "Diagnostics copied.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException) { Feedback.Text = "The clipboard is unavailable. Use Save diagnostics."; }
+    }
+
     void SaveDiagnostics()
     {
         var dialog = new Microsoft.Win32.SaveFileDialog { FileName = "rokorag-setup-diagnostics.json", Filter = "JSON files (*.json)|*.json" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
-            var data = new { WindowsBuild = Environment.OSVersion.Version.Build, NativeInstalled = SetupInstallation.HasNative,
-                Build = BuildDiagnostics(),
-                Status = SetupInstallation.CurrentStatus(), SetupScreen = Heading.Text, Error = lastFailure,
-                InstallSteps = installSteps.Select(s => new { Utc = s.Time, s.Operation }),
-                InstallFailure = installError == null ? null : new {
-                    Operation = installSteps[^1].Operation,
-                    Type = installError.GetType().FullName, installError.HResult, installError.StackTrace,
-                    Cause = installError.InnerException?.GetType().FullName
-                },
-                ImagePreflightDetails = imagePreflightDetails,
-                Update = UpgradeCoordinator.Pending };
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(dialog.FileName, DiagnosticReport());
             Feedback.Text = (lastFailure is null ? "" : lastFailure + "\n\n") + "Diagnostics saved.";
         }
         catch (IOException error) { Feedback.Text = error.Message; }

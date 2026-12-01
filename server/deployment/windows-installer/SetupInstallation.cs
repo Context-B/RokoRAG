@@ -33,8 +33,11 @@ internal static class SetupInstallation
     internal static bool HasNative => NativeServiceAccount != null;
     internal static string? NativeServiceAccount => (string?)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent", "ObjectName", null);
 
-    internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount);
-    internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null);
+    internal sealed record Opening(string Route, bool ProfilePresent, bool ResumePresent);
+    internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount, Opening? Opening = null);
+    internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null,
+        ReadinessEvidence? Readiness = null, Resources? SavedResources = null, MigrationConflict? Migration = null,
+        bool? ActiveReleasePresent = null, bool? ReadyMarkerPresent = null, string? GuardRelease = null);
     internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
         string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
 
@@ -274,6 +277,7 @@ internal static class SetupInstallation
         if (!owner) return 0;
         var transaction = UpgradeCoordinator.Pending;
         if (maintenance && (transaction?.Phase != "candidate" || transaction.To != SetupRelease.Incoming.Id)) return 1;
+        inputs.ReviewedMigration = maintenance ? transaction!.ReviewedMigration : null;
         using var publish = maintenance ? new EventWaitHandle(false, EventResetMode.ManualReset, PublishEvent) : null;
         // An already-running wizard may have installed WSL since its PATH was read.
         var wslDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL");
@@ -322,6 +326,23 @@ internal static class SetupInstallation
         }
         catch (Exception error)
         {
+            if (error is DatabaseIdentityFailure)
+            {
+                Set("failed", error.Message);
+                return 1;
+            }
+            if (error is MigrationReviewRequired guard)
+            {
+                Installation.Write(StatePath, JsonSerializer.Serialize(new Status("failed", guard.Message, "Checking the saved database migration",
+                    Migration: guard.Conflict, ActiveReleasePresent: SetupRelease.Active != null,
+                    ReadyMarkerPresent: File.Exists(CompletedPath), GuardRelease: SetupRelease.Incoming.Id)));
+                return 1;
+            }
+            if (error is ReadinessFailure readiness)
+            {
+                SaveReadinessFailure(StatePath, ProfilePath, activity, readiness);
+                return 1;
+            }
             if (error is ImagePreflightException pull)
             {
                 Set("failed", $"Setup stopped at {activity ?? stage}. {pull.Message}", $"{pull.Reference}\n{pull.InnerException?.Message}");
@@ -333,6 +354,15 @@ internal static class SetupInstallation
             Set("failed", $"Setup stopped at {activity ?? stage}. {message} ({error.GetType().Name})");
             return 1;
         }
+    }
+
+    internal static void SaveReadinessFailure(string statePath, string profilePath, string? activity, ReadinessFailure failure)
+    {
+        Resources? saved = null;
+        try { saved = Resources.FromProfile(DeploymentProfile.Read(profilePath)); }
+        catch (Exception) { /* The captured session evidence survives an unreadable profile. */ }
+        Installation.Write(statePath, JsonSerializer.Serialize(new Status("failed", failure.Message, activity,
+            Readiness: failure.Evidence, SavedResources: saved)));
     }
 
     internal static Uri ConsoleUri()

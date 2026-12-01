@@ -8,9 +8,10 @@ namespace RokoRAG.Setup;
 // The on-disk stage is written before crossing a boundary that changes the
 // installed release. Recovery can therefore decide whether to restore or
 // finish publishing without guessing from process state.
-internal static class UpgradeCoordinator
+internal static partial class UpgradeCoordinator
 {
-    internal sealed record Transaction(Guid Id, SetupRelease Previous, SetupRelease Target, string Phase, string? Failure = null)
+    internal sealed record Transaction(Guid Id, SetupRelease? Previous, SetupRelease Target, string Phase, string? Failure = null,
+        MigrationConflict? ReviewedMigration = null)
     {
         internal string To => Target.Id;
     }
@@ -76,7 +77,12 @@ internal static class UpgradeCoordinator
             throw new InvalidOperationException("Recover the previous configuration before updating.");
         if (Pending is { } interrupted)
         {
-            if (MaintenanceStop.Matches(interrupted.Previous.Id)) MaintenanceStop.Clear();
+            if (interrupted.ReviewedMigration != null)
+            {
+                RecoverIncomplete(interrupted, progress);
+                return;
+            }
+            if (MaintenanceStop.Matches(interrupted.Previous!.Id)) MaintenanceStop.Clear();
             using var broker = interrupted.Phase == "quiescing" ? null : requestApproval("recover the Native file service");
             Recover(interrupted, broker, progress);
             return;
@@ -141,15 +147,7 @@ internal static class UpgradeCoordinator
             if (installerStopped) MaintenanceStop.Clear();
             progress.Report("Stopping the current release and taking a verified recovery copy…");
             StopRuntime();
-            var snapshot = ApplicationSnapshot(update, storage);
-            RecoveryFiles.CopyTree(installation.State, snapshot.State);
-            RecoveryFiles.CopyTree(storage, snapshot.Storage);
-            File.Copy(SetupInstallation.ProfilePath, snapshot.Profile);
-            using (var original = File.OpenRead(SetupInstallation.ProfilePath))
-            using (var copied = File.OpenRead(snapshot.Profile))
-                if (!System.Security.Cryptography.SHA256.HashData(original).AsSpan()
-                    .SequenceEqual(System.Security.Cryptography.SHA256.HashData(copied)))
-                    throw new IOException("The recovery copy of the deployment profile did not pass verification.");
+            var snapshot = TakeSnapshot(update, installation.State, storage);
 
             update = Save(update with { Phase = "native" });
             progress.Report("Updating and verifying the Windows Native service…");
@@ -189,6 +187,25 @@ internal static class UpgradeCoordinator
         return (Path.Combine(directory, "state"), disk, Path.Combine(directory, "deployment.json"));
     }
 
+    static (string State, string Storage, string Profile) TakeSnapshot(Transaction update, string state, string storage)
+    {
+        var snapshot = ApplicationSnapshot(update, storage);
+        RecoveryFiles.CopyTree(state, snapshot.State);
+        RecoveryFiles.CopyTree(storage, snapshot.Storage);
+        CopyVerified(SetupInstallation.ProfilePath, snapshot.Profile);
+        return snapshot;
+    }
+
+    static void CopyVerified(string from, string to)
+    {
+        File.Copy(from, to);
+        using var original = File.OpenRead(from);
+        using var copied = File.OpenRead(to);
+        if (!System.Security.Cryptography.SHA256.HashData(original).AsSpan()
+            .SequenceEqual(System.Security.Cryptography.SHA256.HashData(copied)))
+            throw new IOException($"Recovery copy failed verification for {Path.GetFileName(from)}.");
+    }
+
     static void Recover(Transaction update, MachineBroker? machine, IProgress<string> progress)
     {
         if (update.Phase == "committed")
@@ -226,7 +243,7 @@ internal static class UpgradeCoordinator
             else StopRuntime();
             update = Save(update with { Phase = "restored" });
         }
-        update.Previous.Activate();
+        update.Previous!.Activate();
         machine?.Run(new { operation = "native-commit", id = update.Id });
         SetupInstallation.Start(new(), update.Previous);
         WaitFor("ready", progress);

@@ -36,6 +36,41 @@ internal sealed class Commands(string session)
     }
 
     public string Wsl(params string[] args) => Run("wslc", ["--session", session, .. args]);
+
+    // A broken session must not hold up cleanup. Drain both pipes, keeping only
+    // their tails because container logs may contain very long individual lines.
+    internal string? Diagnostic(params string[] args)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var start = new ProcessStartInfo("wslc") { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "--session", session }.Concat(args)) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        async Task<string> Tail(StreamReader reader)
+        {
+            var tail = "";
+            char[] buffer = new char[2048];
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), deadline.Token)) > 0)
+            {
+                tail += new string(buffer, 0, count);
+                if (tail.Length > 8192) tail = tail[^8192..];
+            }
+            return tail;
+        }
+        try
+        {
+            var streams = Task.WhenAll(Tail(process.StandardOutput), Tail(process.StandardError));
+            process.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
+            var output = streams.GetAwaiter().GetResult();
+            return process.ExitCode == 0 ? string.Join("\n", output).Trim() : null;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            return null;
+        }
+    }
     public string WslWithInput(string input, params string[] args) =>
         Run("wslc", ["--session", session, .. args], input: input);
 

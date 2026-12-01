@@ -107,7 +107,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password })); }
             finally { inputs.ClearPassword(); }
         }
-        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity);
+        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration);
         try
         {
             runtime.RemoveDisabledClaudeServices();
@@ -133,7 +133,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             // Failed setup can be retried without rebuilding storage or leaving a
             // half-started session holding the Console port.
             try { runtime.StopAndQuiesce(); commands.Wsl("system", "session", "terminate"); }
-            catch (InvalidOperationException) { /* Preserve the original stage failure. */ }
+            catch (Exception) { /* Cleanup must preserve the original stage failure. */ }
             throw;
         }
 

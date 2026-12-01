@@ -9,6 +9,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="RokoRAG.Readiness.Tests" />
     <ProjectReference Include="../windows/RokoRAG.Deploy.csproj" />
   </ItemGroup>
 </Project>
