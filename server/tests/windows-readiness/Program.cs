@@ -62,6 +62,7 @@ try
             json.Contains("probe-secret") || json.Contains("log-secret"))
             throw new Exception("Unexpected persisted readiness evidence: " + json);
         Console.WriteLine($"Verified redacted health probe and logs after session shutdown. Guest reported {evidence.GuestMemoryKiB} KiB and {evidence.GuestCpus} CPUs.");
+        SetupPageAcceptance.Run(directory.FullName, failure);
     }
 }
 finally

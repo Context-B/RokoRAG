@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -245,6 +246,15 @@ public partial class SetupWindow : Window
         $"{draftResources.Cpus?.ToString() ?? "default"} WSL processors, {draftResources.Pipelines} file pipelines, " +
         $"{draftResources.Parsing} concurrent parsing, {draftResources.Embedding} concurrent embedding.";
 
+    internal static string PcReadiness(WindowsHost host, SetupInstallation.Resources resources)
+    {
+        string memory = resources.Memory % 1024 == 0 ? $"{resources.Memory / 1024:N0} GiB" : $"{resources.Memory:N0} MiB";
+        string processors = resources.Cpus switch { null => ". Processor count uses the WSL default.", 1 => " and 1 processor.", var count => $" and {count} processors." };
+        return $"Windows and WSL Containers are ready.\n\nWindows has {host.MemoryBytes / (double)(1L << 30):0.#} GiB of RAM and " +
+            $"{host.Processors} logical processors. Windows currently has {host.AvailableBytes / (double)(1L << 30):0.#} GiB of RAM available." +
+            $"\n\nWSL Containers is configured to use {memory} of RAM{processors}";
+    }
+
     void Render()
     {
         primaryAction = null;
@@ -476,11 +486,10 @@ public partial class SetupWindow : Window
                     throw new InvalidOperationException("The required WSL version or container components are still missing.");
             }
             host = WindowsHost.Check();
-            Feedback.Text = $"Windows and WSL Containers are ready. {host.Processors} logical processors, " +
-                $"{host.MemoryBytes / (double)(1L << 30):0.#} GiB RAM, {host.AvailableBytes / (double)(1L << 30):0.#} GiB currently available.";
+            Feedback.Text = PcReadiness(host, draftResources);
             if (host.AvailableBytes < ((ulong)draftResources.Memory << 20))
             {
-                Feedback.Text += $" Available RAM is below the {draftResources.Memory:N0} MiB WSL allocation. Close other apps if startup is slow.";
+                Feedback.Text += $"\n\nAvailable Windows RAM is below the {draftResources.Memory:N0} MiB WSL allocation. Close other apps if startup is slow.";
                 AddButton("Check _again", CheckPc);
             }
             Next.IsEnabled = true;
@@ -748,24 +757,25 @@ public partial class SetupWindow : Window
             installSteps.Add((DateTimeOffset.UtcNow, operation));
             Feedback.Text = operation + "…";
         }
-        if (diskSpace.StorageError(storage, draftResources.DoclingGpu, draftResources.FastEmbedGpu) is string diskError)
-            throw new IOException(diskError);
-        if (!File.Exists(SetupInstallation.ProfilePath))
-        {
-            if (administratorSecret == null || (!SetupInstallation.HasNative && nativeSecret == null))
-                throw new InvalidOperationException("Review the File access and Administrator steps before retrying.");
-            SetupInstallation.ValidateAddress(address);
-            Installation.CheckPort(port);
-            SetupInstallation.CreateProfile(address, port, storage, draftResources);
-        }
-        else SetupInstallation.SaveDraftResources(draftResources, storage);
-        attemptOpening = CurrentOpening;
-        SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening));
         busy = true; step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
         var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret };
         try
         {
+            Report("Checking storage and saving setup choices");
+            if (diskSpace.StorageError(storage, draftResources.DoclingGpu, draftResources.FastEmbedGpu) is string diskError)
+                throw new IOException(diskError);
+            if (!File.Exists(SetupInstallation.ProfilePath))
+            {
+                if (administratorSecret == null || (!SetupInstallation.HasNative && nativeSecret == null))
+                    throw new InvalidOperationException("Review the File access and Administrator steps before retrying.");
+                SetupInstallation.ValidateAddress(address);
+                Installation.CheckPort(port);
+                SetupInstallation.CreateProfile(address, port, storage, draftResources);
+            }
+            else SetupInstallation.SaveDraftResources(draftResources, storage);
+            attemptOpening = CurrentOpening;
+            SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening));
             Report("Checking whether deployment is already running");
             if (!SetupInstallation.IsRunning())
             {
@@ -838,11 +848,7 @@ public partial class SetupWindow : Window
         }
         catch (Exception error)
         {
-            installError = error;
-            lastFailure = Feedback.Text = $"{installSteps[^1].Operation} failed. {error.Message}";
-            AddButton("_Review setup choices", () => { step = 2; Render(); });
-            AddButton("_Copy diagnostics", CopyDiagnostics);
-            AddButton("Save _diagnostics", SaveDiagnostics);
+            ShowInstallFailure(installSteps[^1].Operation, error);
         }
         finally
         {
@@ -851,6 +857,25 @@ public partial class SetupWindow : Window
                 bar.Visibility = Visibility.Collapsed;
             Cancel.IsEnabled = true; Next.IsEnabled = true;
         }
+    }
+
+    void ShowInstallFailure(string operation, Exception error)
+    {
+        installError = error;
+        lastFailure = $"{operation} failed. {error.Message}";
+        Heading.Text = "Installation failed";
+        Description.Text = $"{error.Message}\n\nFailed step: {operation}\n\nResource settings: {ResourceSummary()}";
+        Feedback.Text = "";
+        Fields.Children.Clear();
+        AddButton("_Review setup choices", () => { step = 2; Render(); });
+        AddButton("_Copy diagnostics", CopyDiagnostics);
+        AddButton("Save _diagnostics", SaveDiagnostics);
+        WizardScroll.ScrollToTop();
+        Heading.BringIntoView();
+        if (UIElementAutomationPeer.ListenerExists(AutomationEvents.Notification))
+            UIElementAutomationPeer.CreatePeerForElement(Heading)?.RaiseNotificationEvent(
+                AutomationNotificationKind.ActionAborted, AutomationNotificationProcessing.ImportantMostRecent,
+                $"{Heading.Text}. {error.Message}", "Installation");
     }
 
     async Task WaitForDeployment()
@@ -1537,7 +1562,7 @@ public partial class SetupWindow : Window
         try
         {
             Clipboard.SetText(DiagnosticReport());
-            Feedback.Text = (lastFailure is null ? "" : lastFailure + "\n\n") + "Diagnostics copied.";
+            ConfirmDiagnostics("Diagnostics copied.");
         }
         catch (System.Runtime.InteropServices.ExternalException) { Feedback.Text = "The clipboard is unavailable. Use Save diagnostics."; }
     }
@@ -1549,9 +1574,12 @@ public partial class SetupWindow : Window
         try
         {
             File.WriteAllText(dialog.FileName, DiagnosticReport());
-            Feedback.Text = (lastFailure is null ? "" : lastFailure + "\n\n") + "Diagnostics saved.";
+            ConfirmDiagnostics("Diagnostics saved.");
         }
         catch (IOException error) { Feedback.Text = error.Message; }
         catch (UnauthorizedAccessException error) { Feedback.Text = error.Message; }
     }
+
+    void ConfirmDiagnostics(string message) =>
+        Feedback.Text = step == 7 || lastFailure == null ? message : lastFailure + "\n\n" + message;
 }
