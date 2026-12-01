@@ -38,8 +38,8 @@ Linux host, or developer tools.
 
 The evaluation targets Windows 11 x64 24H2 or later and Windows Server 2025
 with Desktop Experience. A Hyper-V guest needs nested virtualization. The
-candidate minimum is two logical processors, 8 GiB of guest RAM and 30 GB
-free on local storage. Qualify this minimum on both OS families by installing,
+candidate minimum is two logical processors, 12 GiB of Windows RAM and 30 GB
+free on local storage. Allow 16 GiB or more depending on index size. Qualify this minimum on both OS families by installing,
 indexing and retrieving a representative document on CPU. Record elapsed time,
 peak memory and peak disk use. The existing 16-processor installation provides
 the comparison point.

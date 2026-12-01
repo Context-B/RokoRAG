@@ -115,6 +115,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
             Acquire(commands, prepared, manifest, activity);
             runtime.CheckAccelerators(activity);
             runtime.Apply(progress);
+            runtime.RefreshMonitoringLogs();
             progress?.Invoke("ready");
             if (publish != null)
             {
@@ -164,6 +165,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
                     }
                     try
                     {
+                        runtime.RefreshMonitoringLogs();
                         if (prepared["services"]!.AsObject().ContainsKey("mcp-claude")) ReconcileClaudeSignIn();
                         failed = false;
                     }

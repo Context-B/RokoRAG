@@ -254,7 +254,7 @@ public partial class SetupWindow : Window
         string processors = resources.Cpus switch { null => ". Processor count uses the WSL default.", 1 => " and 1 processor.", var count => $" and {count} processors." };
         return $"Windows and WSL Containers are ready.\n\nWindows has {host.MemoryBytes / (double)(1L << 30):0.#} GiB of RAM and " +
             $"{host.Processors} logical processors. Windows currently has {host.AvailableBytes / (double)(1L << 30):0.#} GiB of RAM available." +
-            $"\n\nWSL Containers is configured to use {memory} of RAM{processors}";
+            $"\n\nWSL Containers is configured to use {memory} of RAM{processors}\n\nAllow 16 GiB or more of Windows RAM depending on index size.";
     }
 
     void Render()
@@ -565,7 +565,7 @@ public partial class SetupWindow : Window
             ShowError();
             return box;
         }
-        const uint minimumMemory = 4 * 1024;
+        const uint minimumMemory = DeploymentProfile.MinimumMonitoringMemory;
         uint memoryLimit = WindowsHost.Read().MaximumMemoryMiB;
         string? MemoryError(string value)
         {
@@ -1115,11 +1115,12 @@ public partial class SetupWindow : Window
 
     Task ConfigureUpdate((SetupRelease Previous, SetupRelease Target) versions)
     {
-        if (!reviewSettings) return ReviewUpdate(versions, null);
+        var saved = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
+        updateResources ??= saved with { Memory = Math.Max(saved.Memory, DeploymentProfile.MinimumMonitoringMemory) };
+        if (!reviewSettings) return ReviewUpdate(versions, updateResources);
         PresentUpdatePage();
         Heading.Text = "Advanced settings";
         Description.Text = "Choose the resources to use after the update.";
-        updateResources ??= SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
         var fields = ResourceFields(Fields, updateResources, editable: true);
         SetSetupAction("_Next", () =>
         {
@@ -1140,7 +1141,7 @@ public partial class SetupWindow : Window
         Description.Text = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
         Back.IsEnabled = true;
         Back.Visibility = Visibility.Visible;
-        if (resources != null) reviewBack = () => _ = ConfigureUpdate(versions);
+        if (reviewSettings) reviewBack = () => _ = ConfigureUpdate(versions);
         SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
         Next.IsEnabled = false;
         Feedback.Text = "Checking cached images and estimating upgrade space…";
@@ -1163,6 +1164,9 @@ public partial class SetupWindow : Window
             if (resources != null)
             {
                 var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+                Description.Text += "\n\nThis update includes SigNoz monitoring.";
+                if (resources.Memory != profile.Memory)
+                    Description.Text += $" WSL memory will change from {profile.Memory} to {resources.Memory} MiB.";
                 Description.Text += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}";
                 Description.Text += $"\n\nMemory: {resources.Memory} MiB\nWSL processors: {resources.Cpus?.ToString() ?? "WSL default"}" +
                     $"\nFile pipelines: {resources.Pipelines}\nDocling: {resources.Parsing} concurrent conversions · {Device(resources.DoclingGpu)}" +

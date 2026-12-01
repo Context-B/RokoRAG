@@ -42,7 +42,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
     // uses the same image selection as the wizard.
     internal static long CleanInstallDataBytes(long archiveBytes)
     {
-        var resources = new SetupInstallation.Resources(4096, 2, "", "", 4, 1, 1);
+        var resources = new SetupInstallation.Resources(DeploymentProfile.MinimumMonitoringMemory, 2, "", "", 4, 1, 1);
         return new InstallationSpace(0, archiveBytes, SelectedServices(SetupInstallation.Source, null, resources)).DataBytes("", "");
     }
 
@@ -54,7 +54,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
             if (existing != null)
             {
                 resources.Apply(existing.Document);
-                DeploymentProfile.EnableChatClientServices(existing.Document["settings"]!.AsObject());
+                DeploymentProfile.EnableUpdateServices(existing.Document);
                 Installation.Write(preview, existing.Document.ToJsonString());
             }
             else

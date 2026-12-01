@@ -43,10 +43,10 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
             throw new InvalidDataException("Use up to 31 lowercase letters, digits and hyphens, starting with a letter.");
         var settings = profile["settings"]!.AsObject();
         if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
-            (bool)profile["observability"]! || (string?)profile["ingress"]?["mode"] is not ("generated" or "manual") ||
+            (string?)profile["ingress"]?["mode"] is not ("generated" or "manual") ||
             profile["backup_storage"] is not null ||
             (string?)settings["DOCLING_AUDIO_ENABLED"] == "true")
-            throw new InvalidDataException("Select generated or supplied HTTPS and Native. Audio, observability and Linux backup storage are unsupported in this deployment path.");
+            throw new InvalidDataException("Select generated or supplied HTTPS and Native. Audio and Linux backup storage are unsupported in this deployment path.");
         foreach (var key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" })
             if ((string?)settings[key] is { Length: > 0 } gpu &&
                 (!gpu.StartsWith("GPU-", StringComparison.Ordinal) || !Guid.TryParseExact(gpu.Substring(4), "D", out _)))
@@ -56,6 +56,8 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
              (string?)settings["MCP_IDENTITY_MODE"] != "native_single_user"))
             throw new InvalidDataException("Windows MCP supports Claude through Cloudflare in Personal mode. Set MCP_CLAUDE_ENABLED to true, MCP_OPENAI_ENABLED to false, and MCP_IDENTITY_MODE to native_single_user.");
         var wsl = profile["wsl_containers"]!;
+        if ((bool)profile["observability"]! && ((uint?)wsl["memory_mb"] ?? 8192) < MinimumMonitoringMemory)
+            throw new InvalidDataException("Allocate at least 6144 MiB to WSL for the installation with SigNoz.");
         string storage = (string)wsl["storage_path"]!;
         if (!Path.IsPathFullyQualified(storage) || storage.StartsWith(@"\\", StringComparison.Ordinal))
             throw new InvalidDataException("Choose an absolute Windows storage directory on a local drive.");
@@ -111,7 +113,7 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         };
         profile["native_agent"] = true;
         profile["insecure_local_development"] = false;
-        profile["observability"] = false;
+        profile["observability"] = true;
         var settings = profile["settings"]!.AsObject();
         settings["STACK_NAME"] = name;
         settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
@@ -128,6 +130,16 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
 
     // These services let Console provision a connection later. Tunnel and
     // sign-in credentials are created by the Console's Chat clients workflow.
+    internal const uint MinimumMonitoringMemory = 6144;
+
+    internal static void EnableUpdateServices(JsonObject document)
+    {
+        document["observability"] = true;
+        var wsl = document["wsl_containers"]!;
+        wsl["memory_mb"] = Math.Max((uint?)wsl["memory_mb"] ?? 8192, MinimumMonitoringMemory);
+        EnableChatClientServices(document["settings"]!.AsObject());
+    }
+
     internal static void EnableChatClientServices(JsonObject settings)
     {
         settings["MCP_ENABLED"] = "true";

@@ -357,9 +357,24 @@ def bundle_local_images(payload, images, docker, timings=None):
     return metadata
 
 
+HISTOGRAM_ARCHIVE_SHA256 = '33997073eb6d82b7be4f27f9fc8ec9e28a395e0f20674d5d54bb2fa28a75488d'
+
+
+def stage_monitoring_asset(destination):
+    """Download the pinned amd64 ClickHouse initializer into the payload before generating its file manifest."""
+    from urllib.request import urlopen
+    # The shared ClickHouse initializer otherwise downloads this function at first startup.
+    url = 'https://github.com/SigNoz/signoz/releases/download/histogram-quantile/v0.0.1/histogram-quantile_linux_amd64.tar.gz'
+    with urlopen(url, timeout=60) as response:
+        archive = response.read()
+    if hashlib.sha256(archive).hexdigest() != HISTOGRAM_ARCHIVE_SHA256:
+        raise ValueError('SigNoz histogram-quantile archive failed release verification.')
+    (destination / 'deployment/signoz/histogram-quantile.tar.gz').write_bytes(archive)
+
+
 def stage_payload(tree, native_output, destination):
+    """Copy the runtime modules, Native distribution and setup launchers to a release staging directory."""
     from scripts.setup.lifecycle_launchers import write_launchers
-    # Runtime Python modules are retained; build tools and compiler inputs are not.
     for name in ('scripts', 'deployment', 'shared', 'app', 'rokorag', 'console'):
         shutil.copytree(tree / name, destination / name,
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'node_modules', 'Dockerfile*', '*.go'))
@@ -696,6 +711,8 @@ def _build_release(args, timings):
         payload = work / 'payload'
         with stage('Stage installer payload'):
             stage_payload(tree, native_output, payload)
+            if not native_only:
+                stage_monitoring_asset(payload)
         with stage('Bundle documentation'):
             stage_documentation(work, payload, app_revision, working_tree=bool(snapshots))
         shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')

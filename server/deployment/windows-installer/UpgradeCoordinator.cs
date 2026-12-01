@@ -115,7 +115,7 @@ internal static partial class UpgradeCoordinator
         long staging = InstallationSpace.StagingRequirement(incoming, media?.Length ?? 0);
         var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
         resources?.Apply(profile.Document);
-        DeploymentProfile.EnableChatClientServices(profile.Document["settings"]!.AsObject());
+        DeploymentProfile.EnableUpdateServices(profile.Document);
         var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");
         try
         {
@@ -183,7 +183,7 @@ internal static partial class UpgradeCoordinator
             if (offline) SetupInstallation.CheckSessionName();
             var profile = DeploymentProfile.Parse(originalProfile);
             resources?.Apply(profile.Document);
-            DeploymentProfile.EnableChatClientServices(profile.Document["settings"]!.AsObject());
+            DeploymentProfile.EnableUpdateServices(profile.Document);
             // Apply exactly the migrated settings that passed target-release preflight.
             candidateProfile = profile.Document.ToJsonString();
             var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");

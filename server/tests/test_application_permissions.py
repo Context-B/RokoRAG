@@ -83,9 +83,9 @@ def test_ambiguous_forwarded_paths_are_denied(uri):
 
 def test_tool_authorization_checks_session_role_method_and_origin(monkeypatch):
     """
-    GIVEN the application permissions case configured with auth.
-    WHEN check() runs.
-    THEN check() equals 200 and check() equals 403.
+    GIVEN a signed-in user or pipeline administrator
+    WHEN the gateway checks forwarded SigNoz browser requests
+    THEN explorer reads succeed while unrelated paths and unauthorized writes are denied.
     """
     from console.main import authorize_tool
     from console.services.oidc_auth_service import OidcUnavailableError
@@ -103,6 +103,14 @@ def test_tool_authorization_checks_session_role_method_and_origin(monkeypatch):
         assert check('POST', '/logs/api/v5/query_range') == 200
         assert check('POST', '/logs/api/v1/dashboards', 'https://example.test') == 403
         auth.authenticate.return_value = Principal('user', 'user', None, frozenset({PIPELINE_ADMIN_ROLE}))
+        assert check('POST', '/logs/api/v1/authz/check') == 200
+        for method in ('GET', 'HEAD'):
+            for filename in ('translation', 'titles'):
+                assert check(method, f'/logs/locales/en-US/{filename}.json?h=921a0256') == 200
+        assert check('GET', '/logs/locales/en-US/other.json') == 403
+        assert check('GET', '/logs/locales/en-US/nested/titles.json') == 403
+        assert check('POST', '/logs/locales/en-US/titles.json') == 403
+        assert check('PUT', '/logs/api/v1/authz/check', 'https://example.test') == 403
         assert check('POST', '/logs/api/v1/dashboards', 'https://evil.test') == 403
         assert check('POST', '/logs/api/v1/dashboards', 'https://example.test') == 200
         assert check('POST', '/logs/api/v2/users', 'https://example.test') == 403

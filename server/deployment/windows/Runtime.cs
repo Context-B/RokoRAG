@@ -142,6 +142,17 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         {
             if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
             if (restoringBackup && service is "indexing-worker" or "scan-worker") continue;
+            if (service is "one-time-clickhouse-user-scripts" or "one-time-signoz-schema-migrator")
+            {
+                activity?.Invoke($"Running {service}");
+                string name = Name(service);
+                var previous = commands.Inspect("container", name);
+                if ((string?)previous?["State"]?["Status"] == "exited" && (int?)previous["State"]?["ExitCode"] != 0)
+                    RemoveOwned(name, previous);
+                Start(service, services[service]!, name, true);
+                Wait(name, true);
+                continue;
+            }
             RunService(service);
             // Realm discovery must succeed before the OIDC proxies can become healthy.
             if (service == "keycloak")
@@ -328,7 +339,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         }
     }
 
-    static readonly string[] ServiceOrder = {"native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","bifrost",
+    static readonly string[] ServiceOrder = {"keeper","one-time-clickhouse-user-scripts","clickhouse",
+            "one-time-signoz-schema-migrator","signoz","otel-collector","native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","bifrost",
             "oauth2-proxy","signoz-authz","native-configuration-worker","keycloak-audit-worker",
             "rokorag","mcp-direct","mcp-claude","mcp-tunnel-manager","console","docling-model-worker","indexing-worker","scan-worker"};
 
@@ -444,6 +456,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         var args = new List<string>{"create","--name",name,"--label",$"rokorag.installation={owner}",
             "--label",$"rokorag.spec={hash}","--label",$"rokorag.service={service}","--label",$"rokorag.replica={replica}","--restart",job ? "no":"always"};
         if (profile.GpuFor(service) is { Length: > 0 }) args.AddRange(["--gpus", "all"]);
+        if ((string?)spec["labels"]?["rokorag.telemetry"] == "true") args.AddRange(["--label", "rokorag.telemetry=true"]);
         var networks = spec["networks"] is JsonObject named
             ? named.Select(pair => pair.Key).ToArray()
             : spec["networks"]!.AsArray().Select(x => (string)x!).ToArray();
@@ -519,6 +532,34 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     void Wait(string name, bool job, string[]? directCheck = null) =>
         WaitForContainer(profile, commands, name, job, directCheck);
+
+    internal void RefreshMonitoringLogs()
+    {
+        if (!services.ContainsKey("otel-collector")) return;
+        // Link only runtime-selected application logs into the collector's read-only
+        // volume. Docker metadata and the daemon socket stay outside the container.
+        const string link = """
+            set -eu
+            dir=$(docker volume inspect --format '{{.Mountpoint}}' "$2")
+            test "$(docker volume inspect --format '{{index .Labels "rokorag.installation"}}' "$2")" = "$1"
+            ids=$(docker ps -aq --filter "label=rokorag.installation=$1" --filter label=rokorag.telemetry=true)
+            for id in $ids; do
+                path=$(docker inspect --format '{{.LogPath}}' "$id")
+                name=$(docker inspect --format '{{.Name}}' "$id")
+                name=${name#/}
+                case "$name" in "$1"-*) ;; *) exit 1 ;; esac
+                case "$path" in /var/lib/docker/containers/*/*-json.log) ;; *) exit 1 ;; esac
+                test -f "$path" || continue
+                target="$dir/$name.log"
+                if ! test "$path" -ef "$target"; then
+                    ln -f "$path" "$target.new"
+                    mv -f "$target.new" "$target"
+                fi
+            done
+            """;
+        commands.Wsl("system", "session", "run", "/bin/sh", "-c", link.ReplaceLineEndings("\n"),
+            "monitoring-logs", owner, Volume("monitoring_logs"));
+    }
 
     internal static void WaitForContainer(DeploymentProfile profile, Commands commands, string name,
         bool job, string[]? directCheck)

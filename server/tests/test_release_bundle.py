@@ -2,6 +2,7 @@ import copy
 import hashlib
 import importlib.util
 import itertools
+import io
 import json
 from pathlib import Path
 import tarfile
@@ -1206,6 +1207,7 @@ class ReleaseBundleTests(unittest.TestCase):
                 migrations.mkdir(parents=True)
                 (migrations / '001_test.sql').write_text('-- migrate:up\nSELECT 1;\n-- migrate:down\n-- Forward-only.')
                 (destination / 'scripts/deployment/registry_trust.py').write_text('# trust support')
+                (destination / 'deployment/signoz').mkdir()
                 (destination / 'deployment/swarm/stack.template.json').write_text(json.dumps(self.template))
                 (destination / 'deployment/swarm/development.json').write_text(json.dumps(self.config))
                 for name in ('pyproject.toml', 'uv.lock', 'rokorag.local.toml'):
@@ -1222,7 +1224,11 @@ class ReleaseBundleTests(unittest.TestCase):
                 if command[:2] in (['go', 'build'], ['go', 'test']):
                     Path(command[command.index('-o') + 1]).write_bytes(b'ELF')
             args = SimpleNamespace(config=config, version='v1', app_revision='HEAD', native_revision=None, plan=False, publish=True)
-            with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
+            archive = b'fixture monitoring archive'
+            checksum = hashlib.sha256(archive).hexdigest()
+            with patch('urllib.request.urlopen', return_value=io.BytesIO(archive)), \
+                 patch.object(builder, 'HISTOGRAM_ARCHIVE_SHA256', checksum), \
+                 patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
                  patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)):
                 builder.build_release(args)
@@ -1231,6 +1237,9 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertNotIn(b'\r', bundle.read('setup.sh'))
                 manifest = json.loads(bundle.read('release-manifest.json'))
                 self.assertEqual(manifest['sources'], {'application': 'a'*40, 'native': 'b'*40})
+                asset = 'deployment/signoz/histogram-quantile.tar.gz'
+                self.assertEqual(bundle.read(asset), archive)
+                self.assertEqual(manifest['files'][asset], checksum)
                 self.assertEqual(manifest['compatibility'], {'nativeRelease': '1.0.0', 'deploymentProtocol': 3})
                 self.assertEqual(manifest['sourceVersions'], {'application': '0.1.0', 'native': '1.0.0'})
                 self.assertEqual(set(manifest['images']), set(self.catalog))

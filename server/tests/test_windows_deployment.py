@@ -8,6 +8,9 @@ import hashlib
 import gzip
 import json
 import tarfile
+import base64
+import os
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +23,50 @@ from scripts.deployment.windows_ingress import configure, generate_revision, imp
 from shared.public_urls import settings_for
 from scripts.deployment.ingress_render import dynamic
 from scripts.deployment.windows_plan import enroll, gateway_endpoint, resolve
+from scripts.deployment.windows_monitoring import configure_monitoring
+
+
+def test_windows_monitoring_routes_and_collection(tmp_path):
+    """GIVEN monitoring enabled WHEN rendering Windows THEN indexing logs and protected HTTPS use private services."""
+    import yaml
+    config = json.loads((Path(__file__).resolve().parents[1] / 'deployment/swarm/development.json').read_text())
+    config.update(insecure_local_development=False, observability=True, images={}, secrets={},
+                  _backup_staging_ready=False,
+                  ingress=dict(version=1, mode='generated', hostname='eval.example.test', revision='a' * 32))
+    config['settings'] = settings_for(config)
+    media = tmp_path / 'deployment/signoz'
+    media.mkdir(parents=True)
+    (media / 'histogram-quantile.tar.gz').write_bytes(b'fixture')
+    with installation_base(tmp_path):
+        stack, _, assets = ops.render(config, defer_native_credentials=True)
+        configure_monitoring(stack, assets, tmp_path, config['stack'])
+        routes = configure(config, stack)['http']
+    collector = stack['services']['otel-collector']
+    cfg = next(c for c in collector['configs'] if c['target'] == '/etc/otel-collector-config.yaml')
+    pipeline = yaml.safe_load(assets[cfg['source']])
+    assert 'filelog/wsl' in pipeline['service']['pipelines']['logs']['receivers']
+    assert stack['services']['indexing-worker']['labels']['rokorag.telemetry'] == 'true'
+    assert not collector.get('ports') and not stack['services']['clickhouse'].get('ports')
+    assert any('signoz' in name for name in routes['routers']['signoz-ui']['middlewares'])
+
+    # Opt-in runtime check uses an isolated container in a developer WSLC session.
+    # The debug exporter isolates log decoding from ClickHouse availability.
+    if session := os.environ.get('ROKORAG_TEST_COLLECTOR_SESSION'):
+        pipeline['exporters'] = {'debug': {'verbosity': 'detailed'}}
+        pipeline['service']['pipelines'] = {'logs': dict(pipeline['service']['pipelines']['logs'], exporters=['debug'])}
+        pipeline.pop('connectors')
+        encoded = base64.b64encode(yaml.safe_dump(pipeline).encode()).decode()
+        # A complete fingerprint block lets filelog identify the test file immediately.
+        record = json.dumps(dict(log='qualification-marker-' + 'x' * 1024, stream='stdout',
+                                 time='2026-12-01T12:00:00.000000001Z'))
+        script = ('set -eu; mkdir -p /var/log/rokorag /var/lib/otel-offsets; '
+                  'echo "$1" | base64 -d >/tmp/config; echo "$2" >/var/log/rokorag/test-indexing-worker.log; '
+                  'timeout 15 /signoz-otel-collector --config=/tmp/config')
+        result = subprocess.run(['wslc', '--session', session, 'system', 'session', 'run', 'docker', 'run',
+                                 '--rm', '--network', 'none', '--user', collector['user'], '--entrypoint', '/bin/sh',
+                                 collector['image'], '-c', script, 'probe', encoded, record], capture_output=True, text=True)
+        output = result.stdout + result.stderr
+        assert 'qualification-marker-' in output and 'test-indexing-worker' in output, output
 
 
 def test_installer_pairing_retries_require_fresh_authorization(tmp_path):

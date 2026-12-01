@@ -11,7 +11,7 @@ $constructor = $type.GetConstructors($instance)[0]
 # The observed processor count is the guest's count. Pressure is deliberately
 # held at zero available bytes to prove it cannot change defaults or block a host.
 foreach ($case in @(
-    @(2, 8GB, 2, 4096, 1), @(16, 16GB, 8, 8192, 2),
+    @(2, 12GB, 2, 6144, 1), @(16, 16GB, 8, 8192, 2),
     @(16, (48GB - 1), 8, 8192, 2), @(16, 48GB, 8, 16384, 2),
     @(16, 128GB, 8, 16384, 2)
 )) {
@@ -32,7 +32,7 @@ function Assert-Rejected([scriptblock]$Check, [string]$Expected) {
     }
     throw "Expected rejection matching $Expected"
 }
-foreach ($case in @(@(1, 8GB, '*2 processors*'), @(2, (8GB - 1), '*8 GiB*'))) {
+foreach ($case in @(@(1, 12GB, '*2 processors*'), @(2, (12GB - 1), '*12 GiB*'))) {
     $hostData = $constructor.Invoke(@([int]$case[0], [uint64]$case[1], [uint64]0))
     Assert-Rejected { $type.GetMethod('CheckCapacity', $instance).Invoke($hostData, @()) } $case[2]
 }

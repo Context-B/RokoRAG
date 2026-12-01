@@ -1,4 +1,8 @@
-"""Explicit browser-tool policy for the pinned SigNoz v0.138 API."""
+"""Console gateway policy for the pinned SigNoz v0.138 browser client.
+
+request_path validates forwarded URIs. The read and write predicates classify
+normalized paths and HTTP methods without performing I/O.
+"""
 import re
 from urllib.parse import urlsplit, unquote
 
@@ -13,6 +17,7 @@ SIGNOZ_GET = {
     '/api/v1/orgs/me/filters', '/api/v3/licenses', '/api/v3/licenses/active',
 }
 SIGNOZ_POST_READ = {
+    '/api/v1/authz/check',  # The browser queries its permissions before opening the explorer.
     '/api/v3/query_range', '/api/v3/query_range/format', '/api/v4/query_range',
     '/api/v5/query_range', '/api/v5/query_range/preview', '/api/v5/substitute_vars',
     '/api/v2/variables/query', '/api/v1/query_filter/analyze',
@@ -33,6 +38,7 @@ def request_path(uri: str) -> str | None:
 
 
 def signoz_read_allowed(method: str, path: str) -> bool:
+    """Return whether the forwarded method and validated, prefix-free path identify a read operation."""
     if method == 'POST':
         return path in SIGNOZ_POST_READ
     if method not in {'GET', 'HEAD'}:
@@ -42,6 +48,8 @@ def signoz_read_allowed(method: str, path: str) -> bool:
     return bool(re.fullmatch(
         r'/(?:logs(?:/logs-explorer)?|logs-explorer(?:/live)?|logs-save-views|traces(?:/traces-explorer)?|services|dashboard|dashboards|settings|login)?/?'
         r'|/(?:static|assets|css)/[A-Za-z0-9_./-]+\.(?:js|css|woff2?|svg|png|ico)'
+        # Locale assets have one language-tag directory and two known filenames.
+        r'|/locales/[A-Za-z]+(?:-[A-Za-z0-9]+)*/(?:translation|titles)\.json'
         r'|/(?:favicon\.ico|manifest\.json)'
         r'|/api/v[34]/(?:autocomplete/(?:aggregate_attributes|attribute_keys|attribute_values)|filter_suggestions|query_progress)'
         r'|/api/v1/(?:dashboards|explorer/views|traces)/[A-Za-z0-9-]+'

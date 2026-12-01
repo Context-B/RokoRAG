@@ -73,6 +73,9 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
         config['native_pairing'] = dict(protocol_version=3, identity=identity,
                                         credential={'key': 'native_key', 'certificate': 'native_certificate'})
     stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release)
+    if config['observability']:
+        from scripts.deployment.windows_monitoring import configure_monitoring
+        configure_monitoring(stack, assets, release, config['stack'])
     for service in ('console', 'rokorag'):
         stack['services'][service]['environment']['ROKORAG_WINDOWS_EXPORTS'] = '1'
     stack['volumes']['backup_staging'] = {'name': config['stack'] + '-backup-staging'}
@@ -116,10 +119,14 @@ def materialize(config, state, stack, assets):
             raise ValueError(f'Unmapped secret: {key}')
         path = state / 'secrets' / key
         if not path.exists():
-            if (state / 'runtime.json').exists():
+            new_monitoring_key = (key in {'SIGNOZ_TOKENIZER_JWT_SECRET', 'SIGNOZ_USER_ROOT_PASSWORD'}
+                                  and not (state / 'secrets/monitoring-initialized').exists())
+            if (state / 'runtime.json').exists() and not new_monitoring_key:
                 raise ValueError(f'Saved deployment secret is missing: {key}')
             atomic_write(path, generated_secret(key))
         files[key] = str(path)
+    if config['observability']:
+        atomic_write(state / 'secrets/monitoring-initialized', '1')
     for service in stack['services'].values():
         mounts = service.setdefault('volumes', [])
         for item in service.pop('configs', []):
