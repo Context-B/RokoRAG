@@ -108,8 +108,13 @@ Setup or Control windows, choose **Close windows and continue**. The running
 deployment stays available during the incoming release checks. After Windows prepares
 the packages, review recovery space and downtime. Choose **Back** to
 return to the version summary or **Install update** to begin. If the PC
-restarts during the update, reopen Setup and choose **Resume update**. Application
-recovery files remain in the setup and WSL storage locations. Machine-wide
+restarts during the update, reopen Setup and choose **Resume update**. The review
+shows peak additional space on each drive for release staging, missing images,
+the temporary import archive, and one rollback snapshot. Setup measures the
+disk again after image import. The 10 GiB allowance for future index growth is
+advisory during upgrades. Rollback copies the stopped snapshot directly over
+the failed deployment. Setup retains the snapshot until the release is ready.
+Machine-wide
 Native recovery files remain under `%ProgramFiles%\RokoRAG\Native-Recovery`.
 Keep them on the workstation while qualifying the update.
 

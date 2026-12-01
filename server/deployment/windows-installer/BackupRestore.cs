@@ -41,7 +41,7 @@ internal static partial class UpgradeCoordinator
             progress.Report("Stopping services and verifying a rollback copy…");
             StopRuntime();
             TakeSnapshot(transaction, installation.State, storage);
-            transaction = Save(transaction with { Phase = "candidate" });
+            transaction = Save(transaction with { Phase = "candidate", HasSnapshotInventory = true });
             progress.Report("Restoring the verified PostgreSQL database…");
             installation.RecoverDatabase(package, identity, review, clean != null);
             ReloadNativeRoots(installation, machine);
@@ -117,6 +117,7 @@ internal static partial class UpgradeCoordinator
                 var installation = new Installation(profile, savedProfile, transaction.Target.Payload, transaction.Target.Payload);
                 var storage = Path.Combine(profile.Storage, profile.Name);
                 var snapshot = ApplicationSnapshot(transaction, storage);
+                VerifySnapshot(transaction, snapshot);
                 RecoveryFiles.RestoreTree(snapshot.Storage, storage);
                 RecoveryFiles.RestoreTree(snapshot.State, installation.State);
                 Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(snapshot.Profile));

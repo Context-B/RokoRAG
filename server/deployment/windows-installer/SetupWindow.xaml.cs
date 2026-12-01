@@ -51,6 +51,7 @@ public partial class SetupWindow : Window
     SetupInstallation.Opening CurrentOpening => new(openingRoute, openedWithProfile, openedWithResume);
     string? imagePreflightDetails;
     object? updateReview;
+    UpgradeCoordinator.DriveBudget[]? updateSpace;
     SetupInstallation.Resources? updateResources;
     Action? reviewBack;
     Action collect = () => { };
@@ -1134,6 +1135,7 @@ public partial class SetupWindow : Window
         // Each visit has its own estimate so a late result can't enable an
         // action on a different visit after Back or Cancel.
         var review = updateReview = new object();
+        updateSpace = null;
         Heading.Text = "Review update";
         Description.Text = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
         Back.IsEnabled = true;
@@ -1141,7 +1143,11 @@ public partial class SetupWindow : Window
         if (resources != null) reviewBack = () => _ = ConfigureUpdate(versions);
         SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
         Next.IsEnabled = false;
-        Feedback.Text = "Estimating the space needed for recovery…";
+        Feedback.Text = "Checking cached images and estimating upgrade space…";
+        // Inspecting a stopped installation temporarily owns its WSL session.
+        // Let it close before Back or Cancel can restart the installed release.
+        busy = updating = true;
+        Back.IsEnabled = Cancel.IsEnabled = false;
         Back.Focus();
         try
         {
@@ -1163,16 +1169,25 @@ public partial class SetupWindow : Window
                     $"\nFastEmbed: {resources.Embedding} concurrent requests · {Device(resources.FastEmbedGpu)}";
                 static string Device(string gpu) => gpu.Length == 0 ? "CPU" : gpu;
             }
-            var gib = Math.Ceiling(await Task.Run(UpgradeCoordinator.BackupBytes) / (double)(1L << 30));
+            var drives = await Task.Run(() => UpgradeCoordinator.ReviewSpace(resources));
             if (updateReview != review) return;
-            Description.Text += $"\n\nSetup will keep a local recovery copy of about {gib:N0} GiB, plus the Native files. Extra disk space is needed for images and recovery.";
+            updateSpace = drives;
+            Description.Text += "\n\n" + string.Join("\n\n", drives.Select(d => d.Report)) +
+                "\n\nWindows checks the Native service snapshot separately during administrator approval. " +
+                "Allow an additional 10 GiB for future index growth.";
             Feedback.Text = "";
-            Next.IsEnabled = true;
+            Next.IsEnabled = drives.All(d => d.Available >= d.Peak);
+            if (!Next.IsEnabled) AddButton("Save _diagnostics", SaveDiagnostics);
         }
         catch (Exception error)
         {
             if (updateReview == review)
                 Feedback.Text = $"Setup couldn't prepare the update review. Go back to try again.\n\n{error.Message}";
+        }
+        finally
+        {
+            busy = updating = false;
+            Back.IsEnabled = Cancel.IsEnabled = true;
         }
     }
 
@@ -1643,7 +1658,8 @@ public partial class SetupWindow : Window
             try
             {
                 await Task.Run(() => UpgradeCoordinator.Execute(progress, reason =>
-                    Dispatcher.InvokeAsync(() => RequestWindowsApproval(reason)).Task.Unwrap().GetAwaiter().GetResult(), resources));
+                    Dispatcher.InvokeAsync(() => RequestWindowsApproval(reason)).Task.Unwrap().GetAwaiter().GetResult(),
+                    resources, drives => Dispatcher.Invoke(() => { updateSpace = drives; })));
             }
             finally { timer.Stop(); }
             finishedTarget = target;
@@ -1722,6 +1738,7 @@ public partial class SetupWindow : Window
             },
             ImagePreflightDetails = imagePreflightDetails,
             Update = UpgradeCoordinator.Pending,
+            UpdateSpace = updateSpace?.Select(d => d.Report),
             LastIncompleteCandidate = File.Exists(UpgradeCoordinator.LastCandidateStatus)
                 ? JsonNode.Parse(File.ReadAllText(UpgradeCoordinator.LastCandidateStatus)) : null };
         return JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });

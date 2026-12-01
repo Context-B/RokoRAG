@@ -125,7 +125,7 @@ internal static class RecoveryFiles
     }
 
     // The root ACL protects the ciphertext, TLS keys, and deployment credentials.
-    internal static void CopyTree(string from, string to)
+    internal static void CopyTree(string from, string to, Action<string, string>? verified = null)
     {
         var source = new DirectoryInfo(from);
         AssertLocal(source);
@@ -134,27 +134,39 @@ internal static class RecoveryFiles
         {
             AssertLocal(entry);
             var target = Path.Combine(to, entry.Name);
-            if (entry is DirectoryInfo) CopyTree(entry.FullName, target);
+            if (entry is DirectoryInfo) CopyTree(entry.FullName, target, verified);
             else
             {
                 File.Copy(entry.FullName, target);
                 using var original = File.OpenRead(entry.FullName);
                 using var copy = File.OpenRead(target);
-                if (!SHA256.HashData(original).AsSpan().SequenceEqual(SHA256.HashData(copy)))
+                var hash = SHA256.HashData(copy);
+                if (!SHA256.HashData(original).AsSpan().SequenceEqual(hash))
                     throw new IOException($"Recovery copy failed verification for {entry.Name}.");
+                verified?.Invoke(target, Convert.ToHexString(hash));
             }
         }
     }
 
     internal static void RestoreTree(string snapshot, string live)
     {
-        var staged = live + ".restore-" + Guid.NewGuid().ToString("N");
-        CopyTree(snapshot, staged);
+        string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot));
+        string target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(live));
+        if (target == Path.GetPathRoot(target) || source == Path.GetPathRoot(source) ||
+            (source + "\\").StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase) ||
+            (target + "\\").StartsWith(source + "\\", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Recovery requires separate snapshot and deployment folders.");
+        foreach (var path in new[] { source, target })
+            for (var parent = new DirectoryInfo(path).Parent; parent != null; parent = parent.Parent)
+                AssertLocal(parent);
+        _ = Files(new DirectoryInfo(source)).Count();
         if (Directory.Exists(live))
         {
-            AssertLocal(new DirectoryInfo(live));
-            Directory.Move(live, live + ".failed-" + Guid.NewGuid().ToString("N"));
+            _ = Files(new DirectoryInfo(target)).Count();
+            Directory.Delete(target, recursive: true);
         }
-        Directory.Move(staged, live);
+        // The journal stays in restoring until both trees have been copied.
+        // A retry can discard any partial copy and read the same snapshot.
+        CopyTree(source, target);
     }
 }

@@ -18,7 +18,9 @@ function Set-RuntimeDirectoryAccess($Path, $Sid) {
 }
 function Test-RuntimeNativeRelease($Path, $Bundle) { return (Get-Content -LiteralPath $Path) -eq 'new' }
 function Copy-NativeRecoveryTree($From, $To) {
-    Copy-Item -LiteralPath $From -Destination $To -Recurse
+    # Model robocopy /E into either a new snapshot or an existing service root.
+    $null = New-Item -ItemType Directory -Path $To -Force
+    Get-ChildItem -LiteralPath $From -Force | Copy-Item -Destination $To -Recurse -Force
 }
 function Install-NativePayload($Bundle, $Directory) {
     Set-Content -LiteralPath (Join-Path $Directory 'RokoRAG.Agent.Host.exe') -Value 'new'
@@ -43,6 +45,16 @@ try {
     if ((Get-Content -LiteralPath $native) -ne 'new' -or (Get-ActiveController $result) -ne $controller) {
         throw 'Native did not switch releases with its existing controller.'
     }
+    $savedKey = Join-Path (Get-RecoveryPath $success) 'data/key-record'
+    Set-Content -LiteralPath $savedKey -Value 'damaged'
+    try {
+        $null = Restore-NativeUpgrade $success
+        throw 'Accepted a damaged Native snapshot.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Native rollback snapshot verification failed*') { throw }
+    }
+    if ((Get-Content -LiteralPath $native) -ne 'new') { throw 'Discarded candidate before verifying the snapshot.' }
+    Set-Content -LiteralPath $savedKey -Value 'existing key record'
     $null = Restore-NativeUpgrade $success
     if ((Get-Content -LiteralPath $native) -ne 'old' -or (Get-Content -LiteralPath $key) -ne 'existing key record') {
         throw 'Recovery did not restore the original executable and durable state.'

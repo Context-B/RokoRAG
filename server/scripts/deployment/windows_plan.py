@@ -212,9 +212,13 @@ def main():
             print(reconcile_claude(config, state))
             return
         if args.action == 'images':
-            from scripts.deployment.windows_images import write_archive
+            from scripts.deployment.windows_images import estimate_archive, write_archive
             archive = release_artifacts.read_manifest(args.release)['imageArchive']
             request = json.load(sys.stdin)
+            if request.get('estimate'):
+                print(json.dumps(estimate_archive(request['source'], request['references'],
+                                                  request['installed'], request['layers'])))
+                return
             write_archive(args.release / archive['path'], request['destination'], request['references'])
             return
         if args.action == 'verify-gateway':

@@ -8,7 +8,6 @@ namespace RokoRAG.Setup;
 // catalog in memory so editing the drive or GPU does not rerun the planner.
 internal sealed class InstallationSpace(long staging, long archive, Dictionary<string, JsonObject> services)
 {
-    internal long StagingBytes => staging;
     internal long DataBytes(string doclingGpu, string fastEmbedGpu)
     {
         var sizes = new Dictionary<string, long>();
@@ -28,12 +27,15 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
         var release = SetupRelease.Incoming;
         string source = SetupInstallation.Source;
         long archiveBytes = release.ArchiveFile(source)?.Length ?? 0;
-        long stageBytes = Directory.Exists(release.DirectoryPath) ? 0 :
-            RecoveryFiles.Files(new DirectoryInfo(AppContext.BaseDirectory)).Sum(f => f.Length) +
-            (File.Exists(Path.Combine(source, "images", "local-images.tar")) ? 0 : archiveBytes);
+        long stageBytes = StagingRequirement(release, archiveBytes);
         var existing = File.Exists(SetupInstallation.ProfilePath) ? DeploymentProfile.Read(SetupInstallation.ProfilePath) : null;
         return new(stageBytes, archiveBytes, SelectedServices(source, existing, resources));
     }
+
+    internal static long StagingRequirement(SetupRelease release, long archiveBytes) =>
+        Directory.Exists(release.DirectoryPath) ? 0 :
+            RecoveryFiles.Files(new DirectoryInfo(AppContext.BaseDirectory)).Sum(f => f.Length) +
+            (File.Exists(Path.Combine(SetupInstallation.Source, "images", "local-images.tar")) ? 0 : archiveBytes);
 
     // Burn runs before the WPF runtime is available. Package a baseline
     // computed from the actual fresh-install CPU plan so its first disk check

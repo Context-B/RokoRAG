@@ -57,7 +57,7 @@ function Assert-NativeUpdateReady($Service) {
     }
     $bytes = (@(Get-NativeTree (Split-Path -Parent $native)) + @(Get-NativeTree $nativeData) | Measure-Object -Property Length -Sum).Sum
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($nativeRecovery))
-    if ($drive.AvailableFreeSpace -lt (2 * $bytes + 64MB)) { throw 'Free more space on the Windows drive for Native recovery files.' }
+    if ($drive.AvailableFreeSpace -lt ($bytes + 64MB)) { throw "Native recovery needs $bytes bytes for its snapshot and 64 MiB for service setup on $($drive.Name). Available: $($drive.AvailableFreeSpace) bytes." }
     return $sid
 }
 
@@ -107,13 +107,34 @@ function Restore-NativeUpgrade($Id) {
     $backup = Get-RecoveryPath $Id
     if (Test-Path -LiteralPath (Join-Path $backup 'saved')) {
         Stop-ManagedNative
-        foreach ($entry in @(@{Path=(Split-Path -Parent $native); Name='program'}, @{Path=$nativeData; Name='data'})) {
-            $temp = $entry.Path + '.restore-' + [guid]::NewGuid().ToString('N')
-            Copy-NativeRecoveryTree (Join-Path $backup $entry.Name) $temp
-            if (Test-Path -LiteralPath $entry.Path) {
-                [IO.Directory]::Move($entry.Path, ($entry.Path + '.failed-' + [guid]::NewGuid().ToString('N')))
+        $entries = @(@{Path=(Split-Path -Parent $native); Name='program'}, @{Path=$nativeData; Name='data'})
+        # Older checkpoints have only the saved marker, written after verification.
+        $inventory = Join-Path $backup 'inventory.json'
+        if ([IO.File]::ReadAllText((Join-Path $backup 'saved')) -eq 'inventory') {
+            $expected = [IO.File]::ReadAllText($inventory) | ConvertFrom-Json
+            $count = 0
+            foreach ($entry in $entries) {
+                $source = Join-Path $backup $entry.Name
+                foreach ($file in Get-NativeTree $source) {
+                    $key = $entry.Name + '/' + $file.FullName.Substring($source.Length + 1)
+                    if ($expected.$key -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+                        throw "Native rollback snapshot verification failed for $key."
+                    }
+                    $count++
+                }
             }
-            [IO.Directory]::Move($temp, $entry.Path)
+            if ($count -ne @($expected.PSObject.Properties).Count) { throw 'The Native rollback snapshot is incomplete.' }
+        }
+        foreach ($entry in $entries) {
+            $source = Join-Path $backup $entry.Name
+            $null = @(Get-NativeTree $source)
+            if (Test-Path -LiteralPath $entry.Path) {
+                # These fixed service directories are selected by the broker.
+                # Reject links before removing any failed candidate contents.
+                $null = @(Get-NativeTree $entry.Path)
+                Get-ChildItem -LiteralPath $entry.Path -Force | Remove-Item -Force -Recurse
+            }
+            Copy-NativeRecoveryTree $source $entry.Path
         }
     }
     $trust = Start-VerifiedNative
@@ -137,8 +158,16 @@ function Invoke-NativeUpgrade($Id) {
     Stop-ManagedNative
     Copy-NativeRecoveryTree (Split-Path -Parent $native) (Join-Path $backup 'program')
     Copy-NativeRecoveryTree $nativeData (Join-Path $backup 'data')
+    $inventory = @{}
+    foreach ($tree in 'program','data') {
+        $source = Join-Path $backup $tree
+        foreach ($file in Get-NativeTree $source) {
+            $inventory[$tree + '/' + $file.FullName.Substring($source.Length + 1)] = (Get-FileHash -LiteralPath $file.FullName).Hash
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $backup 'inventory.json'), ($inventory | ConvertTo-Json -Compress))
     # No live binaries or data have changed before this marker.
-    [IO.File]::WriteAllText((Join-Path $backup 'saved'), '')
+    [IO.File]::WriteAllText((Join-Path $backup 'saved'), 'inventory')
     Install-NativePayload $trusted (Split-Path -Parent $native)
     Set-RuntimeDirectoryAccess (Split-Path -Parent $native) $sid
     if (!(Test-RuntimeNativeRelease $native $trusted)) { throw 'The updated Native files failed verification.' }

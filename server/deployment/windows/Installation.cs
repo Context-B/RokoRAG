@@ -196,12 +196,13 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         finally { if (stop == null) Console.CancelKeyPress -= onCancel; }
     }
 
-    internal void CheckUpgradeImages(IProgress<string> progress, bool offline)
+    internal void CheckUpgradeImages(IProgress<string>? progress, bool offline,
+        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null)
     {
         var plan = Plan();
         Runtime.Validate(plan);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
-        VerifyReleaseFiles(release, manifest);
+        if (!estimateOnly) VerifyReleaseFiles(release, manifest);
         // The VHDX carries its image cache into the update. If the installer
         // stopped the server, open its session just for image pulls.
         var commands = new Commands(profile.Name);
@@ -212,7 +213,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         session?.Start();
         try
         {
-            Acquire(commands, plan, manifest, progress.Report);
+            Acquire(commands, plan, manifest, progress == null ? null : progress.Report, checkSpace, estimateOnly, media);
         }
         finally { if (session != null) commands.Wsl("system", "session", "terminate"); }
     }
@@ -292,11 +293,12 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         catch (InvalidOperationException error) { throw new ImagePreflightException(reference, error); }
     }
 
-    void Acquire(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity)
+    void Acquire(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity,
+        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null)
     {
         var archive = manifest["imageArchive"];
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
-        if (manifest["developmentRegistry"] is JsonObject registry)
+        if (!estimateOnly && manifest["developmentRegistry"] is JsonObject registry)
             TrustDevelopmentRegistry(commands, release, manifest, registry, selected);
         var bundled = archive?["references"]?.AsArray().Select(item => (string)item!).ToHashSet()
             ?? manifest["images"]!.AsObject().SelectMany(service => service.Value!.AsObject())
@@ -306,9 +308,17 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
                 throw new InvalidDataException($"Registry image must be digest-pinned: {reference}");
         string cachePath = Path.Combine(State, "images.json");
         var cache = File.Exists(cachePath) ? JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject() : new JsonObject();
+        var layers = new HashSet<string>();
+        var installed = new Dictionary<string, string>();
         string? ImageId(string reference)
         {
-            try { return (string?)JsonNode.Parse(commands.Wsl("image", "inspect", reference))![0]!["Id"]; }
+            try
+            {
+                var image = JsonNode.Parse(commands.Wsl("image", "inspect", reference))![0]!;
+                if (checkSpace != null && image["RootFS"]?["Layers"] is JsonArray present)
+                    foreach (var layer in present) layers.Add((string)layer!);
+                return (string?)image["Id"];
+            }
             catch (InvalidOperationException) { return null; }
         }
         string? checksum = (string?)archive?["sha256"];
@@ -317,9 +327,35 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         {
             activity?.Invoke($"Checking cached {ImageName(reference)} image");
             string? id = ImageId(reference);
+            if (id != null) installed[reference] = id;
             if (id != null && (reference.Contains("@sha256:", StringComparison.Ordinal) ||
                 (bundled.Contains(reference) && checksum != null && (string?)cache["archive"] == checksum &&
                 (string?)cache["references"]?[reference] == id))) verified[reference] = id;
+        }
+        if (checkSpace != null)
+        {
+            var missing = selected.Except(verified.Keys).ToArray();
+            var sizes = manifest["images"]!.AsObject().SelectMany(s => s.Value!.AsObject())
+                .Select(v => v.Value!).ToLookup(v => (string)v["reference"]!);
+            long pulls = missing.Where(r => archive == null || !bundled.Contains(r))
+                .Sum(r => (long)sizes[r].First()["sizeBytes"]!);
+            long temporary = 0, growth = 0;
+            var references = missing.Where(bundled.Contains).ToArray();
+            if (archive != null && references.Length > 0)
+            {
+                // Release-scoped tags change across upgrades. The old tags still
+                // identify layers already present on the installed disk.
+                if (cache["references"] is JsonObject prior)
+                    foreach (var reference in prior.Select(item => item.Key).Except(selected)) ImageId(reference);
+                var source = media ?? Path.Combine(release, (string)archive["path"]!);
+                var info = JsonNode.Parse(Helper("images", JsonSerializer.Serialize(new
+                    { estimate = true, source, references, installed, layers })))!;
+                foreach (var (reference, id) in info["verified"]!.AsObject()) verified[reference] = (string)id!;
+                temporary = (long)info["temporary"]!;
+                growth = (long)info["growth"]!;
+            }
+            checkSpace(temporary, growth, pulls);
+            if (estimateOnly) return;
         }
         if (archive != null && selected.Any(reference => bundled.Contains(reference) && !verified.ContainsKey(reference)))
         {

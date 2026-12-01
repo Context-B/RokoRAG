@@ -49,7 +49,7 @@ internal static partial class UpgradeCoordinator
             progress.Report("Copying and verifying the stopped database, deployment state and settings…");
             var snapshot = TakeSnapshot(update, installation.State, storage);
             CopyVerified(SetupInstallation.StatePath, snapshot.Profile + ".status");
-            update = Save(update with { Phase = "candidate" });
+            update = Save(update with { Phase = "candidate", HasSnapshotInventory = true });
             SetupInstallation.Start(inputs, target, maintenance: true);
             WaitFor("candidate-ready", progress);
             update = Save(update with { Phase = "committed" });
@@ -92,6 +92,7 @@ internal static partial class UpgradeCoordinator
             var profile = DeploymentProfile.Read(profileCopy);
             string storage = Path.Combine(profile.Storage, profile.Name);
             var snapshot = ApplicationSnapshot(update, storage);
+            VerifySnapshot(update, snapshot);
             if (!string.Equals(File.ReadAllText(Path.Combine(snapshot.State, "storage.txt")), storage, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The saved recovery disk location does not match the snapshot profile. The disk has been preserved.");
             CheckIdentity(update.ReviewedMigration!, JsonNode.Parse(File.ReadAllText(Path.Combine(snapshot.State, "runtime.json")))!.AsObject());

@@ -4,6 +4,8 @@ These tests use temporary files to check image selection and file-provider
 ingress rendering. They run without a WSL session or Native identity.
 """
 import io
+import hashlib
+import gzip
 import json
 import tarfile
 from pathlib import Path
@@ -13,7 +15,7 @@ import pytest
 
 from scripts.deployment import docker_operations as ops
 from scripts.deployment.installation_paths import installation_base
-from scripts.deployment.windows_images import write_archive
+from scripts.deployment.windows_images import estimate_archive, write_archive
 from scripts.deployment.windows_ingress import configure, generate_revision, import_revision, prepare
 from shared.public_urls import settings_for
 from scripts.deployment.ingress_render import dynamic
@@ -136,6 +138,33 @@ def test_import_includes_only_selected_tags_and_their_layers(tmp_path):
         assert set(filtered.getnames()) == {'cpu', 'cpu-layer', 'shared', 'manifest.json'}
         assert json.load(filtered.extractfile('manifest.json')) == [dict(entries[0], RepoTags=['rokorag-build/cpu:1'])]
         assert filtered.extractfile('cpu-layer').read() == b'cpu-layer'
+
+
+def test_upgrade_space_matches_filtered_archive_and_existing_layers(tmp_path):
+    """GIVEN shared, cached and compressed layers WHEN estimating THEN count only the additional disk use."""
+    source, output = tmp_path / 'release.tar', tmp_path / 'filtered.tar'
+    refs = ['app:1', 'worker:1']
+    shared, new = b'already installed', b'new content' * 2048
+    members = {'shared': shared, 'new': gzip.compress(new)}
+    entries = []
+    for tag in refs:
+        config = json.dumps({'tag': tag, 'rootfs': {'diff_ids': ['shared', 'new']}}).encode()
+        members[tag] = config
+        entries.append(dict(RepoTags=[tag], Config=tag, Layers=['shared', 'new']))
+    members['manifest.json'] = json.dumps(entries).encode()
+    with tarfile.open(source, 'w') as archive:
+        for name, data in members.items():
+            header = tarfile.TarInfo(name)
+            header.size = len(data)
+            archive.addfile(header, io.BytesIO(data))
+    ids = {tag: 'sha256:' + hashlib.sha256(members[tag]).hexdigest() for tag in refs}
+    for cached in [{}, {refs[0]: ids[refs[0]]}, ids]:
+        missing = sorted(set(refs) - cached.keys())
+        info = estimate_archive(source, refs, cached, ['shared'])
+        if missing:
+            write_archive(source, output, missing)
+        assert info == dict(verified=cached, temporary=output.stat().st_size if missing else 0,
+                            growth=len(new) if missing else 0)
 
 
 def test_https_routes_use_internal_aliases_and_preserve_authentication():
