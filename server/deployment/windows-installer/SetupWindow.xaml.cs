@@ -39,7 +39,7 @@ public partial class SetupWindow : Window
     bool useGeneratedCertificate;
     CertificateInput? suppliedCertificate;
     string? certificateSummary;
-    bool updating;
+    bool updating, editingInstalledSettings;
     string? lastFailure;
     readonly string? launchingBundle = Environment.GetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC");
     readonly List<(DateTimeOffset Time, string Operation)> installSteps = new();
@@ -88,7 +88,7 @@ public partial class SetupWindow : Window
                 return;
             }
             updateReview = null;
-            if (control || !MaintenanceStop.Pending || UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending) return;
+            if (control || editingInstalledSettings || !MaintenanceStop.Pending || UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending) return;
             args.Cancel = true;
             Back.IsEnabled = Next.IsEnabled = Cancel.IsEnabled = false;
             if (await RestoreInstallerStop()) await Dispatcher.InvokeAsync(Close);
@@ -585,9 +585,10 @@ public partial class SetupWindow : Window
             choices.SelectedIndex = 0;
             foreach (var (uuid, name) in adapters)
             {
-                var item = new ComboBoxItem { Content = name, Tag = uuid };
+                bool selected = string.Equals(savedGpu, uuid, StringComparison.OrdinalIgnoreCase);
+                var item = new ComboBoxItem { Content = name, Tag = selected ? savedGpu : uuid };
                 choices.Items.Add(item);
-                if (string.Equals(savedGpu, uuid, StringComparison.OrdinalIgnoreCase)) choices.SelectedItem = item;
+                if (selected) choices.SelectedItem = item;
             }
             if (savedGpu.Length > 0 && choices.SelectedIndex == 0)
             {
@@ -989,42 +990,27 @@ public partial class SetupWindow : Window
         else if (AdvancedConfiguration.Pending)
         {
             Heading.Text = "Setup settings need recovery";
-            Description.Text = "Open RokoRAG Control and recover the previous settings before updating.";
+            Description.Text = "Restore the previous settings before making more changes.";
+            if (SetupRelease.Active is { } installed)
+                SetSetupAction("_Recover settings", async () =>
+                {
+                    busy = updating = true;
+                    Next.IsEnabled = Cancel.IsEnabled = false;
+                    try { await Task.Run(() => AdvancedConfiguration.Recover(installed)); lastFailure = null; }
+                    catch (Exception error) { lastFailure = error.Message; }
+                    finally { busy = updating = false; ShowInstalledSetup(); }
+                });
         }
         else if (SetupRelease.Active == SetupRelease.Incoming)
         {
-            if (reviewSettings)
+            if (MaintenanceStop.Pending)
             {
-                var release = SetupRelease.Incoming;
-                Heading.Text = "Advanced setup";
-                Description.Text = $"Review the resources for RokoRAG {release.Version}. Applying settings will start RokoRAG with your selections.";
-                var fields = InstalledResourceFields();
-                SetSetupAction("_Apply settings", async () =>
-                {
-                    var resources = fields.Read();
-                    busy = updating = true;
-                    Heading.Text = "Applying settings";
-                    Description.Text = "Keep Setup open while RokoRAG restarts and checks its services.";
-                    var (progress, timer) = ShowProgress("Checking the installed settings…");
-                    try
-                    {
-                        await Task.Run(() => AdvancedConfiguration.ApplyResources(resources, release, progress));
-                        ShowSetupCompletion("Setup is complete", $"RokoRAG {release.Version} is ready with your resource settings.");
-                    }
-                    catch (Exception error)
-                    {
-                        ShowInstalledSetup();
-                        Feedback.Text = error.Message;
-                    }
-                    finally
-                    {
-                        busy = updating = false;
-                        timer.Stop();
-                    }
-                }, fields.IsValid());
+                Heading.Text = "Resume the installed release";
+                Description.Text = "A previous maintenance operation stopped RokoRAG. Resume the installed release before changing its settings.";
+                SetSetupAction("_Resume RokoRAG", async () => { if (await RestoreInstallerStop()) ShowInstalledSetup(); });
                 return;
             }
-            ShowSetupCompletion("Setup is complete", $"RokoRAG {SetupRelease.Incoming.Version} is installed. Open RokoRAG Control from the Start menu to manage it.");
+            ShowSettingsEditor(SetupRelease.Incoming, File.ReadAllText(SetupInstallation.ProfilePath));
             return;
         }
         else
@@ -1125,10 +1111,54 @@ public partial class SetupWindow : Window
         }
     }
 
-    (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) InstalledResourceFields(DeploymentProfile? profile = null)
+    internal void ShowSettingsEditor(SetupRelease release, string reviewedProfile)
     {
-        profile ??= DeploymentProfile.Read(SetupInstallation.ProfilePath);
-        return ResourceFields(Fields, SetupInstallation.Resources.FromProfile(profile), editable: true);
+        editingInstalledSettings = true;
+        var profile = DeploymentProfile.Parse(reviewedProfile);
+        var saved = SetupInstallation.Resources.FromProfile(profile);
+        var address = new UriBuilder("https", (string)profile.Document["ingress"]!["hostname"]!, profile.HttpsPort).Uri;
+        Heading.Text = "Change RokoRAG settings";
+        Description.Text = $"Installed version: {release.Version}\nStorage folder: {profile.Storage}\nConsole address: {address}";
+        var panel = new StackPanel();
+        Fields.Children.Add(panel);
+        var fields = ResourceFields(panel, saved, editable: true);
+        SaveNotice.Text = "Saving changes restarts RokoRAG if it is running, or starts it if it is stopped.";
+        SaveNotice.Visibility = Visibility.Visible;
+        // Lowering the pipeline count rebuilds the concurrency choices. Wait for
+        // valid selections before reading the form during those change events.
+        void Changed(object sender, RoutedEventArgs args) =>
+            Next.IsEnabled = fields.IsValid() && panel.Children.OfType<ComboBox>().All(box => box.SelectedItem != null) && fields.Read() != saved;
+        panel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(Changed));
+        panel.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Changed));
+        SetSetupAction("_Save changes", async () =>
+        {
+            var resources = fields.Read();
+            if (resources == saved) return;
+            busy = updating = true;
+            Next.IsEnabled = Cancel.IsEnabled = false;
+            Heading.Text = "Saving settings";
+            SaveNotice.Visibility = Visibility.Collapsed;
+            Description.Text = "Keep Setup open while RokoRAG starts and checks its services.";
+            Feedback.Text = "";
+            var (progress, timer) = ShowProgress("Checking the installed settings…");
+            try
+            {
+                await Task.Run(() => AdvancedConfiguration.ApplyResources(resources, release, reviewedProfile, progress));
+                ShowSetupCompletion("Settings saved", $"RokoRAG {release.Version} is ready with your changes.");
+            }
+            catch (Exception error)
+            {
+                PresentUpdatePage();
+                if (AdvancedConfiguration.Pending) ShowInstalledSetup();
+                else
+                {
+                    Heading.Text = "Settings were not saved";
+                    SetSetupAction("_Reload settings", () => { lastFailure = null; ShowInstalledSetup(); return Task.CompletedTask; });
+                }
+                Description.Text = error.Message;
+            }
+            finally { busy = updating = false; timer.Stop(); }
+        }, enabled: false);
     }
 
     void ShowSetupCompletion(string heading, string description)
@@ -1163,6 +1193,8 @@ public partial class SetupWindow : Window
 
     void PresentInstalledPage(string title, string rail)
     {
+        editingInstalledSettings = false;
+        SaveNotice.Visibility = Visibility.Collapsed;
         updateReview = null;
         reviewBack = null;
         Title = title;

@@ -26,12 +26,14 @@
       </StackPanel>
     </ScrollViewer>
     <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <Button x:Name="Cancel" Grid.Column="0" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
-      <Button x:Name="Back" Grid.Column="1" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
-      <Button x:Name="Next" Grid.Column="2" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
+      <TextBlock x:Name="SaveNotice" Grid.ColumnSpan="3" HorizontalAlignment="Right" TextWrapping="Wrap" Visibility="Collapsed" Margin="4"/>
+      <Button x:Name="Cancel" Grid.Row="1" Grid.Column="0" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
+      <Button x:Name="Back" Grid.Row="1" Grid.Column="1" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
+      <Button x:Name="Next" Grid.Row="1" Grid.Column="2" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
     </Grid>
   </Grid>
   <Grid x:Name="DecisionPage" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">

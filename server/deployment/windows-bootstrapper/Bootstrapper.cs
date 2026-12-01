@@ -127,7 +127,8 @@ internal sealed class Bootstrapper : BootstrapperApplication
                 return;
             }
             window.SetWizardActions("Choose how to maintain RokoRAG.", ("Cancel", () => Finish(1602)),
-                ("Open Setup", () => { try { LaunchWizard(handoff: false); Finish(0); } catch (Exception error) { Finish(1603, error.Message); } }),
+                (File.Exists(Path.Combine(MaintenanceStop.Root, "ready")) ? "Change settings" : "Resume setup",
+                    () => { try { LaunchWizard(handoff: false); Finish(0); } catch (Exception error) { Finish(1603, error.Message); } }),
                 ("Repair", () => Begin(LaunchAction.Repair)), ("Uninstall", () => Begin(LaunchAction.Uninstall)));
             window.ShowConsoleLink();
             return;

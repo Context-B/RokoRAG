@@ -61,45 +61,33 @@ internal static class AdvancedConfiguration
         ApplyProfile(candidate, release);
     }
 
-    internal static void ApplyResources(SetupInstallation.Resources resources, SetupRelease release, IProgress<string> progress)
+    internal static void ApplyResources(SetupInstallation.Resources resources, SetupRelease release, string reviewedProfile, IProgress<string> progress)
     {
         using var operation = MaintenanceStop.UpdateLock();
-        if (SetupRelease.Active != release || UpgradeCoordinator.Pending != null || Pending ||
-            (MaintenanceStop.Pending && !MaintenanceStop.Matches(release.Id)))
+        if (SetupRelease.Active != release || UpgradeCoordinator.Pending != null || Pending || MaintenanceStop.Pending)
             throw new InvalidOperationException("The installation changed. Reopen Setup to review its current settings.");
-        var candidate = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document;
-        resources.Apply(candidate);
-        ApplyProfile(candidate, release, progress);
+        var profile = DeploymentProfile.Parse(reviewedProfile);
+        if (resources == SetupInstallation.Resources.FromProfile(profile)) return;
+        resources.Apply(profile.Document);
+        ApplyProfile(profile.Document, release, progress, reviewedProfile);
     }
 
-    static void ApplyProfile(JsonObject candidate, SetupRelease release, IProgress<string>? progress = null)
+    static void ApplyProfile(JsonObject candidate, SetupRelease release, IProgress<string>? progress = null, string? reviewedProfile = null)
     {
-        using (var startup = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
-            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        var change = ProfileChange(release);
+        using (MaintenanceStop.StartLock())
         {
-            Installation.Write(RollbackPath, File.ReadAllText(SetupInstallation.ProfilePath));
+            if (reviewedProfile != null && SetupRelease.Active != release)
+                throw new InvalidOperationException("The active release changed. Reload settings to review it.");
+            change.Prepare(reviewedProfile);
             // The settings transaction now owns the restart after bundle maintenance.
             if (MaintenanceStop.Matches(release.Id)) MaintenanceStop.Clear();
         }
-        try
-        {
-            progress?.Report("Stopping the current RokoRAG session…");
-            UpgradeCoordinator.StopRuntime();
-            progress?.Report("Saving settings and starting RokoRAG…");
-            Installation.Write(SetupInstallation.ProfilePath, candidate.ToJsonString());
-            RestartWith(release, progress);
-            File.Delete(RollbackPath);
-        }
-        catch (Exception failure)
-        {
-            try { RecoverCore(release, progress); }
-            catch (Exception recovery)
-            {
-                throw new InvalidOperationException($"Could not apply settings: {failure.Message}\n\nPrevious settings need recovery: {recovery.Message}", recovery);
-            }
-            throw new InvalidOperationException($"The previous settings were restored. {failure.Message}", failure);
-        }
+        change.Apply(candidate, progress);
     }
+
+    static SettingsChange ProfileChange(SetupRelease release) => new(SetupInstallation.ProfilePath, RollbackPath,
+        UpgradeCoordinator.StopRuntime, progress => RestartWith(release, progress));
 
     internal static void Recover(SetupRelease release)
     {
@@ -113,17 +101,52 @@ internal static class AdvancedConfiguration
             using var startup = MaintenanceStop.StartLock();
             MaintenanceStop.Clear();
         }
-        RecoverCore(release);
+        ProfileChange(release).Restore(null);
     }
 
-    static void RecoverCore(SetupRelease release, IProgress<string>? progress = null)
+    // The caller holds the maintenance lock across prepare, apply, and rollback.
+    // Keep the journal until the selected profile has passed deployment readiness.
+    internal sealed record SettingsChange(string Profile, string Journal, Action Stop, Action<IProgress<string>?> Restart)
     {
-        progress?.Report("Stopping RokoRAG to restore the previous settings…");
-        UpgradeCoordinator.StopRuntime();
-        Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(RollbackPath));
-        progress?.Report("Restarting with the previous settings…");
-        RestartWith(release, progress == null ? null : new RecoveryProgress(progress));
-        File.Delete(RollbackPath);
+        internal void Prepare(string? reviewed)
+        {
+            string current = File.ReadAllText(Profile);
+            if (reviewed != null && current != reviewed)
+                throw new InvalidOperationException("The installed settings changed while this page was open. Reload settings to review the current values.");
+            Installation.Write(Journal, current);
+        }
+
+        internal void Apply(JsonObject candidate, IProgress<string>? progress)
+        {
+            try
+            {
+                progress?.Report("Stopping the current RokoRAG session…");
+                Stop();
+                progress?.Report("Saving settings and starting RokoRAG…");
+                Installation.Write(Profile, candidate.ToJsonString());
+                Restart(progress);
+                File.Delete(Journal);
+            }
+            catch (Exception failure)
+            {
+                try { Restore(progress); }
+                catch (Exception recovery)
+                {
+                    throw new InvalidOperationException($"Could not apply settings: {failure.Message}\n\nPrevious settings need recovery: {recovery.Message}", recovery);
+                }
+                throw new InvalidOperationException($"The previous settings were restored. {failure.Message}", failure);
+            }
+        }
+
+        internal void Restore(IProgress<string>? progress)
+        {
+            progress?.Report("Stopping RokoRAG to restore the previous settings…");
+            Stop();
+            Installation.Write(Profile, File.ReadAllText(Journal));
+            progress?.Report("Restarting with the previous settings…");
+            Restart(progress == null ? null : new RecoveryProgress(progress));
+            File.Delete(Journal);
+        }
     }
 
     sealed class RecoveryProgress(IProgress<string> progress) : IProgress<string>

@@ -98,6 +98,8 @@ The optional build inputs `UpgradeFrom`
 and `UpgradeFromManifest` identify a reference build for release qualification.
 Customers can have a different source version or manifest.
 
+To edit an installed version, reopen its bundle and choose **Change settings**, or open **RokoRAG Setup** from Start. The editor shows the saved WSL memory, processor count, pipeline count, device choices and concurrency, alongside the storage folder and Console address. **Cancel** discards edits. **Save changes** applies them and starts or restarts RokoRAG. Setup reports success after readiness checks pass.
+
 Open the newer bundle and select **Quick Setup** to use saved settings or
 **Advanced Setup** to change memory, processor count, and the GPUs used by Docling
 and FastEmbed on the review page. Leave a GPU field blank to use CPU, or enter
