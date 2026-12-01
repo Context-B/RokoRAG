@@ -450,9 +450,15 @@ shows a new generation of age 0, or `revoked` `true`.
 
 ### How can I recover administrator sign-in?
 
-<!-- assistant: task id goal.identity-recover. Also asked as: "Advanced Identity Settings does not work"; "locked out of Keycloak"; "deleted every administrator"; "identity-recovery". Ask what the user sees and use the page's "Which task do I need?" table. A single locked-out person only needs to wait. Offline recovery stops everyone's sign-in: confirm first. -->
+<!-- assistant: task id goal.identity-recover. Also asked as: "changed phones"; "lost my authenticator"; "forgot my password"; "lost both"; "Advanced Identity Settings does not work"; "locked out of Keycloak"; "deleted every administrator"; "identity-recovery". On WSLC, direct lost credentials to RokoRAG Control. Suggest waiting only for a temporary lockout when the user still has their credentials. For Linux, use the "Which task do I need?" table. Offline recovery stops everyone's sign-in: confirm first. -->
 
-Repair Advanced sign-in, restore the maintenance credential, or create a
+**Windows (WSLC).** If you lost your authenticator, forgot your password, or lost
+both, open **RokoRAG Control → Recover administrator sign-in…** on the Windows
+host. You can recover your local account even if you're the only RokoRAG
+administrator. Approve the Windows administrator prompt, then follow the
+[Windows recovery steps](../server/deployment/windows-installer/README.md#recover-administrator-sign-in).
+
+**Linux.** Repair Advanced sign-in, restore the maintenance credential, or create a
 replacement administrator. Accounts, passwords and roles are kept.
 
 **Before you start, check:**
