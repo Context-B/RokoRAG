@@ -66,8 +66,7 @@ The current backup design is:
   no ongoing archive or archive `restore_command` is part of this design.
 
 Scheduling, export mounting, publication/status and retention use the replacement
-export service. In-place restore is implemented; replacement-installation recovery
-remains separate work.
+export service. Windows Setup also supports replacement PCs with a package containing encrypted application credentials. Linux restore requires the original installation.
 No Databasus migration or recovery compatibility is provided by this replacement.
 
 ## Planned implementation: Percona PostgreSQL with TDE
@@ -200,8 +199,7 @@ controls. Its host service keeps job state outside application PostgreSQL.
 The S3 and administrator-managed mount workflows, host management socket,
 container mount guard, physical recovery verifier and encrypted-package plumbing
 are implemented. **This is not yet the complete host-loss recovery feature.**
-The independent recovery UI, replacement-server installer path, validated cutover
-and rollback are still outstanding. Recovery-package creation needs a live Swarm
+Windows Setup provides recovery, cutover and rollback for Windows exports. Replacement-server restore for Linux remains outstanding. Recovery-package creation needs a live Swarm
 acceptance run, and remote S3/NFS/SMB/SSHFS acceptance is also outstanding.
 
 Until the independent recovery path has been verified, readiness stays incomplete.

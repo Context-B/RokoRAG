@@ -120,6 +120,11 @@ def initialize(config, state, stack, administrator=None):
         job('verify', credential=saved['pending'])
         saved['active'] = saved.pop('pending')
         atomic_write(path, json.dumps(saved))
+    if administrator and administrator.get('restoring'):
+        # A replacement PC may have a different public hostname. Reconcile
+        # the realm clients' callbacks using the recovered maintenance client.
+        job('prepare', credential=saved['active'])
+        job('verify', credential=saved['active'])
     job('policy', credential=saved['active'])
     if administrator is None:
         configure_administrator(config, lambda action, values: job(action, values, saved['active']))

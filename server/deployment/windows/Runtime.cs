@@ -7,7 +7,7 @@ namespace RokoRAG.Deploy;
 
 internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
     JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null,
-    Action<string>? activity = null, MigrationConflict? recovery = null)
+    Action<string>? activity = null, MigrationConflict? recovery = null, bool restoringBackup = false)
 {
     readonly string owner = profile.Name;
     readonly JsonObject services = stack["services"]!.AsObject();
@@ -129,6 +129,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     {
         progress?.Invoke("database");
         ApplyDatabase(progress);
+        if (restoringBackup) helper("verify-restored-database", null);
         progress?.Invoke("services");
         ReconcileReplicaCounts();
         VerifyPrivateNetwork();
@@ -140,6 +141,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         foreach (string service in ServiceOrder.Where(services.ContainsKey))
         {
             if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
+            if (restoringBackup && service is "indexing-worker" or "scan-worker") continue;
             RunService(service);
             // Realm discovery must succeed before the OIDC proxies can become healthy.
             if (service == "keycloak")
@@ -159,6 +161,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     internal void PublishIngress()
     {
         maintenancePort = null;
+        if (restoringBackup)
+            foreach (string name in new[] { "indexing-worker", "scan-worker" }.Where(services.ContainsKey)) RunService(name);
         RunService("traefik");
         foreach (string name in new[] { "mcp-direct", "mcp-claude", "mcp-tunnel-manager" }.Where(services.ContainsKey))
             RunService(name);

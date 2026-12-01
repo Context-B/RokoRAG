@@ -11,7 +11,7 @@ namespace RokoRAG.Setup;
 internal static partial class UpgradeCoordinator
 {
     internal sealed record Transaction(Guid Id, SetupRelease? Previous, SetupRelease Target, string Phase, string? Failure = null,
-        MigrationConflict? ReviewedMigration = null)
+        MigrationConflict? ReviewedMigration = null, bool BackupRestore = false, bool RestartOnRollback = true)
     {
         internal string To => Target.Id;
     }
@@ -77,6 +77,7 @@ internal static partial class UpgradeCoordinator
             throw new InvalidOperationException("Recover the previous configuration before updating.");
         if (Pending is { } interrupted)
         {
+            if (interrupted.BackupRestore) throw new InvalidOperationException("Select Resume recovery in Setup to finish the database restore.");
             if (interrupted.ReviewedMigration != null)
             {
                 RecoverIncomplete(interrupted, progress);

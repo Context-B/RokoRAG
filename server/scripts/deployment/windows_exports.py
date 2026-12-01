@@ -29,7 +29,9 @@ ROOT = PurePosixPath("/run/rokorag-backup-export")
 class WindowsExports:
     """Execute jobs in one installation using its WSLC session and enrolled controller identity."""
 
-    def __init__(self, config, state):
+    def __init__(self, config, state, release):
+        self.release_digest = hashlib.sha256((release / "release-manifest.json").read_bytes()).hexdigest()
+        self.state = state
         self.config = config
         self.stack = config["stack"]
         self.wsl = ["wslc", "--session", self.stack]
@@ -60,6 +62,14 @@ class WindowsExports:
         if not hmac.compare_digest(mounted, hashlib.sha256(key).hexdigest().encode()):
             raise ValueError("Native recovery material differs from the PostgreSQL keyring.")
         return key
+
+    def recovery_credentials(self, user, database):
+        """Read allowlisted service secrets and the maintenance client needed by the recovered realm."""
+        from scripts.deployment.docker_operations import SECRET_KEYS
+        return dict(secrets={name: (self.state / "secrets" / name).read_text()
+                                 for name in SECRET_KEYS if (self.state / "secrets" / name).is_file()},
+                        maintenance=json.loads((self.state / "identity-maintenance/state.json").read_text()),
+                        postgres_user=user, postgres_db=database)
 
     def copy_database(self, job, work, user):
         """Run Percona's copy and verification under a job-specific process group for cancellation."""
@@ -110,10 +120,13 @@ class WindowsExports:
         if available < 5 * data_size + max(policy["reserve_gib"] * 1024**3, total * policy["reserve_percent"] / 100):
             raise ValueError("Insufficient free space on the private WSL staging volume.")
         key = self.key(job)
+        material = self.recovery_credentials(user, database)
         self.command("exec", self.pg, "install", "-d", "-m", "0700", "-o", "postgres", "-g", "postgres", work)
         self.control("progress", job, stage="copy", message="Creating and verifying the PostgreSQL physical backup.")
         # Preserve Percona's WAL encryption metadata before the streamed base backup.
         self.copy_database(job, work, user)
+        if material != self.recovery_credentials(user, database):
+            raise ValueError("Application credentials changed during the physical backup. Retry the export.")
         if not hmac.compare_digest(self.key(job), key):
             raise ValueError("The database encryption key changed during backup.")
         if self.control("check", job):
@@ -124,10 +137,11 @@ class WindowsExports:
         metadata = dict(backup_type="full", encryption="age", image=pg_image, installation_id=self.installation,
                         postgres_version=self.command(*sql, "SHOW server_version").decode().strip(),
                         created_at=datetime.now(timezone.utc).isoformat())
+        metadata.update(console_image=image, release_sha256=self.release_digest)
         package = json.loads(self.command("run", "--rm", "-i", "--network", "none",
             "--label", f"rokorag.backup-job={job['id']}", "--label", f"rokorag.installation={self.stack}",
             "-v", f"{self.stack}-backup-staging:{ROOT}", "--entrypoint", "/app/.venv/bin/python",
-            image, "-m", "console.windows_export_worker", "pack", value=dict(id=job["id"], metadata=metadata,
+            image, "-m", "console.windows_export_worker", "pack", value=dict(id=job["id"], metadata=metadata, material=material,
             policy=policy, key=base64.b64encode(key).decode(), key_sha256=hashlib.sha256(key).hexdigest())))
         stamp = datetime.fromisoformat(job["created_at"]).strftime("%Y%m%dT%H%M%SZ")
         package.update(name=f"backup-{self.installation}-{stamp}-{job['id']}.tar.age",
@@ -229,10 +243,10 @@ class WindowsExports:
         self.command("exec", self.pg, "rm", "-rf", "--", work)
 
 
-def run_worker(config, state):
+def run_worker(config, state, release):
     """Poll for manual and due jobs until the owning Windows deployment process stops."""
     import msvcrt
-    worker = WindowsExports(config, state)
+    worker = WindowsExports(config, state, release)
     # Windows releases the byte-range lease on process exit, including after a host crash.
     with (state / "backup-worker.lock").open("a+b") as lease:
         lease.seek(0)

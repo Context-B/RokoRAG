@@ -234,7 +234,7 @@ internal static class SetupInstallation
         // A scheduled start may fire after an interrupted update. Only its
         // coordinator can launch a host until the transaction is resolved.
         using var startLock = new FileStream(Path.Combine(Root, "start.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        if (release == null && (UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending || MaintenanceStop.Pending)) return;
+        if (release == null && (BackupReview.PendingReplacement != null || UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending || MaintenanceStop.Pending)) return;
         if (IsRunning()) return;
         var selected = release ?? SetupRelease.Active ??
             (!File.Exists(CompletedPath) ? SetupRelease.Incoming.Stage() :
@@ -276,7 +276,9 @@ internal static class SetupInstallation
         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StatusEvent, out bool owner);
         if (!owner) return 0;
         var transaction = UpgradeCoordinator.Pending;
+        if (!maintenance && transaction is { BackupRestore: true, Phase: not ("committed" or "restored") }) return 1;
         if (maintenance && (transaction?.Phase != "candidate" || transaction.To != SetupRelease.Incoming.Id)) return 1;
+        inputs.RestoringBackup = maintenance && transaction!.BackupRestore;
         inputs.ReviewedMigration = maintenance ? transaction!.ReviewedMigration : null;
         using var publish = maintenance ? new EventWaitHandle(false, EventResetMode.ManualReset, PublishEvent) : null;
         // An already-running wizard may have installed WSL since its PATH was read.

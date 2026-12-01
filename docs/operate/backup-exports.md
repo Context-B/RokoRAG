@@ -21,8 +21,7 @@ exports are wanted. The Windows deployment stages the database privately in WSL
 and publishes a verified encrypted package with its matching recovery material.
 Keep the private age identity separately. An interrupted delivery retries the
 same package. Finish or cancel outstanding work before changing the destination.
-Existing packages stay in the previous folder. Offline restore in local Setup
-is a separate milestone.
+Existing packages stay in the previous folder. Open the matching Windows Setup release and choose **Restore from backup** to recover a package.
 
 ## Set up backups on Linux
 

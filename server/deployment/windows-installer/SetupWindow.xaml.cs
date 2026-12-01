@@ -138,7 +138,7 @@ public partial class SetupWindow : Window
     // Swap the content within the existing window. The original controls and
     // inputs stay alive while a decision or validation is pending.
     async Task<bool> Decide(string title, string description, string action, FrameworkElement? content = null,
-        Func<Task>? validate = null)
+        Func<Task>? validate = null, string cancelLabel = "_Cancel")
     {
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var previousFocus = Keyboard.FocusedElement as UIElement;
@@ -170,6 +170,7 @@ public partial class SetupWindow : Window
         DecisionContent.Content = content;
         DecisionFeedback.Text = "";
         DecisionAccept.Content = action;
+        DecisionCancel.Content = cancelLabel;
         DecisionAccept.Click += AcceptClick;
         DecisionCancel.Click += CancelClick;
         cancelDecision = CancelPrompt;
@@ -275,8 +276,10 @@ public partial class SetupWindow : Window
                 var custom = new RadioButton { Content = "_Advanced — configure resources and HTTPS", IsChecked = advanced };
                 Fields.Children.Add(simple);
                 Fields.Children.Add(custom);
+                AddButton("_Restore from backup…", async () => await ReviewBackup());
                 collect = () =>
                 {
+                    if (!File.Exists(SetupInstallation.ProfilePath)) { replacementInput = null; BackupReview.ClearReplacement(); }
                     advanced = custom.IsChecked == true;
                     if (!advanced) { suppliedCertificate = null; certificateSummary = null; useGeneratedCertificate = true; }
                 };
@@ -288,6 +291,10 @@ public partial class SetupWindow : Window
             case 2:
                 Description.Text = "RokoRAG keeps its index and database in this location. You can choose another local drive.";
                 var path = TextField("_Storage folder", storage);
+                if (replacementInput.HasValue) AddButton("_Choose another backup…", () =>
+                {
+                    if (SelectRecoveryFiles() is { } media) replacementInput = media;
+                });
                 var pathError = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
                 Fields.Children.Add(pathError);
                 var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced || openedWithProfile };
@@ -390,6 +397,11 @@ public partial class SetupWindow : Window
                 }
                 break;
             case 5:
+                if (BackupReview.PendingReplacement != null)
+                {
+                    Description.Text = "Use the administrator account and sign-in method from the backup after recovery.";
+                    break;
+                }
                 Description.Text = "Choose the first Console administrator. Use a temporary password of at least 14 characters. On first sign-in, RokoRAG prompts you to change it and set up your authenticator.";
                 var admin = TextField("_Username", administrator);
                 var mail = TextField("_Email address", email);
@@ -409,11 +421,13 @@ public partial class SetupWindow : Window
                 };
                 break;
             case 6:
+                if (BackupReview.PendingReplacement != null) Next.Content = "_Restore";
                 bool imported = suppliedCertificate != null || (!useGeneratedCertificate && File.Exists(SetupInstallation.ProfilePath)
                     && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual");
                 Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {(imported ? "provided by you" : "generated on this PC")}";
                 Description.Text += $"\nWSL memory: {draftResources.Memory:N0} MiB\nWSL processors: {draftResources.Cpus?.ToString() ?? "WSL default"}" +
                     $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}";
+                if (BackupReview.PendingReplacement is { } backup) Description.Text += $"\nRestore backup from {backup["created_at"]}, installation {backup["installation_id"]}.";
                 var startup = new CheckBox { Content = "Start RokoRAG when I sign in to Windows", IsChecked = atSignIn };
                 Fields.Children.Add(startup);
                 collect = () => atSignIn = startup.IsChecked == true;
@@ -735,6 +749,10 @@ public partial class SetupWindow : Window
             if (primaryAction != null) { await primaryAction(); return; }
             if (control || step == 8) { await OpenConsole(); return; }
             collect();
+            if (step == 2 && replacementInput.HasValue && !File.Exists(SetupInstallation.ProfilePath))
+            {
+                if (!await ReviewBackup()) return;
+            }
             if (step >= 6) { await Install(); return; }
             step++; Render();
         }
@@ -768,7 +786,7 @@ public partial class SetupWindow : Window
                 throw new IOException(diskError);
             if (!File.Exists(SetupInstallation.ProfilePath))
             {
-                if (administratorSecret == null || (!SetupInstallation.HasNative && nativeSecret == null))
+                if ((administratorSecret == null && BackupReview.PendingReplacement == null) || (!SetupInstallation.HasNative && nativeSecret == null))
                     throw new InvalidOperationException("Review the File access and Administrator steps before retrying.");
                 SetupInstallation.ValidateAddress(address);
                 Installation.CheckPort(port);
@@ -826,6 +844,25 @@ public partial class SetupWindow : Window
                     inputs.PairingCode = (string?)((await Task.Run(() => machine.Run(new { operation = "pair", controller = activeId })))["code"]);
                 }
                 Report("Staging and verifying the release, then starting the deployment");
+                if (BackupReview.PendingReplacement is { } recovery)
+                {
+                    if (replacementInput == null)
+                    {
+                        var media = SelectRecoveryFiles();
+                        if (media == null) throw new OperationCanceledException("Select the backup and private age identity to resume recovery.");
+                        replacementInput = media;
+                    }
+                    var selected = replacementInput.Value;
+                    string identityKey = BackupReview.ReadIdentity(selected.Key);
+                    var progress = new Progress<string>(message => Feedback.Text = message);
+                    string summary = await Task.Run(() => UpgradeCoordinator.RestoreBackup(selected.Package, identityKey, recovery,
+                        progress, ChooseRestoreSync, machine, inputs));
+                    replacementInput = null;
+                    step = 8;
+                    Render();
+                    Feedback.Text = "Backup restored. The Console is ready.\n" + summary;
+                    return;
+                }
                 if (!UpgradeCoordinator.CanReview(SetupInstallation.CurrentStatus()))
                     await Task.Run(() => SetupInstallation.Start(inputs));
             }
@@ -980,6 +1017,34 @@ public partial class SetupWindow : Window
         PresentUpdatePage();
         if (UpgradeCoordinator.Pending is { } pending)
         {
+            if (pending.BackupRestore)
+            {
+                Heading.Text = "Backup restore needs attention";
+                Description.Text = "Finish publishing the verified database or recover the previous installation.";
+                SetSetupAction("_Resume recovery", async () =>
+                {
+                    busy = updating = true;
+                    Next.IsEnabled = Cancel.IsEnabled = false;
+                    try
+                    {
+                        using var machine = pending.Phase is "candidate" or "restoring" or "roots"
+                            ? await RequestWindowsApproval("reload the paired Native service during rollback") : null;
+                        var progress = new Progress<string>(message => Feedback.Text = message);
+                        await Task.Run(() => UpgradeCoordinator.ResumeBackupRestore(pending, progress, machine));
+                        if (pending.Previous == null && pending.Phase != "committed")
+                        {
+                            Restore();
+                            step = 1;
+                            _ = Dispatcher.BeginInvoke(new Action(Render));
+                        }
+                        else ShowSetupCompletion(pending.Phase == "committed" ? "Backup restored" : "Previous installation recovered",
+                            pending.Phase == "committed" || pending.RestartOnRollback ? "The Console is ready." : "RokoRAG is stopped.");
+                    }
+                    catch (Exception error) { lastFailure = error.Message; ShowInstalledSetup(); Feedback.Text = error.Message; }
+                    finally { busy = updating = false; Cancel.IsEnabled = true; }
+                });
+                return;
+            }
             Heading.Text = "A RokoRAG update needs attention";
             Description.Text = pending.ReviewedMigration != null
                 ? $"Setup will finish publishing version {pending.Target.Version} or restore the incomplete installation from its recovery copy."
@@ -1122,6 +1187,7 @@ public partial class SetupWindow : Window
         var panel = new StackPanel();
         Fields.Children.Add(panel);
         var fields = ResourceFields(panel, saved, editable: true);
+        AddButton("_Restore from backup…", async () => await ReviewBackup());
         SaveNotice.Text = "Saving changes restarts RokoRAG if it is running, or starts it if it is stopped.";
         SaveNotice.Visibility = Visibility.Visible;
         // Lowering the pipeline count rebuilds the concurrency choices. Wait for
@@ -1159,6 +1225,78 @@ public partial class SetupWindow : Window
             }
             finally { busy = updating = false; timer.Stop(); }
         }, enabled: false);
+    }
+
+    (string Package, string Key)? replacementInput;
+
+    bool ChooseRestoreSync(string report) => Dispatcher.InvokeAsync(() => Decide("Sync restored locations now?",
+        report, "_Sync now", cancelLabel: "_Later")).Task.Unwrap().GetAwaiter().GetResult();
+
+    (string Package, string Key)? SelectRecoveryFiles()
+    {
+        var package = new Microsoft.Win32.OpenFileDialog { Title = "Select the encrypted RokoRAG backup",
+            Filter = "RokoRAG backup (*.tar.age)|*.tar.age" };
+        if (package.ShowDialog(this) != true) return null;
+        var key = new Microsoft.Win32.OpenFileDialog { Title = "Select the matching private age identity",
+            Filter = "Age identity files|*.*" };
+        return key.ShowDialog(this) == true ? (package.FileName, key.FileName) : null;
+    }
+
+    async Task<bool> ReviewBackup()
+    {
+        if (busy) return false;
+        var selected = replacementInput ?? SelectRecoveryFiles();
+        if (!selected.HasValue) return false;
+        var (package, key) = selected.Value;
+        string destination = File.Exists(SetupInstallation.ProfilePath) ? DeploymentProfile.Read(SetupInstallation.ProfilePath).Storage : storage;
+        if (step == 0 && SetupRelease.Active == null && !File.Exists(SetupInstallation.ProfilePath))
+        {
+            replacementInput = (package, key);
+            step = 1;
+            Render();
+            return true;
+        }
+        bool enabled = Next.IsEnabled;
+        busy = updating = true;
+        Fields.IsEnabled = Cancel.IsEnabled = Back.IsEnabled = Next.IsEnabled = false;
+        Feedback.Text = "Verifying the recovery release…";
+        try
+        {
+            using var heldPackage = File.Open(package, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var heldIdentity = File.Open(key, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var progress = new Progress<string>(message => Feedback.Text = message);
+            var review = await Task.Run(() => BackupReview.Verify(package, key, destination, progress));
+            Feedback.Text = $"Backup verified. Created {review["created_at"]}.\nSource installation {review["installation_id"]}.\nPostgreSQL {review["postgres_version"]}.";
+            if (SetupRelease.Active == null && !File.Exists(SetupInstallation.ProfilePath))
+            {
+                if (!await Decide("Restore on this PC?", Feedback.Text + $"\nDestination: {destination}." +
+                    "\n\nContinue through Setup to configure storage, Windows file access and the Console. Setup will then recover the database and its original administrator sign-in.", "_Continue setup")) return false;
+                BackupReview.RememberReplacement(review);
+                replacementInput = (package, key);
+                return true;
+            }
+            if (SetupRelease.Active == SetupRelease.Incoming)
+            {
+                if (!await Decide("Replace the installed database?", Feedback.Text +
+                    $"\n\nSetup will replace the database in {destination}. Changes made after this backup will be lost. Setup will keep a verified rollback copy during recovery.", "_Replace database")) return false;
+                updating = true;
+                string identity = BackupReview.ReadIdentity(key);
+                using var machine = await RequestWindowsApproval("reload the paired Native service for the restored folders");
+                string summary = await Task.Run(() => UpgradeCoordinator.RestoreBackup(package, identity, review, progress, ChooseRestoreSync, machine));
+                replacementInput = null;
+                Feedback.Text = "Backup restored. The Console is ready.\n" + summary;
+            }
+        }
+        catch (Exception error) { Feedback.Text = $"Backup recovery failed. {error.Message}"; return false; }
+        finally
+        {
+            busy = false;
+            updating = false;
+            Fields.IsEnabled = Back.IsEnabled = Cancel.IsEnabled = true;
+            Next.IsEnabled = enabled;
+            if (UpgradeCoordinator.Pending?.BackupRestore == true) ShowInstalledSetup();
+        }
+        return true;
     }
 
     void ShowSetupCompletion(string heading, string description)

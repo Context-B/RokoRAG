@@ -167,7 +167,7 @@ def main():
         return
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
-                                          'verify-gateway', 'images', 'backup-worker', 'reconcile-claude-signin', 'certificate',
+                                          'verify-gateway', 'images', 'verify-restored-database', 'restore-credentials', 'backup-worker', 'reconcile-claude-signin', 'certificate',
                                           'import-certificate', 'generate-certificate'])
     for arg in ('profile', 'release', 'base'):
         parser.add_argument(arg, type=Path)
@@ -177,9 +177,35 @@ def main():
     config = load_profile(args.profile)
     state = args.base / config['stack']
     with installation_base(args.base):
+        if args.action == 'verify-restored-database':
+            import subprocess
+            from scripts.deployment.backup_package import verify_reads
+
+            def sql(query):
+                """Read encrypted tables in the owned candidate through its local PostgreSQL socket."""
+                command = ['wslc', '--session', config['stack'], 'exec', '-u', 'postgres', config['stack'] + '-postgres',
+                           'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', config['settings'].get('POSTGRES_USER', 'rokorag'),
+                           '-d', config['settings'].get('POSTGRES_DB', 'rokorag'), '-c', query]
+                if subprocess.run(command, capture_output=True).returncode:
+                    raise ValueError('The restored database failed its encrypted data and vector read checks.')
+            verify_reads(sql)
+            return
+        if args.action == 'restore-credentials':
+            material = json.load(sys.stdin)
+            required = {name for name in ops.SECRET_KEYS if (state / 'secrets' / name).is_file()}
+            provided = material['secrets']
+            if (not required <= provided.keys() <= ops.SECRET_KEYS or not material['maintenance']['active']
+                    or any(not isinstance(value, str) or not value for value in provided.values())
+                    or any(material[name] != config['settings'].get(key, 'rokorag')
+                           for name, key in [('postgres_user', 'POSTGRES_USER'), ('postgres_db', 'POSTGRES_DB')])):
+                raise ValueError('Application credentials are incompatible with this installation.')
+            for name, value in material['secrets'].items():
+                atomic_write(state / 'secrets' / name, value)
+            atomic_write(state / 'identity-maintenance/state.json', json.dumps(material['maintenance']))
+            return
         if args.action == 'backup-worker':
             from scripts.deployment.windows_exports import run_worker
-            run_worker(config, state)
+            run_worker(config, state, args.release)
             return
         if args.action == 'reconcile-claude-signin':
             from scripts.deployment.windows_identity import reconcile_claude

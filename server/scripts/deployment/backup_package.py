@@ -179,9 +179,9 @@ def verified(package, identity, *, directory, max_bytes=16 * 1024**3):
                 if digest.hexdigest() != entry['sha256']:
                     raise ValueError('Recovery member failed its integrity check.')
         if manifest.get('metadata', {}).get('backup_type') == 'full':
-            from scripts.deployment import tde_recovery
-            if tde_recovery.validate_manifest(manifest):
-                key = tde_recovery.decrypt(destination, manifest, identity)
+            from scripts.deployment import tde_seal
+            if tde_seal.validate_manifest(manifest):
+                key = tde_seal.decrypt(destination, manifest, identity)
                 del key
         yield destination, manifest
 
@@ -212,3 +212,33 @@ def publish_package(destination, database_tar, metadata, recipient, *, tde_key, 
                 os.close(descriptor)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def validate_archive(path, major, budget):
+    """Check regular files, paths, PostgreSQL major and expanded size before extracting a physical backup tar."""
+    with tarfile.open(path, 'r:') as archive:
+        names, total = set(), 0
+        for member in archive:
+            name = member.name.removeprefix('./').rstrip('/')
+            if name in {'', '.'} and member.isdir():
+                continue
+            if (not safe_name(name) or name in names or
+                    not (member.isfile() or member.isdir()) or member.mode & 0o7000):
+                raise ValueError('Unsafe or duplicate database archive member.')
+            names.add(name)
+            total += member.size
+            if total > budget:
+                raise ValueError('Database exceeds the restore capacity budget.')
+        required = {'PG_VERSION', 'global/pg_control', 'backup_manifest', 'pg_tde/wal_keys'}
+        if not required <= names:
+            raise ValueError('Incomplete physical database backup.')
+        versions = [m for m in archive.getmembers() if m.name.removeprefix('./') == 'PG_VERSION']
+        if versions[0].size > 16 or archive.extractfile(versions[0]).read().decode().strip() != major:
+            raise ValueError('PostgreSQL major version mismatch.')
+
+
+def verify_reads(sql):
+    """Run read probes through a database SQL callback, raising if TDE tables or vectors cannot be read."""
+    sql('SELECT pg_tde_verify_default_key()')
+    sql("DO $$ DECLARE r record; BEGIN FOR r IN SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_am a ON a.oid=c.relam WHERE a.amname='tde_heap' AND c.relkind='r' LOOP EXECUTE format('SELECT count(*) FROM %I.%I', r.nspname, r.relname); END LOOP; END $$")
+    sql("DO $$ DECLARE r record; BEGIN FOR r IN SELECT n.nspname,c.relname,a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_type t ON t.oid=a.atttypid WHERE t.typname='vector' AND c.relkind='r' AND NOT a.attisdropped LOOP EXECUTE format('SELECT %I <-> %I FROM %I.%I WHERE %I IS NOT NULL LIMIT 1',r.attname,r.attname,r.nspname,r.relname,r.attname); END LOOP; END $$")

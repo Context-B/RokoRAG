@@ -150,3 +150,15 @@ On the failed Install screen, choose **Copy diagnostics** or **Save diagnostics*
 For a small-host regression, compare a clean install with an install following an interrupted older wizard on equivalent 2-CPU, 8 GiB Windows guests. Preserve the interrupted guest’s storage and profile. Record the bundle versions, screens shown, resource summary and diagnostic from each run. Verify Console sign-in and a document conversion on each guest.
 
 Developers can run `dotnet run --project server/tests/windows-readiness -r win-x64` from the repository root to exercise a failed probe in a disposable WSLC session. Append `-- --docling-release <application-release-directory>` to exercise the packaged CPU Docling image and a document conversion in isolation.
+
+## Restore from backup
+
+In RokoRAG Setup, select **Restore from backup** on the welcome page or under **Change settings**. Select the completed `.tar.age` export and the private age identity corresponding to the public recipient used for that export. Use the matching release and its image media. Keep the identity and package in independent storage.
+
+On a replacement PC, choose storage and configure Windows file access and HTTPS through Setup. Setup initializes the local installation, verifies a rollback copy, and recovers the database with its original application credentials. Sign in to the recovered Console with an administrator account from the backup. New Windows exports contain encrypted application credentials for this purpose. Older exports require the original installation. A restore onto an existing installation checks its identity and asks for confirmation before replacing the database.
+
+Keep enough local disk space for the private verification volume, a verified rollback copy of the stopped WSL disk and installation state, and the restored database. Setup reports storage failures before replacement. Reopen Setup and select **Resume recovery** after an interruption.
+
+Setup checks the restored Windows folders through Native and reports paths that need attention. Fix drive mappings or permissions and re-enable affected watches in the Console. **Sync now** queues reachable active watches. **Later** resumes normal processing and schedules. Paused watches keep their reservations.
+
+The physical recovery acceptance test uses disposable storage. On a Windows build host, set `RUN_TDE_BACKUP_TEST=1` and `ROKORAG_WINDOWS_RECOVERY_CONSOLE` to the locally built Console image tag, then run `pytest tests/test_tde_backup.py` from `server`. It removes the source database, imports the recovery images into a fresh two-core WSLC guest, opens the restored PostgreSQL cluster using the recovered key, and checks document and vector queries.

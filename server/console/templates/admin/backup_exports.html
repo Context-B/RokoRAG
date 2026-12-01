@@ -16,7 +16,7 @@
   </style>
   <a href="/" class="underline">Back to dashboard</a>
   <h1 class="text-2xl font-semibold">Backup exports</h1>
-  <p>Optional encrypted full database exports. New backups include their matching encrypted TDE keyring. You manage copying completed packages to independent storage. Complete host-loss recovery is not yet supported.</p>
+  <p>Optional encrypted full database exports. New backups include their matching encrypted TDE keyring. You manage copying completed packages to independent storage. {% if not windows %}Complete host-loss recovery is not yet supported.{% endif %}</p>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if message %}<p role="status">{{ message }}</p>{% endif %}
   {% set job = state.job or {} %}
@@ -32,7 +32,7 @@
     <h3 class="font-semibold">1. Backup storage {% if state.storage_ready %}— ready{% else %}— needs attention{% endif %}</h3>
     <p>Export folder: {{ state.export_path or 'Unavailable' }}</p>
     {% if windows %}
-    <p>PostgreSQL stages backups in a private WSL volume. Only verified encrypted packages are delivered to Windows.</p>
+    <p>To restore, open the matching RokoRAG Setup release, choose Restore from backup, and select the package and its private age identity. Replacement PCs need an export that includes application sign-in credentials. PostgreSQL stages backups in a private WSL volume. Only verified encrypted packages are delivered to Windows.</p>
     {% else %}
     <p>Local staging: {{ state.staging_path or 'Unavailable' }}</p>
     <p>These folders are on the Linux host. Staging holds working files; the export folder receives completed encrypted backups. To change either folder, rerun setup on the host.</p>

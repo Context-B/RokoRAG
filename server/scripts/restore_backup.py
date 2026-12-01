@@ -1,3 +1,8 @@
+"""Recover a stopped Linux deployment from an age-encrypted physical database export.
+
+main dispatches restore and recheck. They verify archive contents, operate on the
+owned Docker services and storage, and persist progress in the installation state.
+"""
 import argparse
 import json
 import os
@@ -5,11 +10,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
+from scripts.deployment.backup_package import validate_archive, verify_reads
 import time
 from uuid import UUID, uuid4
 
 from scripts.deployment import backup_package, docker_operations as ops, tde
+from scripts.deployment.backup_package import validate_archive, verify_reads
 from scripts.deployment.encryption_keys import EncryptionKeys
 from scripts.deployment.export_storage import inspect
 from scripts.deployment.installation_paths import installation_directory
@@ -126,35 +132,6 @@ def recheck(settings, *, yes=False):
         except Exception:
             print('Could not confirm services stopped. Inspect Docker service status.', file=sys.stderr)
         raise ValueError('Recheck failed at ' + record['phase'] + ': ' + record['error']) from None
-
-
-def verify_reads(sql):
-    sql('SELECT pg_tde_verify_default_key()')
-    sql("DO $$ DECLARE r record; BEGIN FOR r IN SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_am a ON a.oid=c.relam WHERE a.amname='tde_heap' AND c.relkind='r' LOOP EXECUTE format('SELECT count(*) FROM %I.%I', r.nspname, r.relname); END LOOP; END $$")
-    sql("DO $$ DECLARE r record; BEGIN FOR r IN SELECT n.nspname,c.relname,a.attname FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_type t ON t.oid=a.atttypid WHERE t.typname='vector' AND c.relkind='r' AND NOT a.attisdropped LOOP EXECUTE format('SELECT %I <-> %I FROM %I.%I WHERE %I IS NOT NULL LIMIT 1',r.attname,r.attname,r.nspname,r.relname,r.attname); END LOOP; END $$")
-
-
-def validate_archive(path, major, budget):
-    """Validate all members before Docker is allowed to extract anything."""
-    with tarfile.open(path, 'r:') as archive:
-        names, total = set(), 0
-        for member in archive:
-            name = member.name.removeprefix('./').rstrip('/')
-            if name in {'', '.'} and member.isdir():
-                continue
-            if (not backup_package.safe_name(name) or name in names or
-                    not (member.isfile() or member.isdir()) or member.mode & 0o7000):
-                raise ValueError('Unsafe or duplicate database archive member.')
-            names.add(name)
-            total += member.size
-            if total > budget:
-                raise ValueError('Database exceeds the restore capacity budget.')
-        required = {'PG_VERSION', 'global/pg_control', 'backup_manifest', 'pg_tde/wal_keys'}
-        if not required <= names:
-            raise ValueError('Incomplete physical database backup.')
-        versions = [m for m in archive.getmembers() if m.name.removeprefix('./') == 'PG_VERSION']
-        if versions[0].size > 16 or archive.extractfile(versions[0]).read().decode().strip() != major:
-            raise ValueError('PostgreSQL major version mismatch.')
 
 
 def require_offline(docker, config):

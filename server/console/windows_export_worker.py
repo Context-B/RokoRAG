@@ -18,9 +18,9 @@ from scripts.deployment import backup_package, export_storage
 from scripts.deployment.backup_store import Store, timestamp
 
 
-def pack(value):
+def pack(value, staging=Path("/run/rokorag-backup-export")):
     """Seal a verified physical copy and its runtime-matched key into the existing export format."""
-    work = Path("/run/rokorag-backup-export") / UUID(value["id"]).hex
+    work = staging / UUID(value["id"]).hex
     database = work / "database"
     plain = work / "database.tar"
     key = base64.b64decode(value["key"], validate=True)
@@ -36,6 +36,13 @@ def pack(value):
             if path.is_symlink() or not (path.is_file() or path.is_dir()):
                 raise ValueError("Unexpected filesystem entry in the physical backup.")
             archive.add(path, arcname=path.relative_to(database).as_posix(), recursive=False)
+    if "material" in value:
+        import pyrage
+        # The outer tar briefly exists in private staging. Seal credentials
+        # before putting them in its manifest, just as for the TDE keyring.
+        recipient = pyrage.x25519.Recipient.from_str(value["policy"]["recipient"])
+        sealed = pyrage.encrypt(json.dumps(value["material"]).encode(), [recipient])
+        value["metadata"]["windows_recovery"] = dict(version=1, sealed=base64.b64encode(sealed).decode())
     backup_package.publish_package(package, plain, value["metadata"], value["policy"]["recipient"],
                                    tde_key=key, check=capacity)
     # Delivery may be offline for days. Retain just the encrypted retry package.

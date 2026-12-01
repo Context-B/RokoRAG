@@ -5,9 +5,17 @@
 Restoring replaces the installation's database with a backup, in place. Changes
 made since the backup are lost. Application services stop during the restore.
 
-This restores the database of the **same installation**: it needs the original
+The Linux restore command requires the **same installation**. It needs the original
 settings, Native pairing and Native's database key. Rebuilding an installation
 after losing the Linux host is not supported yet.
+
+## Windows Setup
+
+Open the matching RokoRAG Setup release and choose **Restore from backup**. On an installed PC this action is under **Change settings**. Select the exported package and matching private age identity. On a replacement PC, complete the storage, Native and HTTPS steps. New Windows exports carry the encrypted application credentials required to sign in using an administrator account from the backup. Earlier packages require the original installation.
+
+On an installed PC, review the backup date, installation and destination before confirming **Replace database**. Setup preserves a rollback copy, verifies encrypted database reads and checks the recovered Console before publishing. After an interruption, reopen Setup and select **Resume recovery**.
+
+Setup reports unavailable folders and checks the backup destination for write access and separation from indexing. Review the report and choose **Sync now** to queue reachable active watches, or **Later** to resume their normal schedules. Fix paths and permissions in the Console as needed.
 
 ## Restore the database
 

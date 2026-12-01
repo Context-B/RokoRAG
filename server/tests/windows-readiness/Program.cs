@@ -25,6 +25,12 @@ try
     }
     using var session = new Session(settings);
     session.Start();
+    if (args is ["--backup-package", var requestFile])
+    {
+        try { BackupPackageAcceptance.Run(commands, requestFile); }
+        finally { commands.Wsl("system", "session", "terminate"); }
+        return;
+    }
     if (args is ["--docling-release", var release])
     {
         DoclingAcceptance.Run(commands, profile, Path.GetFullPath(release));

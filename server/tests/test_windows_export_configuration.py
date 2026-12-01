@@ -166,3 +166,44 @@ def test_unverifiable_destination_keeps_settings(database, selections):
         with pytest.raises(ValueError, match="denied"):
             save_destination(cursor, denied, selections[1], "ReadOnly", {"recipient": "public", "enabled": True})
         assert db.execute("SELECT relative_path, policy FROM crawl.windows_export_configuration").fetchone() == ("Safe", {"recipient": "public"})
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_restored_folder_reachability_and_choice(database, selections, sync):
+    """GIVEN active, paused and unreachable watches on a replacement PC
+    WHEN Setup applies the administrator's sync choice after checking Native
+    THEN eligible watches adopt current identities and only opted-in syncs are returned.
+    """
+    from console.windows_restore_locations import reconcile
+
+    def native(source, path, *, probe=False):
+        """Return replacement directory identities or a concrete reachability failure."""
+        if path == "Missing":
+            raise ValueError("Drive offline.")
+        return dict(resolve(source, path, probe=probe), generation="new-drive", identity="current-" + path)
+
+    def readable(source, path):
+        """Represent a folder that resolves by name but denies enumeration to Native."""
+        if path == "Denied":
+            raise ValueError("Listing denied.")
+
+    watch_ids = {path: uuid4() for path in ("Docs", "Paused", "Missing", "Denied")}
+    with psycopg.connect(database) as db:
+        db.execute("ALTER TABLE crawl.storage_sources ADD COLUMN is_active boolean DEFAULT true, ADD COLUMN source_location text")
+        db.execute("ALTER TABLE crawl.folders ADD COLUMN id uuid, ADD COLUMN filesystem_device_id text, "
+                   "ADD COLUMN filesystem_directory_id text, ADD COLUMN identity_recorded_at timestamptz")
+        with db.cursor() as cursor:
+            save_destination(cursor, native, selections[0], "Backups", {"recipient": "key", "enabled": True})
+        for path, identifier in watch_ids.items():
+            db.execute("INSERT INTO crawl.folders(id,source_id,relative_path,is_active,filesystem_device_id) "
+                       "VALUES (%s,%s,%s,%s,'previous')", (identifier, selections[1], path, path != "Paused"))
+        review = reconcile(db, native, apply=False, sync=False, check_readable=readable)
+        assert review["eligible"] == 1 and "Drive offline" in review["report"]
+        assert db.execute("SELECT DISTINCT filesystem_device_id FROM crawl.folders").fetchall() == [("previous",)]
+        result = reconcile(db, native, apply=True, sync=sync, check_readable=readable)
+        assert result["folders"] == ([str(watch_ids["Docs"])] if sync else [])
+        assert db.execute("SELECT relative_path,is_active,filesystem_device_id FROM crawl.folders "
+                          "ORDER BY relative_path").fetchall() == [
+                              ("Denied", False, "previous"), ("Docs", True, "new-drive"),
+                              ("Missing", False, "previous"), ("Paused", False, "new-drive")]
+        assert db.execute("SELECT policy->>'enabled' FROM crawl.windows_export_configuration").fetchone() == ("true",)

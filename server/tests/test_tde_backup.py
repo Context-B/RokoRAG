@@ -16,9 +16,9 @@ from tests.test_swarm_deploy import configuration
                     reason='Set RUN_TDE_BACKUP_TEST=1 for isolated Docker backup acceptance')
 def test_encrypted_physical_backup_and_recovery(tmp_path):
     """
-    GIVEN the tde backup fixtures used by this case.
-    WHEN docker_operations.render() runs.
-    THEN result.returncode equals 0 and strip() equals 'on'.
+    GIVEN an encrypted PostgreSQL database with committed vectors and an uncommitted transaction.
+    WHEN its source volume is removed and recovery uses the export and private age identity.
+    THEN the restored encrypted tables contain only committed data and vector search returns the original match.
     """
     image = docker_operations.render(configuration())[0]['services']['postgres']['image']
     prefix = 'rokorag-tde-test-' + uuid4().hex
@@ -146,15 +146,40 @@ def test_encrypted_physical_backup_and_recovery(tmp_path):
         package = tmp_path / 'backup.age'
         key_result = subprocess.run(['docker', 'exec', source, 'cat', keyring], capture_output=True)
         assert key_result.returncode == 0, 'Could not read isolated fixture keyring'
+        from datetime import datetime, timezone
+        from pathlib import Path
+        import json
+        console = os.getenv('ROKORAG_WINDOWS_RECOVERY_CONSOLE')
+        export_image = prefix + ':postgres' if console else image
         publish_package(package, plain,
-                        {'backup_type': 'full', 'encryption': 'age', 'image': image}, recipient,
-                        tde_key=key_result.stdout)
+                        {'backup_type': 'full', 'encryption': 'age', 'image': export_image,
+                         'installation_id': str(uuid4()), 'created_at': datetime.now(timezone.utc).isoformat(),
+                         'postgres_version': '18.6'}, recipient, tde_key=key_result.stdout)
         del key_result
         plain.unlink()
         docker('rm', '-f', '-v', source)
         transaction.wait(timeout=30)
         docker('volume', 'rm', source)
 
+        if console:
+            # Import the same binaries into a new WSL storage disk. The source
+            # volume was removed above and the guest has no Native dependency.
+            images = tmp_path / 'images.tar'
+            key_file = tmp_path / 'fixture-identity.txt'
+            spec = tmp_path / 'restore-test.json'
+            key_file.write_text(identity, encoding='ascii')
+            try:
+                docker('tag', image, export_image)
+                docker('save', '-o', str(images), export_image, console)
+                spec.write_text(json.dumps(dict(postgres=export_image, console=console, package=str(package),
+                                                images=str(images), identity_file=str(key_file))))
+                project = Path(__file__).parent / 'windows-readiness'
+                subprocess.run(['dotnet', 'run', '--project', str(project), '-r', 'win-x64', '--',
+                                '--backup-package', str(spec)], check=True)
+            finally:
+                key_file.unlink(missing_ok=True)
+                images.unlink(missing_ok=True)
+                docker('image', 'rm', export_image, check=False)
         _, wrong_identity = backup_package.generate_key()
         with pytest.raises(ValueError, match='could not be decrypted'):
             with backup_package.verified(package, wrong_identity, directory=tmp_path):

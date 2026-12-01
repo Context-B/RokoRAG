@@ -143,7 +143,7 @@ and [key delivery and recovery details](../records/decisions/backup-design.md).
 The selected replacement backup design is encrypted, self-contained full physical
 backups with the required WAL and matching TDE keyring encrypted inside each new
 package. Scheduling, export/status, retention, and in-place database restore are
-implemented; replacement-installation recovery remains deferred. The customer
+implemented. Windows exports with the encrypted application credential extension also support recovery through Setup on a replacement PC. The new PC establishes its own Native pairing. The customer
 retains the age private identity separately. See [Backups](../operate/backup-exports.md).
 Databasus is retired.
 Compatibility tests are evidence of a tested backup mechanism, not complete host-loss

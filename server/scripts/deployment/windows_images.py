@@ -47,3 +47,14 @@ def write_archive(source, destination, references):
             header = tarfile.TarInfo('manifest.json')
             header.size = len(content)
             target.addfile(header, io.BytesIO(content))
+
+
+def main():
+    """Read a trusted Setup request from stdin and write its filtered release archive."""
+    import sys
+    request = json.load(sys.stdin)
+    write_archive(request["source"], request["destination"], request["references"])
+
+
+if __name__ == "__main__":
+    main()

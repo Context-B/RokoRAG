@@ -136,12 +136,18 @@ after explicit opt-in. Stage PostgreSQL on a private WSL volume and publish each
 encrypted package after checksum verification. Destination changes apply to
 future jobs once active work and pending delivery have finished or been cancelled.
 
-Offline restore is a separate milestone for local Setup. Restore an export into
-the same installation and release. Accept an age identity for restore only, verify
-the Native TDE key before activating restored data, and preserve the current
-installation when verification fails. Qualification uses the same PC and
-verifies that authorized documents can be retrieved and access restrictions
-still apply after restore.
+Windows Setup owns restore for both replacement PCs and existing deployments.
+Verify the export, age identity, database recovery material, release and disk
+space before stopping services. Existing installations require a matching
+installation ID and explicit overwrite confirmation. For a replacement PC, use
+a Windows export containing the original application sign-in credentials, enroll
+Native locally, and store the recovered TDE key under its source installation ID.
+
+Journal the offline snapshot and verify the recovered database and Console before
+publication. Check configured paths through Native, including paused watches and
+the export destination. Ask whether to sync reachable active watches now or later.
+Qualification includes recovery with the original PC offline, sign-in, search,
+an interrupted restore and rollback.
 
 ### First administrator and launch
 

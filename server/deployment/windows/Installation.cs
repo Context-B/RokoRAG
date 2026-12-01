@@ -15,7 +15,7 @@ using System.Text.Json;
 
 namespace RokoRAG.Deploy;
 
-internal sealed class Installation(DeploymentProfile profile, string profilePath, string release, string source)
+internal sealed partial class Installation(DeploymentProfile profile, string profilePath, string release, string source)
 {
     readonly string stateBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "deployments");
     internal string State => Path.Combine(stateBase, profile.Name);
@@ -104,10 +104,10 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         string RuntimeHelper(string action, string? argument)
         {
             if (inputs == null || action != "administrator") return Helper(action, argument);
-            try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password })); }
+            try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password, restoring = inputs.RestoringBackup })); }
             finally { inputs.ClearPassword(); }
         }
-        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration);
+        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration, inputs?.RestoringBackup == true);
         try
         {
             runtime.RemoveDisabledClaudeServices();
@@ -297,7 +297,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         var archive = manifest["imageArchive"];
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
         if (manifest["developmentRegistry"] is JsonObject registry)
-            TrustDevelopmentRegistry(commands, manifest, registry, selected);
+            TrustDevelopmentRegistry(commands, release, manifest, registry, selected);
         var bundled = archive?["references"]?.AsArray().Select(item => (string)item!).ToHashSet()
             ?? manifest["images"]!.AsObject().SelectMany(service => service.Value!.AsObject())
                 .Select(variant => (string)variant.Value!["reference"]!).ToHashSet();
@@ -362,7 +362,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
         }
     }
 
-    void TrustDevelopmentRegistry(Commands commands, JsonObject manifest, JsonObject registry, string[] references)
+    internal static void TrustDevelopmentRegistry(Commands commands, string release, JsonObject manifest, JsonObject registry, string[] references)
     {
         var endpoint = (string?)registry["endpoint"];
         if (endpoint == null || !Regex.IsMatch(endpoint, @"\A[a-z0-9][a-z0-9.-]*:[0-9]{1,5}\z"))
@@ -422,7 +422,7 @@ internal sealed class Installation(DeploymentProfile profile, string profilePath
             catch (InvalidOperationException error)
             {
                 throw new InvalidOperationException($"Could not prepare certificate trust for registry {endpoint} " +
-                    $"in WSL session {profile.Name} (attempt {attempt}). {error.Message}", error);
+                    $"in the WSL session (attempt {attempt}). {error.Message}", error);
             }
         }
     }

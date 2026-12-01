@@ -177,6 +177,19 @@ try {
                         $update = $service -and ((Test-Path -LiteralPath (Join-Path $nativeRecovery 'first-run.pending')) -or !(Test-RuntimeNativeRelease $native $trusted))
                         @{ update=[bool]$update }; break
                     }
+                    'native-reload-roots' {
+                        $controller = ([guid]$request.controller).ToString()
+                        if ((Get-ActiveController (Start-VerifiedNative)) -ne $controller) {
+                            throw 'Native is paired to another installation.'
+                        }
+                        # Root revisions live in PostgreSQL. Restart the paired
+                        # agent so its in-memory revision can accept the restored snapshot.
+                        Stop-ManagedNative
+                        if ((Get-ActiveController (Start-VerifiedNative)) -ne $controller) {
+                            throw 'Native pairing changed while reloading the restored folders.'
+                        }
+                        @{ ready=$true }; break
+                    }
                     'native-upgrade-check' {
                         if (Test-Path -LiteralPath (Join-Path $nativeRecovery 'first-run.pending')) {
                             throw 'Resume the interrupted Native setup before starting an application update.'
