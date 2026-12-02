@@ -163,7 +163,7 @@ and application-level access denials now have a dedicated Windows Event Log audi
 channel. Sensitive operations require confirmed recording, with an explicit
 revocation exception. Windows owns persistence and retention; there is no additional
 application audit database. Linux/application-wide audit coverage remains future
-work. See [Native auditing](../operate/audit.md) for the event catalog and failure semantics.
+work. See [Audit event reference](../reference/audit-events.md) for the event catalog and failure semantics.
 
 The proposed design separates runtime, administration, and host key maintenance,
 with automatic identity lifecycle management and narrower workload privileges.
