@@ -14,6 +14,7 @@ function fake-code {
 }
 function Read-Host {
     param($Prompt)
+    if (-not $script:firstPrompt) { $script:firstPrompt = $Prompt }
     if (-not $script:answers.Count) { throw 'End of input' }
     return $script:answers.Dequeue()
 }
@@ -26,7 +27,8 @@ foreach ($case in @(
     @{answers=@('n','q'); created=0; cancel=$true},
     @{answers=@(); created=0; cancel=$true},
     @{answers=@('invalid','n','n'); created=0},
-    @{answers=@('n','y'); created=1; legacy=$true; promptAddress=$true},
+    @{answers=@('n','y'); created=1; legacy=$true; useSuggestion=$true},
+    @{answers=@('','y'); created=1; fresh=$true; useSuggestion=$true},
     @{answers=@('n','n'); created=0; legacy=$true},
     @{answers=@('y'); created=1; fresh=$true; promptAddress=$true},
     @{answers=@(); created=0; invalid=$true})) {
@@ -38,6 +40,7 @@ foreach ($case in @(
     foreach ($answer in $case.answers) { $script:answers.Enqueue($answer) }
     $script:created = 0; $script:endpoint = $null; $script:promptAddress = $false
     $cancelled = $false
+    $script:firstPrompt = ''
     try { Show-NativePairingSetup 'fake-native' 'fake-code' }
     catch {
         if (-not $_.Exception.Data['SetupInputError']) { throw }
@@ -45,6 +48,12 @@ foreach ($case in @(
     }
     if ($cancelled -ne [bool]$case.cancel) { throw 'Unexpected cancellation behavior.' }
     if ($script:answers.Count) { throw 'Setup exited before processing the next menu choice.' }
+    if (-not $case.invalid) {
+        if ($script:firstPrompt -notmatch 'Change this URL \((https://[^/\s)]+:7446)\)') { throw 'The first choice must show the URL.' }
+        $shown = $Matches[1]
+        if (-not ($case.fresh -or $case.legacy) -and $shown -ne 'https://native.example:7446') { throw 'Expected the recorded URL.' }
+        if ($case.useSuggestion) { $case.endpoint = $shown }
+    }
     if ($script:created -ne $case.created -or $script:endpoint -ne $case.endpoint -or $script:promptAddress -ne [bool]$case.promptAddress) {
         throw 'Incorrect pairing action or address.'
     }

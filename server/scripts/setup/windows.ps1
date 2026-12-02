@@ -264,17 +264,29 @@ try {
     }
     if ($needsNative -and (-not $bundledNative -or -not $release.native.selfContained)) {
         # The Windows service needs a machine-wide runtime, not a developer's private SDK.
-        $dotnet = Get-Command (Join-Path $env:ProgramFiles 'dotnet/dotnet.exe') -ErrorAction SilentlyContinue
-        $runtimes = if ($dotnet) { (Invoke-SetupCommand $dotnet.Source @('--list-runtimes') | Out-String) } else { '' }
-        if ($dotnet) { $env:DOTNET_ROOT = Split-Path -Parent $dotnet.Source }
-        if ($runtimes -notmatch 'Microsoft.AspNetCore.App 10\.' -or $runtimes -notmatch 'Microsoft.NETCore.App 10\.') {
+        $runtimeDirectory = Join-Path $env:ProgramFiles 'dotnet'
+        $dotnet = Join-Path $runtimeDirectory 'dotnet.exe'
+        $env:DOTNET_ROOT = $runtimeDirectory
+        $runtimes = if (Test-Path -LiteralPath $dotnet -PathType Leaf) {
+            Invoke-SetupCommand $dotnet @('--list-runtimes')
+        }
+        $runtimeRelease = $null
+        # Microsoft's standalone ASP.NET Core installer omits the base runtime and host.
+        foreach ($component in 'runtime','aspnetcore-runtime') {
+            $framework = if ($component -eq 'runtime') { 'Microsoft.NETCore.App' } else { 'Microsoft.AspNetCore.App' }
+            # Runtime inventory lines begin with the framework name followed by its version.
+            $pattern = '^' + [regex]::Escape($framework) + ' 10\.'
+            if ($runtimes -match $pattern) { continue }
             Assert-Administrator
             if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'This Native installation currently requires x64 Windows PowerShell.' }
-            $metadata = Invoke-RestMethod -Uri 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
-            $runtimeRelease = @($metadata.releases | Where-Object { $_.'release-version' -eq $metadata.'latest-release' })[0]
-            $installer = @($runtimeRelease.'aspnetcore-runtime'.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like '*.exe' })
+            if (-not $runtimeRelease) {
+                $metadata = Invoke-RestMethod -Uri 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+                $runtimeRelease = @($metadata.releases | Where-Object { $_.'release-version' -eq $metadata.'latest-release' })[0]
+            }
+            Write-Host "Installing $framework 10 for x64 Windows..."
+            $installer = @($runtimeRelease.$component.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like '*.exe' })
             if ($installer.Count -ne 1 -or $installer[0].hash -notmatch '^[a-fA-F0-9]{128}$' -or $installer[0].url -notlike 'https://*') {
-                throw 'Could not resolve a verified .NET 10 runtime installer from Microsoft release metadata.'
+                throw "Could not resolve a verified $framework 10 installer from Microsoft release metadata."
             }
             $download = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N') + '.exe')
             try {
@@ -285,14 +297,15 @@ try {
                 if ($installation.ExitCode -eq 3010) { Write-Host 'Restart Windows, then rerun setup.'; exit 3010 }
                 if ($installation.ExitCode -ne 0) { throw ".NET runtime installation failed: $($installation.ExitCode)" }
             } finally { if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download } }
-            $runtimeDirectory = Join-Path $env:ProgramFiles 'dotnet'
-            $env:DOTNET_ROOT = $runtimeDirectory
-            $env:PATH = $runtimeDirectory + ';' + $env:PATH
-            $runtimes = (Invoke-SetupCommand (Join-Path $runtimeDirectory 'dotnet.exe') @('--list-runtimes') | Out-String)
-            if ($runtimes -notmatch 'Microsoft.AspNetCore.App 10\.' -or $runtimes -notmatch 'Microsoft.NETCore.App 10\.') {
-                throw 'The .NET 10 ASP.NET Core runtime installation did not pass verification.'
+            if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf)) {
+                throw "The $framework installer completed but the machine-wide .NET host is missing at $dotnet."
+            }
+            $runtimes = Invoke-SetupCommand $dotnet @('--list-runtimes')
+            if (-not ($runtimes -match $pattern)) {
+                throw "The $framework installer completed but $dotnet does not list $framework 10.x."
             }
         }
+        if ($runtimeRelease) { $env:PATH = $runtimeDirectory + ';' + $env:PATH }
     }
     if ($PrerequisitesOnly) { Write-Host 'Prerequisites ready.'; Show-RuntimePasswordNotice; exit 0 }
     if ($needsNative) {

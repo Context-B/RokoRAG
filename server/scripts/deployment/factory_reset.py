@@ -1,4 +1,7 @@
-"""Explicit, journaled deletion of resources owned by one Docker installation."""
+"""Remove one Docker installation through reset(), using inventory() to verify ownership.
+
+Confirmed resets remove Docker resources and host credentials and journal progress on disk.
+"""
 import json
 import sys
 from uuid import UUID
@@ -146,6 +149,14 @@ def reset(docker, config, settings, timeout):
             ops.write_json(journal, plan)
     plan['data_removed'] = True
     ops.write_json(journal, plan)
+    # The maintenance client belonged to the Keycloak database that was just removed.
+    from . import identity_maintenance
+    timer = identity_maintenance.timer_name(config)
+    if (identity_maintenance.UNIT_DIRECTORY / (timer + '.timer')).exists():
+        identity_maintenance.stop_timer(timer)
+    if identity_maintenance.directory(config).is_dir():
+        with identity_maintenance.locked(config) as root:
+            (root / 'state.json').unlink(missing_ok=True)
     if plan['association']:
         from .tde import clear_runtime_key
         clear_runtime_key(config)

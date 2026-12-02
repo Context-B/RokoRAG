@@ -44,8 +44,8 @@ checks this and stops if they do not match.
    - If you see a warning that audit readiness requires administrator attention:
      see [Security audit](audit.md#check-and-repair-audit-recording), then run
      setup again.
-6. At "URL that the Linux app uses to access this machine", answer
-   **Change this URL? [y/N]** with **N**, and **Issue a new pairing token?
+6. Review the address shown in **Change this URL**. To keep the existing
+   pairing, answer **N**, and answer **Issue a new pairing token?
    [y/N]** with **N**. The existing pairing is kept.
 
 **Checkpoint:** "Windows installation is ready." No pairing code is needed.
