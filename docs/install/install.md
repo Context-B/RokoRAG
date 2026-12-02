@@ -45,7 +45,7 @@ again: completed work, the pairing and your earlier answers are reused.
 
 ### Linux host
 
-- x86_64 Ubuntu, Debian or Fedora with systemd, and an account that can use
+- x86_64 Ubuntu, Debian, Fedora or Rocky Linux with systemd, and an account that can use
   `sudo`. Docker runs on this machine; a remote Docker host is not supported.
 - At least 64 GiB of free disk space for container images, plus space for
   indexed data, models and backups. Check with

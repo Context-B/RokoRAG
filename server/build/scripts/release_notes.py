@@ -38,7 +38,7 @@ A complete installation uses **both bundles from the same release**: Native on W
 
 1. Download both installation bundles and their matching `.sha256` files. Verify each archive before extracting it.
 2. **Windows first:** extract `{native}`. Open PowerShell **as Administrator** in the extracted folder and run `./setup.ps1`. Follow the service-account and pairing prompts; keep the pairing code for Linux setup. Windows does not need Docker or a .NET SDK.
-3. **Linux:** use a separate x86-64 Ubuntu/Debian or Fedora host with systemd. From the download directory:
+3. **Linux:** use a separate x86-64 Ubuntu, Debian, Fedora or Rocky Linux host with systemd. From the download directory:
 
 ```bash
 sha256sum -c {docker}.sha256

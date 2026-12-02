@@ -4,6 +4,7 @@
 param(
     [Parameter(ParameterSetName = 'Config')][string]$ConfigPath = (Join-Path $PSScriptRoot 'windows-installer.local.json'),
     [Parameter(ParameterSetName = 'Config')][switch]$UsePreparedRelease,
+    [Parameter(ParameterSetName = 'Config')][switch]$PreviewVersion,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$NativeRelease,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$ApplicationRelease,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$PythonRuntimeZip,
@@ -13,6 +14,8 @@ param(
     [Parameter(ParameterSetName = 'Explicit')][string]$UpgradeFromManifest,
     [Parameter(Mandatory, ParameterSetName = 'Explicit')][string]$Wix,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
+    [string]$ServerSource = (Split-Path $PSScriptRoot -Parent),
+    [string]$StageParent,
     [switch]$UnsignedForTesting
 )
 
@@ -74,19 +77,19 @@ if ($PSCmdlet.ParameterSetName -eq 'Config') {
         }
     }
 }
-if ($PythonRuntimeSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'PythonRuntimeSha256 must be a 64-character SHA-256 checksum.' }
+if (!$PreviewVersion -and $PythonRuntimeSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'PythonRuntimeSha256 must be a 64-character SHA-256 checksum.' }
 if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or ($UpgradeFrom -and $UpgradeFrom -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$')) {
     throw 'Installer versions must have three numeric components, for example 0.2.2.'
 }
 if ($UpgradeFrom -and [version]$UpgradeFrom -ge [version]$Version) { throw 'The supported source version must precede this installer version.' }
 if ([bool]$UpgradeFrom -ne [bool]$UpgradeFromManifest) { throw 'Supply both UpgradeFrom and the qualified source release manifest.' }
 $upgradeFromId = if ($UpgradeFrom) { (Get-FileHash -LiteralPath $UpgradeFromManifest -Algorithm SHA256).Hash + '-' + $UpgradeFrom }
-$server = Split-Path $PSScriptRoot -Parent
+$server = $ServerSource
 $installer = Join-Path $server 'deployment/windows-installer'
-$stage = Join-Path $env:TEMP ('rokorag-windows-bundle-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $stage | Out-Null
+$stage = if ($StageParent) { Join-Path $StageParent 'setup' } else {
+    Join-Path $env:TEMP ('rokorag-windows-bundle-' + [guid]::NewGuid().ToString('N'))
+}
 $output = [IO.Path]::GetFullPath($OutputDirectory, $PWD.ProviderPath)
-New-Item -ItemType Directory -Path $output -Force | Out-Null
 
 function Reserve-InstallerVersion([version]$Minimum, [string]$Store, [string]$Output, [switch]$Exact) {
     # MSI compares only major.minor.build. Reserve that number before signing or
@@ -95,10 +98,12 @@ function Reserve-InstallerVersion([version]$Minimum, [string]$Store, [string]$Ou
         throw "Invalid MSI product version $Minimum (maximum 255.255.65535)."
     }
     $line = "$($Minimum.Major).$($Minimum.Minor)"
-    $directory = [IO.Directory]::CreateDirectory((Join-Path $Store $line))
+    $directory = [IO.DirectoryInfo]::new((Join-Path $Store $line))
     $highest = -1
-    foreach ($marker in $directory.EnumerateFiles('*.reserved')) {
-        $highest = [Math]::Max($highest, [int]$marker.BaseName)
+    if ($directory.Exists) {
+        foreach ($marker in $directory.EnumerateFiles('*.reserved')) {
+            $highest = [Math]::Max($highest, [int]$marker.BaseName)
+        }
     }
     # Seed existing worktrees from installers created before reservations existed.
     foreach ($name in 'RokoRAG-Setup.exe','RokoRAG-Setup-unsigned-test.exe') {
@@ -111,11 +116,13 @@ function Reserve-InstallerVersion([version]$Minimum, [string]$Store, [string]$Ou
         }
     }
     $next = [Math]::Max($Minimum.Build, $highest + 1)
+    if (!$PreviewVersion) { $directory.Create() }
     while ($next -le 65535) {
         if ($Exact -and $next -ne $Minimum.Build) {
             throw "Installer version $Minimum has already been reached. Supply an unused version of at least $line.$next."
         }
         $markerPath = Join-Path $directory.FullName "$next.reserved"
+        if ($PreviewVersion) { return "$line.$next" }
         try {
             [IO.File]::Open($markerPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
             return "$line.$next"
@@ -130,6 +137,9 @@ function Reserve-InstallerVersion([version]$Minimum, [string]$Store, [string]$Ou
 $store = $env:ROKORAG_INSTALLER_VERSION_STORE
 if (!$store) { $store = Join-Path $env:LOCALAPPDATA 'RokoRAG/installer-build-versions' }
 $Version = Reserve-InstallerVersion ([version]$Version) $store $output -Exact:($PSCmdlet.ParameterSetName -eq 'Explicit')
+if ($PreviewVersion) { return $Version }
+New-Item -ItemType Directory -Path $stage | Out-Null
+New-Item -ItemType Directory -Path $output -Force | Out-Null
 Write-Host "Reserved Windows installer version $Version."
 
 function Read-VerifiedRelease([string]$Root, [string]$Kind) {
@@ -160,11 +170,16 @@ function Copy-VerifiedRelease($Manifest, [string]$Source, [string]$Destination, 
 
 function Sign-WindowsFile([string]$Path) {
     if ($UnsignedForTesting) { return }
-    foreach ($name in 'ROKORAG_SIGNTOOL','ROKORAG_ARTIFACT_SIGNING_DLIB','ROKORAG_ARTIFACT_SIGNING_METADATA') {
-        if (!(Test-Path -LiteralPath ([Environment]::GetEnvironmentVariable($name)) -PathType Leaf)) { throw "Configure $name before building a signed bundle." }
+    try {
+        foreach ($name in 'ROKORAG_SIGNTOOL','ROKORAG_ARTIFACT_SIGNING_DLIB','ROKORAG_ARTIFACT_SIGNING_METADATA') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if (!$value -or !(Test-Path -LiteralPath $value -PathType Leaf)) { throw "Configure $name before building a signed bundle." }
+        }
+        & $env:ROKORAG_SIGNTOOL sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $env:ROKORAG_ARTIFACT_SIGNING_DLIB /dmdf $env:ROKORAG_ARTIFACT_SIGNING_METADATA $Path
+        & $env:ROKORAG_SIGNTOOL verify /pa /tw $Path
+    } catch {
+        throw "Windows signing or verification failed for ${Path}: $_"
     }
-    & $env:ROKORAG_SIGNTOOL sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $env:ROKORAG_ARTIFACT_SIGNING_DLIB /dmdf $env:ROKORAG_ARTIFACT_SIGNING_METADATA $Path
-    & $env:ROKORAG_SIGNTOOL verify /pa /tw $Path
 }
 
 function Get-VerifiedRuntime($File, [string]$Name) {
@@ -260,7 +275,7 @@ if ($native.version -ne $application.version -or $native.compatibility.nativeRel
 }
 if (!$native.files.Contains($native.native.executable)) { throw 'The Native executable is missing from the release manifest.' }
 if (!$UnsignedForTesting -and (Get-AuthenticodeSignature -LiteralPath (Join-Path $nativePath $native.native.executable)).Status -ne 'Valid') {
-    throw 'Use a signed Native release for customer installer builds.'
+    throw "Windows signing or verification failed for $($native.native.executable): expected a valid Authenticode signature."
 }
 function Assert-InstallerImageReferences($Images, $Archive) {
     foreach ($variants in $Images.Values) {

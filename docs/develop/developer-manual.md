@@ -66,10 +66,34 @@ deployable no-auth or document-permission bypass.
 
 ## Build
 
-`build.ps1` builds the Windows Native application and Linux Docker images, runs
-the build's validation checks, and packages the installers. A normal registry build
-also pushes images to the configured registry. It does **not** create a GitHub
-Release; that is the separate Publish command described under [Release](#release).
+### Build a release
+
+From the repository root in PowerShell 7.4 or later, run `.\build.ps1` for the target menu. Append `-Plan` to any target to preview its build. Files appear under `server/build/dist/`.
+
+| Command | Files to distribute |
+| --- | --- |
+| `.\build.ps1 docker-win` | The server TAR in `docker/` and Windows Native ZIP in `native/`, each with its SHA-256 sidecar |
+| `.\build.ps1 wslc-win` | `wslc/RokoRAG-Setup.exe` and the matching `wslc/RokoRAG-images-<installer-version>.tar` |
+| `.\build.ps1 native` | The Windows Native ZIP and checksum in `native/` |
+| `.\build.ps1 docker-server` | The server TAR and checksum in `docker/` |
+| `.\build.ps1 all` | Both full distributions using the same compiled and signed Native files |
+
+Windows Setup installs Native with the WSLC server. The companion images TAR contains container images and cannot install a WSLC server on its own.
+
+**Which images travel with the Docker TAR?** These commands both produce the Docker server TAR and Native ZIP:
+
+```powershell
+.\build.ps1 docker-win -bundlerrImages
+.\build.ps1 docker-win -bundleImages
+```
+
+The first is the default. It includes RokoRAG-built and modified images. Setup pulls missing upstream images. The second bundles all runtime images for a single-node deployment. Linux prerequisites and Python dependencies can still require network access. For a registry-backed deployment, including a multi-node Swarm, run `.\build.ps1 docker-win -UseRegistry`. This pushes images during the build. Public GitHub Release publication is a [separate operation](#release). On `all`, the image switch controls the Docker TAR. WSLC always bundles RokoRAG images and pulls missing upstream images.
+
+**Which source and version will ship?** The default includes Git-visible working files. For a signed customer build from committed source, for example, run `.\build.ps1 all -Committed -Version rc-001` with a fresh release label. The label identifies the archives and image tags. Windows Setup reserves its numeric installer version separately. Use `-Config` for the release build JSON and `-InstallerConfig` for the Windows installer JSON. Set up the [installer inputs](../../server/deployment/windows-installer/README.md) and [Native signing credentials](../../server/build/README.md#sign-a-native-release) before a signed build.
+
+**What if signing fails?** The build reports the failed step and exits. For a customer release, correct the signing problem and rerun. For a development VM, the error includes a retry command such as `.\build.ps1 wslc-win -no-sign`. Distribute `RokoRAG-Setup-unsigned-test.exe` and its matching images TAR for that test.
+
+From `server/build/dist`, use `..\..\..\build.ps1 docker-win -bundlerrImages` to invoke the root script.
 
 ### Prerequisites and configuration
 
@@ -95,7 +119,7 @@ relative location of your Native checkout if different.
 For machine-specific configuration, copy the defaults once:
 
 ```powershell
-Copy-Item ./build/build.json ./build/build.local.json
+Copy-Item ./server/build/build.json ./server/build/build.local.json
 ```
 
 Edit the local copy; it is ignored by Git. The launcher prefers `build.local.json`
@@ -105,83 +129,12 @@ when present, otherwise `build.json`. `-config PATH` selects another configurati
 | --- | --- |
 | `nativeRepository` | Native source checkout; relative to the configuration file. |
 | `nativeRevision` | Native revision for committed builds; defaults to `HEAD`. |
-| `imageRepositoryPrefix` | Registry and namespace, such as `ghcr.io/context-b`. With `null`, a normal build starts the local development registry and configures its TLS trust. |
-| `bundleImages` | Whether to include all runtime images in the Linux archive; defaults to `false`. |
+| `imageRepositoryPrefix` | Registry and namespace, such as `ghcr.io/context-b`. With `null`, a `-UseRegistry` build starts the local development registry and configures its TLS trust. |
 | `dockerCommand` | Docker command argument array; defaults to `["docker"]`, using the active Docker context. |
 
 Do not store registry credentials in this file. Authenticate the Docker client to
 an external registry before building. See the [build reference](../../server/build/README.md)
 for Docker context and WSL configurations.
-
-### Commands and options
-
-Preview, then build with the defaults:
-
-```powershell
-./build/build.ps1 -plan
-./build/build.ps1
-```
-
-| Option | Behavior |
-| --- | --- |
-| `-config PATH` | Read the specified build configuration. |
-| `-version LABEL` | Choose the build label used in installer names and image tags. Default: `dev-YYYYMMDD-HHMMSS` in UTC. Labels must be safe Docker tags/file names, at most 64 characters. |
-| `-plan` | Preview the selected sources, image recipes and outputs without building or publishing them. |
-| `-committed` | Build committed source instead of current working-tree files. Uses application `HEAD` and the configured Native revision. |
-| `-bundleimages` | Include all runtime Docker images, including upstream images, in the Linux archive. Skip registry startup and image pushes. |
-| `-bundlerrimages` | Include only RokoRAG-built images and images modified with our secret adapter. Missing unmodified upstream images are pulled during installation. Overrides configuration `bundleImages`. |
-| `-nativeonly` | Test, publish and package only Windows Native. Docker and Go are not required or invoked. |
-| `-registryonly` | Prepare the development registry, or report the explicitly configured registry, without building installers. |
-
-The default PowerShell build includes uncommitted changes and untracked files that
-Git does not ignore, from both source checkouts. Git-ignored files are excluded.
-Manifests record source snapshot hashes and baseline commits. Use `-committed` when
-the build must correspond to committed sources. Build labels do not change the
-application version in `pyproject.toml` or Native's version in `Directory.Build.props`.
-
-Examples:
-
-```powershell
-# Name a build of the current files.
-./build/build.ps1 -version trial-001
-
-# Preview and build committed sources with only our images bundled.
-./build/build.ps1 -committed -bundlerrimages -version trial-002 -plan
-./build/build.ps1 -committed -bundlerrimages -version trial-002
-
-# Bundle all runtime images, or rebuild only the Windows installer.
-./build/build.ps1 -bundleimages
-./build/build.ps1 -nativeonly
-```
-
-Choose only one of `-bundleimages` and `-bundlerrimages`. Neither can be combined
-with `-nativeonly` or `-registryonly`; those two options also cannot be combined.
-Native-only builds ignore configuration `bundleImages`. Use `-registryonly` on its
-own: combining it with `-plan` still selects registry preparation.
-
-RabbitMQ and SigNoz are unmodified upstream images and are excluded by
-`-bundlerrimages`. Keycloak, Docling audio and Bifrost remain custom images. Bundled
-image deployment currently requires single-node Swarm. Even a full image bundle
-can need network access for system/Python packages and model downloads.
-
-### Outputs and testing
-
-Outputs are written to `build/dist/`:
-
-| File | Use |
-| --- | --- |
-| `rokorag-native-LABEL-win-x64.zip` | Windows Native installer; extract and run `setup.ps1` as Administrator. |
-| `rokorag-docker-LABEL-linux-amd64.tar` | Linux deployment tooling, with images when requested; extract and run `sudo ./setup.sh`. |
-| Matching `.sha256` files | Checksums of the installer archives. |
-
-**A new build removes previous generated installer archives and checksum files from
-`build/dist/`.** Copy any tested build you intend to keep to a separate directory
-before rebuilding. Native-only builds replace previous Native archives but preserve
-Docker archives. Publish runs its own complete build from the remote release tag.
-
-The coordinating build runs Native tests and launcher validation. These do not
-replace installation acceptance testing: install the prepared artifacts, check the
-services and exercise the features needed by the customer before publishing.
 
 ## Release
 

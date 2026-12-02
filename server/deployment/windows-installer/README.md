@@ -1,5 +1,7 @@
 # Build the Windows evaluation installer
 
+For the repository-root build commands, target outputs, and signing options, see [Build a release](../../../docs/develop/developer-manual.md#build-a-release).
+
 The signed setup bundle installs matching Windows Native and RokoRAG application
 packages. Its native launcher installs any missing .NET runtimes, then opens the
 WPF wizard in the evaluator's Windows session. The wizard uses the existing WSL

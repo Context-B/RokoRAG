@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
-# Sourced by platform entry points. Compatible with macOS Bash 3.2.
+# Shared by the release installer and the standalone WSL engine bootstrap.
+linux_platform() {
+    source /etc/os-release
+    case "$ID" in
+        debian|ubuntu) platform=debian; package_manager=apt-get; docker_repository=$ID ;;
+        fedora) platform=fedora; package_manager=dnf; docker_repository=fedora ;;
+        rocky) platform=rocky; package_manager=dnf; docker_repository=rhel ;;
+        *) echo "Unsupported distribution: $ID" >&2; return 1 ;;
+    esac
+}
+
 setup_main() {
     local platform=$1
+    local package_manager docker_repository
     shift
     local original_arguments=("$@")
     local setup_dir root prerequisites_only=false context=default image_repository_prefix=''
@@ -10,7 +21,7 @@ setup_main() {
     while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h)
-            echo "Usage: bash scripts/setup/$platform.sh [--prerequisites-only] [--image-repository-prefix HOST/NAMESPACE] [-- deploy.py install options]"
+            echo 'Usage: bash setup.sh [--prerequisites-only] [--image-repository-prefix HOST/NAMESPACE] [-- deploy.py install options]'
             echo 'Default: --layout two-machine --role docker. Linux setup elevates once with sudo; macOS runs as the login user.'
             return 0 ;;
         --prerequisites-only) prerequisites_only=true; shift ;;
@@ -38,14 +49,13 @@ setup_main() {
         [[ $(uname -s) == Darwin ]] || { echo 'This entry point requires macOS.' >&2; return 1; }
     else
         [[ $(uname -s) == Linux ]] || { echo 'This entry point requires Linux.' >&2; return 1; }
-        source /etc/os-release
-        case "$platform:$ID" in debian:debian|debian:ubuntu|fedora:fedora) ;; *) echo 'Use the setup script matching your distribution.' >&2; return 1 ;; esac
+        linux_platform || return 1
         [[ $(uname -m) == x86_64 ]] || { echo 'This release requires an x86_64 Docker host.' >&2; return 1; }
     fi
     if [[ $platform != mac && $EUID != 0 ]]; then
         echo 'Linux installation requires administrator access. Continuing with sudo.'
         echo 'Docker runs as a system service; no login account is added to the docker group.'
-        sudo -H bash "$setup_dir/$platform.sh" "${original_arguments[@]}"
+        sudo -H bash "$setup_dir/unix-common.sh" "${original_arguments[@]}"
         return $?
     fi
     # Fail before changing the system when a source checkout lacks release artifacts.
@@ -94,7 +104,7 @@ setup_main() {
             check_install_space "$root" "$(docker --host unix:///var/run/docker.sock info --format '{{.DockerRootDir}}')"
         fi
         if ! command -v curl >/dev/null; then
-            if [[ $platform == fedora ]]; then dnf install -y curl ca-certificates; else apt-get install -y curl ca-certificates; fi
+            "$package_manager" install -y curl ca-certificates
         fi
         export PATH="$HOME/.local/bin:$PATH"
         if ! command -v uv >/dev/null; then
@@ -162,3 +172,8 @@ setup_main() {
     .venv/bin/python -m scripts.setup.verify_console "$config" || return $?
     echo 'RokoRAG Linux setup complete. Native access, application services, Native certificate renewal timer, and Console URL verified.'
 }
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    if [[ $(uname -s) == Darwin ]]; then setup_main mac "$@"; else setup_main linux "$@"; fi
+fi

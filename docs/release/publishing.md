@@ -1,5 +1,7 @@
 # Publish and remove releases
 
+For the repository-root build commands, target outputs, and signing options, see [Build a release](../develop/developer-manual.md#build-a-release).
+
 GitHub Releases holds the Windows ZIP, Linux deployment TAR, checksums and
 `release-artifacts.json`. Public GHCR packages hold RokoRAG's images. Unmodified
 third-party images remain at their pinned upstream locations. Customers do not

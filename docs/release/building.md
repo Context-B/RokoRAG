@@ -9,10 +9,12 @@ see [Install RokoRAG](../install/install.md). To publish one, see
 ## What a release contains
 
 The coordinating [builder](../../server/build/README.md) builds from one monorepo
-checkout. It publishes prebuilt application images to the configured registry and
-creates two archives in `build/dist`, each with a SHA-256 file:
-`rokorag-native-VERSION-win-x64.zip` for Windows and
-`rokorag-docker-VERSION-linux-amd64.tar` for Linux.
+checkout. From the repository root, `.\build.ps1 docker-win` creates a signed
+Windows Native ZIP under `server/build/dist/native` and a Linux server TAR under
+`server/build/dist/docker`, each with a SHA-256 file. By default the TAR bundles
+RokoRAG-built and modified images. Use `-UseRegistry` to push images to the
+configured registry. See [Build a release](../develop/developer-manual.md#build-a-release)
+for the other targets.
 
 The Native ZIP contains `setup.ps1`, framework-dependent Native under
 `native/win-x64/`, Windows setup and lifecycle helpers, and pairing scripts. The
@@ -56,15 +58,15 @@ and volumes are deployment state, not release contents.
 
 ## Build
 
-For an installation that pulls nothing at runtime, build with
-`./build/build.ps1 -bundleimages`. The Linux TAR then includes all runtime images,
+From the repository root, to bundle every runtime image, build with
+`./build.ps1 docker-win -bundleimages`. The Linux TAR then includes all runtime images,
 including upstream services and CPU/GPU variants. Setup verifies the archive and
 the loaded image identities. Retries reuse matching images and skip importing the
 archive again. This supports one Docker node; prerequisites, Python packages and
 optional GPU probe downloads still need network access.
 
 For a smaller archive containing only RokoRAG-built and secret-adapted images, use
-`./build/build.ps1 -bundlerrimages` (Python: `--bundle-own-images`). Unmodified
+`./build.ps1 docker-win -bundlerrimages` (Python: `--bundle-own-images`). Unmodified
 upstream images keep their pinned references and are pulled during deployment if
 not cached, so the target needs registry access. The two switches are mutually
 exclusive. Configure `build/build.json` and log in to the selected registry first.
@@ -75,7 +77,7 @@ the normal upstream startup commands. Updating a script replaces tasks without a
 new image; data volumes and credentials are preserved.
 
 For local development, leave `imageRepositoryPrefix` null and run
-`./build/build.ps1`. A development registry and Docker certificate trust are
+`./build.ps1 docker-win -UseRegistry`. A development registry and Docker certificate trust are
 managed automatically, with no login prompts. Development Linux bundles carry its
 public certificate and endpoint; deployment installs that certificate in the target
 Docker engine before pulling images. The target must be able to reach the build

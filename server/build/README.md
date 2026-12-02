@@ -1,5 +1,7 @@
 # Coordinated release build
 
+For the repository-root build commands, target outputs, and signing options, see [Build a release](../../docs/develop/developer-manual.md#build-a-release).
+
 **Before pushing to origin:** run the repository-root `scriptrunner.ps1` and
 choose **All**; resolve failures before pushing. From `server`, run
 `..\scriptrunner.ps1` (or `..\scriptrunner.ps1 -Category All`). It runs the standard
@@ -21,11 +23,10 @@ environment variables to the corresponding local files:
 - `ROKORAG_ARTIFACT_SIGNING_DLIB` points to `Azure.CodeSigning.Dlib.dll`.
 - `ROKORAG_ARTIFACT_SIGNING_METADATA` points to the metadata JSON.
 
-Build the Native ZIP with `build.ps1` or use one you already built. From the
-repository root, run:
+The root command `.\build.ps1 native` signs automatically. To sign an existing unsigned ZIP separately, run:
 
 ```powershell
-.\server\build\sign-native.ps1 -ZipPath .\server\build\dist\rokorag-native-v1-win-x64.zip
+.\server\build\sign-native.ps1 -ZipPath .\server\build\dist\native\rokorag-native-v1-win-x64.zip
 ```
 
 The signer writes `rokorag-native-v1-win-x64-signed.zip` and
@@ -62,7 +63,7 @@ file/archive checksums. Embedded images go only in the Docker artifact.
 
 For the signed Windows Setup executable, use
 [Build the Windows evaluation installer](../deployment/windows-installer/README.md).
-The normal output is `server/build/dist/RokoRAG-Setup.exe`.
+The normal output is `server/build/dist/wslc/RokoRAG-Setup.exe`.
 
 Builds print elapsed seconds for each major stage and a final timing summary,
 including on failure. Image export, archive verification, and archive checksumming
@@ -71,44 +72,7 @@ file cleanup, so it may exceed the sum of the listed stages. Plan output is unch
 
 ## Build locally
 
-List all options with one short description per line without starting a build:
-
-```powershell
-.\build\build.ps1 -help
-```
-
-`-h` is an alias for `-help`. Use `-helpverbose` for detailed descriptions,
-defaults, incompatible combinations, and examples. PowerShell's `-?` and
-`Get-Help .\build\build.ps1 -Full` also show help. Build tools are not required to view it.
-
-```powershell
-.\build\build.ps1
-```
-
-To rebuild only the Native ZIP and its Windows service setup scripts:
-
-```powershell
-.\build\build.ps1 -nativeonly
-```
-
-This runs Native tests and framework-dependent publishing, then packages the Windows
-setup helpers from the application repository. Docker, WSL, the registry and Go
-are not invoked. Existing Docker tar archives and checksums are preserved; previous Native
-ZIPs are replaced. `bundleImages` in configuration is ignored for this mode.
-Do not combine `-nativeonly` with `-bundleimages` or `-registryonly`.
-Use `-nativeonly -plan` to preview without building. Compatibility remains based
-on source versions and protocol, so a Native-only build does not automatically
-make a changed Native version compatible with an older Docker release.
-
-To install all runtime images from the downloaded archive without a registry:
-
-```powershell
-.\build\build.ps1 -bundleimages
-```
-
-Alternatively set `"bundleImages": true` in `build/build.local.json`. The Python
-builder accepts `--bundle-images` alongside `--publish` (which creates the ZIP
-but does not publish images in this mode). `-plan` reports the selected mode.
+From the repository root, run `.\build.ps1` to list targets. To include all runtime images in the Docker TAR, run `.\build.ps1 docker-win -bundleImages`.
 
 This mode skips registry startup, trust configuration and image pushes. It exports
 all runtime images, including CPU/GPU variants, secret adapters, and unmodified
@@ -155,7 +119,7 @@ can obtain the images. Native-only installation does not load Docker images.
 To bundle only images built by RokoRAG, run:
 
 ```powershell
-.\build.ps1 -bundlerrimages
+.\build.ps1 docker-win -bundlerrImages
 ```
 
 This includes our Dockerfile-built images and upstream images modified with our
@@ -164,9 +128,7 @@ the Native Envoy gateway) retain their pinned registry references and are pulled
 during installation when missing locally. The build starts no registry and pushes
 no images. The installer requires registry access for missing upstream images;
 this is not a fully offline bundle. The single-node Swarm restriction still applies.
-Use `-plan -bundlerrimages` to preview, or the Python CLI's `--bundle-own-images`.
-This option overrides `bundleImages` in build configuration and cannot be combined
-with `-bundleimages`, `-nativeonly` or `-registryonly`.
+Use `.\build.ps1 docker-win -bundlerrImages -Plan` to preview.
 
 RabbitMQ and SigNoz use their pinned upstream images directly. Their startup scripts
 are delivered as read-only Docker configs and read the existing Docker secrets before
@@ -195,7 +157,7 @@ informational `+commit` metadata. Rebuilding unchanged source does not change th
 requirement. Maintainers must bump the source version when the supported contract
 changes. Artifact checksums still verify the exact files shipped in a bundle.
 
-Leave `imageRepositoryPrefix` null for a local build. The builder automatically
+For a local registry build, use `-UseRegistry` and leave `imageRepositoryPrefix` null. The builder automatically
 starts a persistent development registry, generates TLS, installs Docker trust,
 and continues without registry setup prompts. Its address and configuration
 instructions are printed. The registry is anonymous and intended for a trusted

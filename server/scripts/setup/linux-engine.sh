@@ -8,28 +8,30 @@ target_user=${1:-}
 if [[ -n $target_user ]]; then
     [[ $target_user != root ]] && id "$target_user" >/dev/null
 fi
-source /etc/os-release
-case "$ID" in debian|ubuntu|fedora) ;; *) echo "Unsupported distribution: $ID" >&2; exit 1 ;; esac
+source "$(dirname -- "${BASH_SOURCE[0]}")/unix-common.sh"
+linux_platform
 [[ $(uname -m) == x86_64 ]] || { echo 'The current RokoRAG launcher requires an x86_64 Docker host.' >&2; exit 1; }
-if [[ $(ps -p 1 -o comm=) != systemd ]]; then
+if [[ $(< /proc/1/comm) != systemd ]]; then
     echo 'systemd is required. In WSL, enable [boot] systemd=true in /etc/wsl.conf, terminate this distribution from Windows, then rerun.' >&2
     exit 20
 fi
 # Respect an existing Docker installation. Do not replace Podman or distro packages.
 if ! command -v docker >/dev/null; then
-    if [[ $ID == fedora ]]; then
-        dnf install -y ca-certificates curl
-        curl --fail --show-error --silent --location --proto '=https' https://download.docker.com/linux/fedora/docker-ce.repo -o /etc/yum.repos.d/docker-ce.repo
+    if [[ $package_manager == dnf ]]; then
+        dnf install -y ca-certificates
+        # Rocky minimal hosts may already provide curl through curl-minimal.
+        command -v curl >/dev/null || dnf install -y curl
+        curl --fail --show-error --silent --location --proto '=https' "https://download.docker.com/linux/$docker_repository/docker-ce.repo" -o /etc/yum.repos.d/docker-ce.repo
         dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
     else
         apt-get update
         apt-get install -y ca-certificates curl
         install -m 0755 -d /etc/apt/keyrings
-        curl --fail --show-error --silent --location --proto '=https' "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+        curl --fail --show-error --silent --location --proto '=https' "https://download.docker.com/linux/$docker_repository/gpg" -o /etc/apt/keyrings/docker.asc
         chmod a+r /etc/apt/keyrings/docker.asc
         cat > /etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
-URIs: https://download.docker.com/linux/$ID
+URIs: https://download.docker.com/linux/$docker_repository
 Suites: ${VERSION_CODENAME:?Missing distribution codename}
 Components: stable
 Architectures: $(dpkg --print-architecture)

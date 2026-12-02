@@ -1,3 +1,8 @@
+"""Verify release archive contents and deployment compatibility using local fixtures.
+
+Pytest runs CLI and coordinator cases with temporary files and a simulated image
+registry so package formats and installed behavior can be checked without a push.
+"""
 import copy
 import hashlib
 import importlib.util
@@ -1114,6 +1119,9 @@ class ReleaseBundleTests(unittest.TestCase):
             (source / 'deployment/Dockerfile').write_text('FROM fixture')
             (source / 'deployment/launcher.go').write_text('compiler input')
             (source / 'scripts/helper.sh').write_bytes(b'#!/usr/bin/env bash\r\necho ready\r\n')
+            (source / 'scripts/setup').mkdir()
+            (source / 'scripts/setup/lifecycle_launchers.py').write_bytes(
+                (ROOT / 'scripts/setup/lifecycle_launchers.py').read_bytes())
             native.mkdir()
             (native / 'RokoRAG.Agent.Host.exe').write_bytes(b'MZ')
             builder.stage_payload(source, native, payload)
@@ -1142,7 +1150,7 @@ class ReleaseBundleTests(unittest.TestCase):
             root = Path(directory)
             payload, native = root / 'docker', root / 'native'
             for name in ('native/win-x64/agent.exe', 'scripts/setup/windows.ps1',
-                         'scripts/setup/runtime-security.cs', 'scripts/setup/debian.sh',
+                         'scripts/setup/runtime-security.cs', 'scripts/setup/unix-common.sh',
                          'shared/native_enrollment.py', 'images/local-images.tar',
                          'setup.ps1', 'setup.sh', '.release-bundle'):
                 path = payload / name
@@ -1156,7 +1164,7 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse((payload / 'native').exists())
             self.assertFalse((payload / 'setup.ps1').exists())
             self.assertTrue((payload / 'images/local-images.tar').exists())
-            self.assertTrue((payload / 'scripts/setup/debian.sh').exists())
+            self.assertTrue((payload / 'scripts/setup/unix-common.sh').exists())
 
     def test_push_failure_does_not_produce_image_catalog(self):
         """
@@ -1171,10 +1179,9 @@ class ReleaseBundleTests(unittest.TestCase):
             builder.published_digest(docker, 'example/image:v1')
 
     def test_coordinator_builds_both_projects_and_packages_complete_catalog(self):
-        """
-        GIVEN the release bundle fixtures used by this case.
-        WHEN bundle.read() runs.
-        THEN commit equals 'a' * 40 and bundle.read('setup.sh').startswith() is true.
+        """GIVEN matched sources WHEN building full and single-target releases
+        THEN each archive carries the correct runtime, compatibility metadata
+        and validation results, and a partial build preserves the other product.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1203,6 +1210,9 @@ class ReleaseBundleTests(unittest.TestCase):
                 for name in ('scripts/deployment', 'deployment/swarm', 'shared', 'app', 'rokorag', 'console'):
                     (destination / name).mkdir(parents=True, exist_ok=True)
                 (destination / 'scripts/deployment/release_artifacts.py').write_text('# release support')
+                (destination / 'scripts/setup').mkdir()
+                (destination / 'scripts/setup/lifecycle_launchers.py').write_bytes(
+                    (ROOT / 'scripts/setup/lifecycle_launchers.py').read_bytes())
                 migrations = destination / 'deployment/sql/migrations/admin'
                 migrations.mkdir(parents=True)
                 (migrations / '001_test.sql').write_text('-- migrate:up\nSELECT 1;\n-- migrate:down\n-- Forward-only.')
@@ -1270,6 +1280,8 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(any(str(arg).startswith('-p:InformationalVersion=') for command in commands for arg in command))
             config.write_text(json.dumps({'nativeRepository': '../../native', 'imageRepositoryPrefix': None}))
             args.version = 'v2'
+            args.server_only = True
+            commands.clear()
             certificate = '-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n'
             with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
@@ -1278,7 +1290,12 @@ class ReleaseBundleTests(unittest.TestCase):
                      {'endpoint': '172.20.0.2:5001', 'certificate': certificate})) as registry:
                 builder.build_release(args)
             with TarBundle(root / 'build/dist/rokorag-docker-v2-linux-amd64.tar') as bundle:
-                self.assertEqual(json.loads(bundle.read('release-manifest.json'))['compatibility']['nativeRelease'], '1.0.0')
+                server_manifest = json.loads(bundle.read('release-manifest.json'))
+                self.assertEqual(server_manifest['compatibility']['nativeRelease'], '1.0.0')
+                self.assertEqual(server_manifest['validation']['nativeTests'], 'not-run')
+            self.assertFalse(any(command[0] == 'dotnet' for command in commands))
+            self.assertTrue((root / 'build/dist/rokorag-native-v1-win-x64.zip').exists())
+            self.assertFalse((root / 'build/dist/rokorag-native-v2-win-x64.zip').exists())
             registry.assert_called_once()
             with TarBundle(root / 'build/dist/rokorag-docker-v2-linux-amd64.tar') as bundle:
                 manifest = json.loads(bundle.read('release-manifest.json'))
@@ -1289,6 +1306,7 @@ class ReleaseBundleTests(unittest.TestCase):
             previous_docker = docker_zip.read_bytes()
             config.write_text(json.dumps({'nativeRepository': '../../native', 'imageRepositoryPrefix': None, 'bundleImages': True}))
             args.version = 'native-test'
+            args.server_only = False
             args.native_only = True
             commands.clear()
             with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \

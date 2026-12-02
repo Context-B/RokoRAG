@@ -3,15 +3,15 @@
 Run from the repository root:
 
 ```powershell
-.\build\build.ps1
+.\build.ps1 docker-win -UseRegistry
 ```
 
 When `imageRepositoryPrefix` is null, the builder starts or reuses its own registry,
 creates TLS, installs certificate trust on the build Docker engine, and continues.
 There are no hostname, certificate, password or login prompts. To start just the
-registry for troubleshooting, run ` .\build\start-registry.ps1`.
-Both scripts accept `-config PATH`; otherwise `build/build.local.json` takes
-precedence over `build/build.json`. Configure `dockerCommand` there to select the
+registry for troubleshooting, run `.\server\build\start-registry.ps1`.
+Both scripts accept `-config PATH`; otherwise `server/build/build.local.json` takes
+precedence over `server/build/build.json`. Configure `dockerCommand` there to select the
 same WSL Docker engine used for building.
 
 ## Defaults and persistence

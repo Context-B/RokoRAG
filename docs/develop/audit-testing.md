@@ -11,7 +11,7 @@ Build Native on Windows with the Windows 10/11 SDK (`mc.exe`, `rc.exe`).
 Publishing includes `RokoRAG.Audit.man` and `RokoRAG.Agent.Audit.Resources.dll`;
 customer machines do not need the SDK.
 
-`build/build.ps1 -nativeonly` builds the full Release solution, runs its existing
+The repository-root command `.\build.ps1 native` builds the full Release solution, runs its existing
 tests, and packages the Native release. Include both audit projects, the resource
 manifest/compiler, `AuditLifecycle.cs`, the setup helper and shared `TestAudit.cs`
 in source control.

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -373,17 +374,19 @@ def stage_monitoring_asset(destination):
 
 
 def stage_payload(tree, native_output, destination):
-    """Copy the runtime modules, Native distribution and setup launchers to a release staging directory."""
-    from scripts.setup.lifecycle_launchers import write_launchers
+    """Stage runtime files from the selected source tree, omitting Native binaries for server-only builds."""
     for name in ('scripts', 'deployment', 'shared', 'app', 'rokorag', 'console'):
         shutil.copytree(tree / name, destination / name,
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'node_modules', 'Dockerfile*', '*.go'))
     for name in ('pyproject.toml', 'uv.lock', 'rokorag.local.toml'):
         shutil.copy2(tree / name, destination / name)
-    shutil.copytree(native_output, destination / 'native/win-x64')
+    if native_output is not None:
+        shutil.copytree(native_output, destination / 'native/win-x64')
     (destination / 'scripts/build_release.py').unlink(missing_ok=True)
     (destination / '.release-bundle').write_text('1\n')
-    write_launchers(destination)
+    # A commit-only release must generate its lifecycle scripts with that
+    # revision's generator even if the developer has edited the working copy.
+    runpy.run_path(str(tree / 'scripts/setup/lifecycle_launchers.py'))['write_launchers'](destination)
     (destination / 'setup.ps1').write_text(
         '''[CmdletBinding()]
 param([string]$Layout, [string]$Role, [string]$Distribution = 'Ubuntu-24.04',
@@ -397,12 +400,7 @@ exit $LASTEXITCODE
     (destination / 'setup.sh').write_text('''#!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
-if [[ $(uname -s) == Darwin ]]; then platform=mac
-else
-  source /etc/os-release
-  case "$ID" in debian|ubuntu) platform=debian;; fedora) platform=fedora;; *) echo "Unsupported distribution: $ID" >&2; exit 1;; esac
-fi
-exec bash "$root/scripts/setup/$platform.sh" "$@"
+exec bash "$root/scripts/setup/unix-common.sh" "$@"
 ''', encoding='utf-8', newline='\n')
     # Working-tree builds may include CRLF files despite Git attributes.
     # Normalize the staged payload before recording its file checksums.
@@ -437,7 +435,8 @@ def stage_documentation(work, payload, commit, *, working_tree=False):
 def split_native_payload(payload, destination):
     """Move Windows runtime/setup files out before exporting Docker images."""
     destination.mkdir(parents=True)
-    shutil.move(str(payload / 'native'), destination / 'native')
+    if (payload / 'native').exists():
+        shutil.move(str(payload / 'native'), destination / 'native')
     for path in sorted(payload.rglob('*')):
         if path.is_file() and path.suffix.lower() in {'.ps1', '.cs'}:
             target = destination / path.relative_to(payload)
@@ -552,9 +551,14 @@ def source_versions(tree, native):
     return {'application': application, 'native': native_version}
 
 
-def clear_release_archives(output, *, native_only=False):
+def clear_release_archives(output, *, native_only=False, server_only=False):
+    """Clear obsolete archives for the requested outputs, preserving other deliverables and signed ZIPs."""
     # Only generated archives and their sidecars; never remove extracted installs.
-    prefix = 'rokorag-native-*' if native_only else 'rokorag-*'
+    prefix = 'rokorag-*'
+    if native_only:
+        prefix = 'rokorag-native-*'
+    elif server_only:
+        prefix = 'rokorag-docker-*'
     for pattern in (prefix + '.zip', prefix + '.zip.sha256', prefix + '.zip.partial',
                     prefix + '.tar', prefix + '.tar.sha256', prefix + '.tar.partial'):
         for path in output.glob(pattern):
@@ -589,6 +593,7 @@ def _build_release(args, timings):
     stage = timings.stage if timings else lambda name: nullcontext()
     output_directory = getattr(args, 'output_directory', None) or ROOT / 'build/dist'
     native_only = getattr(args, 'native_only', False)
+    server_only = getattr(args, 'server_only', False)
     prepare_release = getattr(args, 'prepare_release', False)
     own_images = getattr(args, 'bundle_own_images', False)
     if own_images and (getattr(args, 'bundle_images', False) or native_only or getattr(args, 'registry_only', False)):
@@ -596,21 +601,24 @@ def _build_release(args, timings):
     if native_only and getattr(args, 'bundle_images', False):
         raise ValueError('--native-only cannot be combined with --bundle-images.')
     if args.publish and not args.plan:
-        clear_release_archives(output_directory, native_only=native_only)
+        clear_release_archives(output_directory, native_only=native_only, server_only=server_only)
     config = configuration(args.config)
     bundled = False if own_images or prepare_release else getattr(args, 'bundle_images', False) or config.get('bundleImages', False)
     if not isinstance(bundled, bool):
         raise ValueError('bundleImages must be true or false.')
-    if native_only:
+    if native_only or getattr(args, 'use_registry', False):
         bundled = False
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', args.version):
         raise ValueError('Version must be a safe Docker tag/file name, at most 64 characters.')
     native_repo = config['nativeRepository']
     app_revision = revision(ROOT, args.app_revision)
     native_revision = revision(native_repo, args.native_revision or config.get('nativeRevision', 'HEAD'))
-    with tempfile.TemporaryDirectory(prefix='rokorag-release-', dir=getattr(args, 'work_directory', None)) as temporary:
+    # Keep Native on a short TEMP path: the Windows loader rejects long paths
+    # to SQLite's test DLL even when Python and the filesystem accept them.
+    with (tempfile.TemporaryDirectory(prefix='rokorag-release-', dir=getattr(args, 'work_directory', None)) as temporary,
+          tempfile.TemporaryDirectory(prefix='rr-native-') as native_temporary):
         work = Path(temporary)
-        tree, native = work / 'app', work / 'native-source'
+        tree, native = work / 'app', Path(native_temporary) / 'native-source'
         snapshots = None
         with stage('Snapshot application and Native sources'):
             if getattr(args, 'working_tree', False):
@@ -633,7 +641,7 @@ def _build_release(args, timings):
                               'imageRepositoryPrefix': config.get('imageRepositoryPrefix'),
                               'bundleImages': bundled,
                               'bundleOwnImages': own_images,
-                              'releaseFiles': [f'rokorag-native-{args.version}-win-x64.zip'] +
+                              'releaseFiles': ([] if server_only else [f'rokorag-native-{args.version}-win-x64.zip']) +
                                               ([] if native_only else [f'rokorag-docker-{args.version}-linux-amd64.tar']),
                               'sourceVersions': versions,
                               'artifacts': recipes}, indent=2))
@@ -645,7 +653,8 @@ def _build_release(args, timings):
             docker = Docker(config['dockerCommand'])
             docker('version')
             run(['go', 'version'])
-        run(['dotnet', '--version'], cwd=native)
+        if not server_only:
+            run(['dotnet', '--version'], cwd=native)
         if os.name != 'nt':
             raise ValueError('The coordinating build requires Windows for Native tests; Linux images can be built through WSL.')
         # Refuse an old application revision that cannot consume a release manifest.
@@ -662,25 +671,27 @@ def _build_release(args, timings):
                 raise ValueError('Commit development registry trust support before packaging this application revision.')
             with stage('Prepare development registry'):
                 namespace, development_registry = start_registry(docker, config)
-        # Tests and publish compile from the same snapshot and share one binary identity.
-        native_stamp = '-p:NativeBuildUtc=' + datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec='milliseconds')
-        # Exported snapshots contain no .git directory for the SDK to query.
-        native_properties = [native_stamp, '-p:NativeBuildKind=' + ('dev' if snapshots else 'build'),
-                             f'-p:SourceRevisionId={native_revision}']
-        if snapshots:
-            native_properties.append(f'-p:NativeSnapshotId={snapshots["native"]}')
-        with stage('Native build and tests'):
-            run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release', *native_properties], cwd=native)
-        native_output = work / 'native-publish'
-        with stage('Publish Native'):
-            run(['dotnet', 'publish', 'src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj', '-c', 'Release',
-                 '-r', 'win-x64', '--self-contained', 'false', '-p:PublishSingleFile=false',
-                 '-p:PublishTrimmed=false', '-p:DebugType=None', *native_properties,
-                 '-o', native_output], cwd=native)
-        if any(not (native_output / name).is_file() for name in (
-                'RokoRAG.Agent.Host.exe', 'RokoRAG.Agent.Host.dll',
-                'RokoRAG.Agent.Host.deps.json', 'RokoRAG.Agent.Host.runtimeconfig.json')):
-            raise ValueError('Native publish did not produce a complete framework-dependent application.')
+        native_output = None
+        if not server_only:
+            # Tests and publish compile from the same snapshot and share one binary identity.
+            native_stamp = '-p:NativeBuildUtc=' + datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec='milliseconds')
+            # Exported snapshots contain no .git directory for the SDK to query.
+            native_properties = [native_stamp, '-p:NativeBuildKind=' + ('dev' if snapshots else 'build'),
+                                 f'-p:SourceRevisionId={native_revision}']
+            if snapshots:
+                native_properties.append(f'-p:NativeSnapshotId={snapshots["native"]}')
+            with stage('Native build and tests'):
+                run(['dotnet', 'test', 'RokoRAG.WinAgent.slnx', '--configuration', 'Release', *native_properties], cwd=native)
+            native_output = work / 'native-publish'
+            with stage('Publish Native'):
+                run(['dotnet', 'publish', 'src/RokoRAG.Agent.Host/RokoRAG.Agent.Host.csproj', '-c', 'Release',
+                     '-r', 'win-x64', '--self-contained', 'false', '-p:PublishSingleFile=false',
+                     '-p:PublishTrimmed=false', '-p:DebugType=None', *native_properties,
+                     '-o', native_output], cwd=native)
+            if any(not (native_output / name).is_file() for name in (
+                    'RokoRAG.Agent.Host.exe', 'RokoRAG.Agent.Host.dll',
+                    'RokoRAG.Agent.Host.deps.json', 'RokoRAG.Agent.Host.runtimeconfig.json')):
+                raise ValueError('Native publish did not produce a complete framework-dependent application.')
         images = {}
         if not native_only:
             desktop = work / 'desktop-source'
@@ -715,8 +726,9 @@ def _build_release(args, timings):
                 stage_monitoring_asset(payload)
         with stage('Bundle documentation'):
             stage_documentation(work, payload, app_revision, working_tree=bool(snapshots))
-        shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')
-        shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
+        if not server_only:
+            shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')
+            shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
         native_payload = work / 'native-payload'
         split_native_payload(payload, native_payload)
         if development_registry:
@@ -729,7 +741,7 @@ def _build_release(args, timings):
                     'compatibility': {'nativeRelease': versions['native'], 'deploymentProtocol': 3},
                     'native': {'runtime': 'win-x64', 'selfContained': False,
                                'executable': 'native/win-x64/RokoRAG.Agent.Host.exe'},
-                    'images': images, 'validation': {'nativeTests': 'passed', 'launcherTests': 'not-run' if native_only else 'passed', 'gpuExecution': 'not-run'}}
+                    'images': images, 'validation': {'nativeTests': 'not-run' if server_only else 'passed', 'launcherTests': 'not-run' if native_only else 'passed', 'gpuExecution': 'not-run'}}
         if development_registry:
             manifest['developmentRegistry'] = development_registry
         if bundled or own_images:
@@ -741,8 +753,9 @@ def _build_release(args, timings):
                            if key not in {'imageArchive', 'developmentRegistry', 'images'}}
         native_manifest.update(artifact='native', images={})
         manifest['artifact'] = 'docker'
-        with stage('Package and checksum Native ZIP'):
-            print(package(native_payload, output_directory, args.version, native_manifest))
+        if not server_only:
+            with stage('Package and checksum Native ZIP'):
+                print(package(native_payload, output_directory, args.version, native_manifest))
         if not native_only:
             with stage('Package and checksum Docker TAR'):
                 print(package(payload, output_directory, args.version, manifest))
@@ -757,7 +770,10 @@ def main():
     parser.add_argument('--work-directory', type=Path, help='Staging directory for large release payloads; does not change test TEMP.')
     parser.add_argument('--app-revision', default='HEAD')
     parser.add_argument('--native-revision')
-    parser.add_argument('--native-only', action='store_true', help='Build only the Windows Native ZIP; Docker and Go are not required.')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--server-only', action='store_true', help='Build the Docker TAR without compiling or packaging Native.')
+    parser.add_argument('--use-registry', action='store_true', help='Override configured bundling and publish images to the registry.')
+    selection.add_argument('--native-only', action='store_true', help='Build only the Windows Native ZIP; Docker and Go are not required.')
     parser.add_argument('--bundle-images', action='store_true',
                         help='Bundle all runtime images, including upstream services, for installation without registry access.')
     parser.add_argument('--bundle-own-images', action='store_true',
@@ -772,6 +788,10 @@ def main():
     group.add_argument('--registry-only', action='store_true')
     try:
         args = parser.parse_args()
+        if args.use_registry and (args.bundle_images or args.bundle_own_images or args.native_only or args.prepare_release):
+            raise ValueError('--use-registry requires a Docker build without image bundling.')
+        if args.server_only and (args.prepare_release or args.registry_only):
+            raise ValueError('--server-only requires --plan or --publish for a Docker TAR.')
         if args.prepare_release and (args.working_tree or args.bundle_images or args.bundle_own_images or args.native_only or args.registry_only):
             raise ValueError('--prepare-release requires a complete committed-source build without image bundling.')
         if args.bundle_own_images and (args.bundle_images or args.native_only or args.registry_only):

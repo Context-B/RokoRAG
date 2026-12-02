@@ -25,7 +25,7 @@ machines. Installing on one machine (WSL) and macOS are not supported.
 1. You have the Windows ZIP and the Linux TAR from the **same release**.
 2. The Windows machine is x64, and you can open PowerShell with **Run as
    administrator** there.
-3. The Linux host is x86_64 Ubuntu, Debian or Fedora with systemd, and you can use
+3. The Linux host is x86_64 Ubuntu, Debian, Fedora or Rocky Linux with systemd, and you can use
    `sudo`.
 4. The Linux host can reach the Windows machine on TCP ports 7444 and 7446.
 5. You have chosen the server hostname, it resolves from browsers and from the
@@ -521,6 +521,23 @@ which search stage is slow.
 
 **If something goes wrong,** a failed build shows its reason and a **Retry**
 button. Search keeps working meanwhile.
+
+## Build releases
+
+### How can I build a RokoRAG release?
+
+Open PowerShell in the repository root and choose the files you want to deliver.
+
+| How can I build… | Command |
+| --- | --- |
+| Docker on Linux with Windows Native | `.\build.ps1 docker-win` |
+| Windows Setup for WSLC with Native included | `.\build.ps1 wslc-win` |
+| Windows Native only | `.\build.ps1 native` |
+| The Docker on Linux server only | `.\build.ps1 docker-server` |
+| The WSLC server only | Windows Setup requires Native. Use `.\build.ps1 wslc-win` and distribute the EXE and companion TAR together. The TAR alone cannot install the server. |
+| Both full distributions | `.\build.ps1 all` |
+
+Append `-Plan` to preview. The [release build guide](develop/developer-manual.md#build-a-release) covers outputs, image choices, signing, and development builds.
 
 ## Other tasks
 

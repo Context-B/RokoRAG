@@ -235,8 +235,11 @@ try {
         if (-not $linuxUser -or $linuxUser -eq 'root') { throw "Launch wsl -d $Distribution and configure a non-root default user first." }
         $engineScript = (Invoke-SetupCommand 'wsl.exe' @('-d',$Distribution,'--exec','wslpath','-a',(Join-Path $PSScriptRoot 'linux-engine.sh')) | Out-String).Trim()
         # Convert CRLF when the bundle was unpacked or checked out on Windows.
-        $engineText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'linux-engine.sh')).Replace("`r`n", "`n")
-        [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'linux-engine.sh'), $engineText, (New-Object Text.UTF8Encoding($false)))
+        foreach ($name in 'linux-engine.sh', 'unix-common.sh') {
+            $path = Join-Path $PSScriptRoot $name
+            $text = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+            [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false)))
+        }
         Write-Host "Preparing Docker inside WSL ($Distribution)..."
         try { Invoke-SetupCommand 'wsl.exe' @('-d',$Distribution,'-u','root','--exec','bash',$engineScript,$linuxUser) }
         catch {
