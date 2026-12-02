@@ -22,7 +22,9 @@ class FactoryResetTests(unittest.TestCase):
         """Create isolated host directories and a Docker inventory for one test stack."""
         maintenance = root / 'identity-maintenance'
         maintenance.mkdir()
-        (maintenance / 'state.json').write_text('{"active":{"client_id":"old"}}')
+        (maintenance / 'state.json').write_text(json.dumps({
+            'active': {'client_id': 'old'}, 'retired': True, 'account_deleted': True,
+        }))
         for name, replacement in (
             ('directory', lambda config: maintenance),
             ('locked', lambda config: nullcontext(maintenance)),
@@ -149,11 +151,31 @@ class FactoryResetTests(unittest.TestCase):
             self.assertTrue(saved.with_suffix('.factory-reset.json').exists())
             self.assertEqual(saved.read_text(), '{}')
             self.assertTrue((saved.parent / 'identity/key.pem').exists())
+            self.assertTrue((saved.parent / 'identity-maintenance/state.json').is_file())
             objects[('volume', 'rokorag_postgres')]['CreatedAt'] = 'replacement'
             with patch.object(ops, 'state_path', return_value=saved), patch.object(reset, 'remove_stack') as stop:
                 with self.assertRaisesRegex(ops.DeploymentError, 'was replaced'):
                     reset.reset(docker, config, saved, 600)
                 stop.assert_not_called()
+
+    def test_setup_after_reset_provisions_keycloak_bootstrap_password(self):
+        """GIVEN the old Keycloak bootstrap administrator was retired,
+        WHEN reset completes and setup provisions credentials for the empty database,
+        THEN the new installation receives a bootstrap password in its Swarm secret inventory.
+        """
+        from scripts.deployment import swarm_credentials
+
+        with tempfile.TemporaryDirectory() as directory:
+            saved, config, docker, objects = self.fixture(Path(directory))
+            with patch.object(ops, 'state_path', return_value=saved), patch.object(reset, 'remove_stack'), \
+                 patch('builtins.input', return_value='reset rokorag'):
+                self.assertTrue(reset.reset(docker, config, saved, 600))
+            objects.clear()
+            fresh = {**config, 'secrets': {}}
+            stack = {'volumes': {'postgres_data': {'name': 'rokorag_postgres'}}}
+            swarm_credentials.initialize(docker, fresh, stack, saved)
+            self.assertEqual(fresh['secrets']['KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD']['name'],
+                             'rokorag_keycloak_bootstrap_admin_password_v1')
 
     def test_scope_and_fingerprint_mismatches_block_inventory(self):
         """

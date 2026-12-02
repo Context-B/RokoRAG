@@ -135,6 +135,11 @@ def reset(docker, config, settings, timeout):
     if sys.platform.startswith('linux'):
         from .export_service import stop_for_reset
         stop_for_reset(config)
+    # Prevent scheduled retirement from updating Keycloak services during removal.
+    from . import identity_maintenance
+    timer = identity_maintenance.timer_name(config)
+    if (identity_maintenance.UNIT_DIRECTORY / (timer + '.timer')).exists():
+        identity_maintenance.stop_timer(timer)
     remove_stack(docker, config['stack'], timeout)
     for kind, resources in plan['resources'].items():
         for name, expected in resources.items():
@@ -150,10 +155,6 @@ def reset(docker, config, settings, timeout):
     plan['data_removed'] = True
     ops.write_json(journal, plan)
     # The maintenance client belonged to the Keycloak database that was just removed.
-    from . import identity_maintenance
-    timer = identity_maintenance.timer_name(config)
-    if (identity_maintenance.UNIT_DIRECTORY / (timer + '.timer')).exists():
-        identity_maintenance.stop_timer(timer)
     if identity_maintenance.directory(config).is_dir():
         with identity_maintenance.locked(config) as root:
             (root / 'state.json').unlink(missing_ok=True)
