@@ -6,6 +6,14 @@ namespace RokoRAG.Deploy;
 
 internal sealed record DeploymentProfile(string Name, string Storage, uint Memory, uint? Cpus, JsonObject Document)
 {
+    internal static void ValidateAcmeAddress(string hostname, string email)
+    {
+        if (Uri.CheckHostName(hostname) != UriHostNameType.Dns || !hostname.Contains('.') ||
+            hostname.EndsWith('.') || hostname.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Enter a fully qualified hostname in your public Cloudflare DNS zone.");
+        if (!System.Net.Mail.MailAddress.TryCreate(email, out var parsed) || parsed.Address != email || !parsed.Host.Contains('.'))
+            throw new InvalidDataException("Enter a valid Let's Encrypt account email address.");
+    }
     public int HttpsPort => (int?)Document["ingress"]?["port"] ?? 443;
     internal string? GpuFor(string service) => service switch
     {
@@ -43,10 +51,16 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
             throw new InvalidDataException("Use up to 31 lowercase letters, digits and hyphens, starting with a letter.");
         var settings = profile["settings"]!.AsObject();
         if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
-            (string?)profile["ingress"]?["mode"] is not ("generated" or "manual") ||
+            (string?)profile["ingress"]?["mode"] is not ("generated" or "manual" or "acme") ||
             profile["backup_storage"] is not null ||
             (string?)settings["DOCLING_AUDIO_ENABLED"] == "true")
-            throw new InvalidDataException("Select generated or supplied HTTPS and Native. Audio and Linux backup storage are unsupported in this deployment path.");
+            throw new InvalidDataException("Select supported HTTPS settings and Native. Audio and Linux backup storage are unsupported in this deployment path.");
+        if (profile["ingress"] is JsonObject ingress && (string?)ingress["mode"] == "acme")
+        {
+            if ((string?)ingress["challenge"] != "cloudflare" || (bool?)ingress["staging"] == true)
+                throw new InvalidDataException("Select Let's Encrypt production with Cloudflare DNS validation for the Windows Console.");
+            ValidateAcmeAddress((string)ingress["hostname"]!, (string?)ingress["email"] ?? "");
+        }
         foreach (var key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" })
             if ((string?)settings[key] is { Length: > 0 } gpu &&
                 (!gpu.StartsWith("GPU-", StringComparison.Ordinal) || !Guid.TryParseExact(gpu.Substring(4), "D", out _)))

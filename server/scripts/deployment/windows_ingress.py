@@ -75,7 +75,8 @@ def configure(config, stack):
                 if field == 'tls' or field.startswith('tls.'):
                     tls = router.setdefault('tls', {})
                     if field != 'tls':
-                        tls[field.split('.')[1]] = value
+                        option = field.split('.')[1]
+                        tls['certResolver' if option == 'certresolver' else option] = value
                 elif field in ('middlewares', 'entrypoints'):
                     router['entryPoints' if field == 'entrypoints' else field] = value.replace('@swarm', '@file').split(',')
                 elif field in ('rule', 'priority', 'service'):
@@ -98,6 +99,20 @@ def configure(config, stack):
             else:
                 raise ValueError(f'Unsupported ingress label {label}')
     edge = stack['services']['traefik']
+    if config['ingress']['mode'] == 'acme':
+        ingress = config['ingress']
+        if ingress['challenge'] != 'cloudflare':
+            raise ValueError('Windows ACME requires Cloudflare DNS validation.')
+        # Give each candidate a private Linux filesystem for acme.json (mode 0600).
+        # Rotation proves the new token by issuance; rollback reselects the old volume.
+        key = 'acme_state'
+        stack['volumes'][key] = {'name': config['stack'] + '-acme-' + ingress['revision']}
+        for mount in edge['volumes']:
+            if mount['target'] == '/var/lib/traefik':
+                mount.update(type='volume', source=key)
+            elif mount['target'] == '/run/rokorag-dns':
+                mount['source'] = str(Path(mount['source']) / ingress['revision'])
+        edge['volumes'] = [m for m in edge['volumes'] if m['target'] != '/etc/traefik/certificates']
     # Application containers reach these services through their network aliases.
     for service in ('postgres', 'fastembed', 'docling'):
         if service in stack['services']:
@@ -129,15 +144,19 @@ def prepare(config, state, source):
     certs = root / 'certificates' / ingress['revision']
     if ingress['mode'] == 'generated':
         generate_revision(ingress, certs)
-    if ingress['mode'] != 'acme':
+    trust = b''
+    if ingress['mode'] == 'acme':
+        if not (root / 'dns' / ingress['revision'] / 'token').is_file():
+            raise ValueError('The Cloudflare DNS token is missing. Enter it again in Windows Setup.')
+    else:
         for name in ('chain.pem', 'key.pem'):
             if not (certs / name).is_file():
                 raise ValueError(f'Missing HTTPS certificate material at {certs / name}')
         ca = certs / 'ca.pem'
-        from cryptography.hazmat.primitives.serialization import Encoding
-        # Sort roots for stable service reconciliation. Rebuild from Windows
-        # trust and the active revision so a stale bundle cannot outlive a change.
-        roots = ingress_certificates.roots(ca.read_bytes() if ca.exists() else b'')
-        bundle = b''.join(sorted({certificate.public_bytes(Encoding.PEM) for certificate in roots}))
-        atomic_write(root / 'trust/bundle.pem', bundle)
+        trust = ca.read_bytes() if ca.exists() else b''
+    from cryptography.hazmat.primitives.serialization import Encoding
+    # Build trust on clean ACME installs too; a previous private CA must not persist.
+    roots = ingress_certificates.roots(trust)
+    bundle = b''.join(sorted({certificate.public_bytes(Encoding.PEM) for certificate in roots}))
+    atomic_write(root / 'trust/bundle.pem', bundle)
     atomic_write(root / 'dynamic/navigation.yml', (source / 'deployment/traefik/dynamic.yml').read_bytes())

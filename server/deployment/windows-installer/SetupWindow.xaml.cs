@@ -38,6 +38,7 @@ public partial class SetupWindow : Window
     bool advanced;
     bool useGeneratedCertificate;
     CertificateInput? suppliedCertificate;
+    AcmeSettings? acmeSelection;
     string? certificateSummary;
     bool updating, editingInstalledSettings;
     string? lastFailure;
@@ -282,7 +283,7 @@ public partial class SetupWindow : Window
                 {
                     if (!File.Exists(SetupInstallation.ProfilePath)) { replacementInput = null; BackupReview.ClearReplacement(); }
                     advanced = custom.IsChecked == true;
-                    if (!advanced) { suppliedCertificate = null; certificateSummary = null; useGeneratedCertificate = true; }
+                    if (!advanced) { suppliedCertificate = null; acmeSelection = null; certificateSummary = null; useGeneratedCertificate = !File.Exists(SetupInstallation.ProfilePath); }
                 };
                 break;
             case 1:
@@ -356,7 +357,7 @@ public partial class SetupWindow : Window
                 break;
             case 4:
                 Description.Text = advanced
-                    ? "Choose the Console address. You can generate a certificate or import one that covers this address."
+                    ? "Choose the Console address. Generate a certificate, import one, or use Let's Encrypt with Cloudflare DNS."
                     : "Setup will generate a certificate. Enter the hostname or IPv4 address you’ll use to open the Console on this PC.";
                 var host = TextField("_Hostname or IP address", address);
                 var binding = TextField("HTTPS _port", port.ToString());
@@ -365,6 +366,8 @@ public partial class SetupWindow : Window
                 {
                     address = host.Text.Trim().ToLowerInvariant();
                     SetupInstallation.ValidateAddress(address);
+                    if (acmeSelection != null && acmeSelection.Hostname != address)
+                        throw new InvalidOperationException("Select Let's Encrypt again for the updated hostname.");
                     if (!int.TryParse(binding.Text, out port) || port is < 1 or > 65535 or 8082 or 8443) throw new InvalidOperationException("Choose a free HTTPS port, such as 443 or 9443.");
                     if (!SetupInstallation.IsRunning()) Installation.CheckPort(port);
                     if (suppliedCertificate != null)
@@ -383,15 +386,27 @@ public partial class SetupWindow : Window
                             var result = await ReadCertificate(hostname, SetupInstallation.Source);
                             if (result is not { } certificate) return;
                             suppliedCertificate = certificate.Input;
+                            acmeSelection = null;
                             useGeneratedCertificate = false;
                             status.Text = certificateSummary = CertificateSummary(certificate.Info);
                             Feedback.Text = "";
                         }
                         catch (Exception error) { Feedback.Text = error.Message; }
                     });
+                    AddButton("Use _Let's Encrypt (Cloudflare DNS)…", async () =>
+                    {
+                        var result = await ReadAcme(host.Text, allowHostnameChange: !host.IsReadOnly);
+                        if (result == null) return;
+                        acmeSelection = result;
+                        host.Text = result.Hostname;
+                        suppliedCertificate = null;
+                        useGeneratedCertificate = false;
+                        status.Text = certificateSummary = "Automatic Let's Encrypt certificate using Cloudflare DNS.";
+                    });
                     AddButton("Use _generated HTTPS", () =>
                     {
                         suppliedCertificate = null;
+                        acmeSelection = null;
                         useGeneratedCertificate = true;
                         status.Text = certificateSummary = "";
                     });
@@ -425,7 +440,9 @@ public partial class SetupWindow : Window
                 if (BackupReview.PendingReplacement != null) Next.Content = "_Restore";
                 bool imported = suppliedCertificate != null || (!useGeneratedCertificate && File.Exists(SetupInstallation.ProfilePath)
                     && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual");
-                Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {(imported ? "provided by you" : "generated on this PC")}";
+                bool automatic = acmeSelection != null || (!useGeneratedCertificate && suppliedCertificate == null &&
+                    File.Exists(SetupInstallation.ProfilePath) && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "acme");
+                Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {(automatic ? "Let's Encrypt (Cloudflare DNS)" : imported ? "provided by you" : "generated on this PC")}";
                 Description.Text += $"\nWSL memory: {draftResources.Memory:N0} MiB\nWSL processors: {draftResources.Cpus?.ToString() ?? "WSL default"}" +
                     $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}";
                 if (BackupReview.PendingReplacement is { } backup) Description.Text += $"\nRestore backup from {backup["created_at"]}, installation {backup["installation_id"]}.";
@@ -800,7 +817,13 @@ public partial class SetupWindow : Window
             if (!SetupInstallation.IsRunning())
             {
                 Report("Checking the HTTPS certificate settings");
-                if (suppliedCertificate is { } selection)
+                if (acmeSelection is { } acme)
+                {
+                    var candidate = await Task.Run(() => acme.Stage(SetupInstallation.Source, probeRunning: false));
+                    Installation.Write(SetupInstallation.ProfilePath, candidate.ToJsonString());
+                    acmeSelection = null;
+                }
+                else if (suppliedCertificate is { } selection)
                 {
                     Feedback.Text = "Checking the supplied HTTPS certificate…";
                     var revision = await Task.Run(() => AdvancedConfiguration.StageCertificate(selection, SetupInstallation.Source));
@@ -808,7 +831,7 @@ public partial class SetupWindow : Window
                     suppliedCertificate = null;
                 }
                 else if (useGeneratedCertificate &&
-                         (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual")
+                         (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] is "manual" or "acme")
                     AdvancedConfiguration.SaveDraftCertificate(Guid.NewGuid().ToString("N"), generated: true);
                 Report("Requesting Windows approval and connecting to the administrator helper");
                 using var machine = await RequestWindowsApproval("check and configure the Native file service");
@@ -981,6 +1004,68 @@ public partial class SetupWindow : Window
             return accepted ? selection : null;
         }
         finally { fields.ClearPassword(); }
+    }
+
+    async Task<AcmeSettings?> ReadAcme(string hostname, bool allowHostnameChange)
+    {
+        var panel = new StackPanel();
+        var host = new TextBox { Text = hostname, IsReadOnly = !allowHostnameChange };
+        var contact = new TextBox();
+        if (File.Exists(SetupInstallation.ProfilePath))
+            contact.Text = (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["email"] ?? "";
+        var token = new PasswordBox();
+        foreach (var (label, field) in new (string, Control)[] {
+            ("Console hostname", host), ("Let's Encrypt account email", contact), ("Cloudflare API token", token) })
+        {
+            panel.Children.Add(new Label { Content = label, Target = field });
+            panel.Children.Add(field);
+        }
+        AcmeSettings? result = null;
+        try
+        {
+            bool accepted = await Decide("Let's Encrypt (Cloudflare DNS)",
+                "Use a hostname in a public Cloudflare zone that resolves to this PC for Console users. The token needs Zone Read and DNS Edit for that zone. Traefik manages the TXT record and renews the certificate automatically.",
+                "_Use Let's Encrypt", panel, () =>
+                {
+                    result = new AcmeSettings(host.Text.Trim().ToLowerInvariant(), contact.Text.Trim(), token.Password);
+                    result.Validate();
+                    return Task.CompletedTask;
+                });
+            return accepted ? result : null;
+        }
+        finally { token.Clear(); }
+    }
+
+    async Task ChangeAcme(SetupRelease release, string? editorProfile = null, Func<SetupInstallation.Resources>? readResources = null)
+    {
+        if (busy) return;
+        busy = updating = true;
+        try
+        {
+            string reviewed = File.ReadAllText(SetupInstallation.ProfilePath);
+            if (editorProfile != null && editorProfile != reviewed)
+                throw new InvalidOperationException("Installation settings changed. Reopen the editor before applying HTTPS.");
+            var resources = readResources?.Invoke();
+            bool saveResources = resources != null && resources != SetupInstallation.Resources.FromProfile(DeploymentProfile.Parse(reviewed));
+            var selection = await ReadAcme(SetupInstallation.ConsoleUri().Host, allowHostnameChange: true);
+            if (selection == null || !await Decide("Apply automatic HTTPS?",
+                $"Request a certificate for {selection.Hostname} using Cloudflare DNS, then restart RokoRAG. Setup will check the Console before completing the change." +
+                (saveResources ? " This also saves your edited resource settings." : ""), "_Apply certificate")) return;
+            using var operation = LockControl();
+            if (SetupRelease.Active != release || reviewed != File.ReadAllText(SetupInstallation.ProfilePath))
+                throw new InvalidOperationException("Installation settings changed. Reopen the editor before applying HTTPS.");
+            Feedback.Text = "Checking Let's Encrypt issuance and the served certificate…";
+            await Task.Run(() =>
+            {
+                var candidate = selection.Stage(release.Payload, SetupInstallation.IsRunning());
+                if (saveResources) resources!.Apply(candidate);
+                AdvancedConfiguration.ApplyProfile(candidate, release, reviewedProfile: reviewed);
+            });
+            if (control) ShowControl(); else ShowInstalledSetup();
+            Feedback.Text = $"Let's Encrypt HTTPS is ready for {selection.Hostname}.";
+        }
+        catch (Exception error) { Feedback.Text = error.Message; }
+        finally { busy = updating = false; }
     }
 
     async Task ChangeCertificate(SetupRelease release, bool generated = false)
@@ -1206,6 +1291,9 @@ public partial class SetupWindow : Window
         var panel = new StackPanel();
         Fields.Children.Add(panel);
         var fields = ResourceFields(panel, saved, editable: true);
+        var httpsOptions = new StackPanel();
+        Fields.Children.Add(new Expander { Header = "Advanced HTTPS settings", Content = httpsOptions });
+        AddButton("_Let's Encrypt (Cloudflare DNS)…", async () => await ChangeAcme(release, reviewedProfile, fields.Read), httpsOptions);
         AddButton("_Restore from backup…", async () => await ReviewBackup());
         SaveNotice.Text = "Saving changes restarts RokoRAG if it is running, or starts it if it is stopped.";
         SaveNotice.Visibility = Visibility.Visible;
@@ -1597,6 +1685,7 @@ public partial class SetupWindow : Window
             advancedSettings.Content = settings;
             Fields.Children.Add(advancedSettings);
             AddButton("_Provide an HTTPS certificate…", async () => await ChangeCertificate(installed), settings);
+            AddButton("_Let's Encrypt (Cloudflare DNS)…", async () => await ChangeAcme(installed), settings);
             AddButton("_Generate a new evaluation certificate…", async () => await ChangeCertificate(installed, generated: true), settings);
         }
     }

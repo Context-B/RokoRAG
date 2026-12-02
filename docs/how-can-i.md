@@ -75,6 +75,12 @@ setup.
 
 <!-- assistant: task id goal.change-https. Also asked as: "renew the certificate"; "replace the certificate"; "change the Console address"; "switch to Let's Encrypt". -->
 
+**Windows (WSLC).** Open **RokoRAG Setup → Change settings → Advanced HTTPS
+settings → Let's Encrypt (Cloudflare DNS)…** to enable automatic HTTPS or
+replace your DNS token. Follow the [Windows DNS validation steps](install/https.md#windows-wsl-containers).
+
+**Linux**
+
 **Before you start, check:**
 
 1. The Console **Dashboard** shows **HTTPS and certificates**. If not, your

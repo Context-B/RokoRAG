@@ -37,6 +37,7 @@ internal static class AdvancedConfiguration
     {
         var ingress = document["ingress"]!.AsObject();
         ingress["mode"] = generated ? "generated" : "manual";
+        foreach (var field in new[] { "challenge", "email", "staging" }) ingress.Remove(field);
         ingress["revision"] = revision;
     }
 
@@ -72,7 +73,7 @@ internal static class AdvancedConfiguration
         ApplyProfile(profile.Document, release, progress, reviewedProfile);
     }
 
-    static void ApplyProfile(JsonObject candidate, SetupRelease release, IProgress<string>? progress = null, string? reviewedProfile = null)
+    internal static void ApplyProfile(JsonObject candidate, SetupRelease release, IProgress<string>? progress = null, string? reviewedProfile = null)
     {
         var change = ProfileChange(release);
         using (MaintenanceStop.StartLock())

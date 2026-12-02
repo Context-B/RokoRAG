@@ -120,6 +120,21 @@ Keep them on the workstation while qualifying the update.
 
 ## Evaluation checks
 
+For automatic public HTTPS choose **Let's Encrypt (Cloudflare DNS)** during
+Advanced Setup or under **Change settings → Advanced HTTPS settings**. See the
+[Windows DNS validation procedure](../../../docs/install/https.md#windows-wsl-containers).
+
+To qualify certificate renewal, set `ROKORAG_TEST_ACME_SESSION` to the developer
+WSLC session and run `pytest tests/test_windows_acme_live.py` from `server`.
+The local CA issues short-lived certificates so the test can observe a new
+leaf on the running listener, then recreate the container with its saved state.
+For the public staging check, also set `ROKORAG_TEST_ACME_HOSTNAME`,
+`ROKORAG_TEST_ACME_EMAIL`, `ROKORAG_TEST_ACME_ZONE_ID`,
+`ROKORAG_TEST_ACME_TOKEN_FILE` and `ROKORAG_TEST_ACME_STAGING_ROOTS`
+(a PEM trust bundle for Let's Encrypt staging). Use an authorized test zone.
+For release acceptance, use Setup to issue one production certificate and
+open the Console and sign-in page with normal Windows certificate validation.
+
 Windows Setup provisions the services used by **Console → Chat clients**.
 Create the Claude connection and configure its Cloudflare route in the Console.
 

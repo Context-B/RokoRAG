@@ -104,6 +104,13 @@ Checkout-based installations and host-loss recovery are separate work.
 
 ### HTTPS and certificate trust
 
+Windows Advanced Setup and the installed settings editor also offer automatic
+Let's Encrypt certificates through Cloudflare DNS-01. Keep the zone-scoped
+token private, retain the ACME state across restart and upgrade, and verify the
+certificate served for the Console hostname. A failed change must restore the
+previous working profile. Qualification includes serving a renewed certificate
+without an application restart.
+
 Linux setup and the WSL development deployer can generate certificates for a
 configured address. The operator currently handles Windows browser trust as a
 separate step.

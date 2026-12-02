@@ -26,6 +26,41 @@ from scripts.deployment.windows_plan import enroll, gateway_endpoint, resolve
 from scripts.deployment.windows_monitoring import configure_monitoring
 
 
+def test_windows_cloudflare_certificate(tmp_path):
+    """GIVEN a fresh WSLC ACME profile WHEN prepared THEN TLS, renewal state and scoped DNS access are ready."""
+    from shared.ingress import validate
+    source = Path(__file__).resolve().parents[1]
+    config = json.loads((source / 'deployment/swarm/development.json').read_text())
+    revision = 'a' * 32
+    hostname = 'console.example.org'
+    config.update(insecure_local_development=False, images={}, secrets={}, _backup_staging_ready=False,
+                  ingress=validate(dict(version=1, hostname=hostname,
+                  mode='acme', challenge='cloudflare', email='admin@example.org', revision=revision)))
+    config['settings'] = settings_for(config)
+    state = tmp_path / config['stack']
+    with installation_base(tmp_path):
+        with pytest.raises(ValueError, match='Cloudflare DNS token is missing'):
+            prepare(config, state, source)
+        dns = state / 'ingress/dns' / revision
+        dns.mkdir(parents=True)
+        (dns / 'token').write_text('fixture-zone-credential')
+        prepare(config, state, source)
+        stack, _, _ = ops.render(config, defer_native_credentials=True)
+        routes = configure(config, stack)['http']['routers']
+        assert routes['console-ui']['tls']['certResolver'] == routes['identity']['tls']['certResolver'] == 'rokorag'
+        mounts = {m['target']: m for m in stack['services']['traefik']['volumes']}
+        assert mounts['/var/lib/traefik']['type'] == 'volume'
+        assert stack['volumes'][mounts['/var/lib/traefik']['source']]['name'].endswith(revision)
+        assert Path(mounts['/run/rokorag-dns']['source']) == dns and mounts['/run/rokorag-dns']['read_only']
+        assert '/etc/traefik/certificates' not in mounts
+        assert all(p['published'] != 80 for p in stack['services']['traefik']['ports'])
+        assert 'fixture-zone-credential' not in json.dumps(stack)
+        assert b'BEGIN CERTIFICATE' in (state / 'ingress/trust/bundle.pem').read_bytes()
+        for invalid in ('127.0.0.1', 'singlehost'):
+            with pytest.raises(ValueError, match='fully qualified'):
+                validate(dict(config['ingress'], hostname=invalid))
+
+
 def test_windows_monitoring_routes_and_collection(tmp_path):
     """GIVEN monitoring enabled WHEN rendering Windows THEN indexing logs and protected HTTPS use private services."""
     import yaml

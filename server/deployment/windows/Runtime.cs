@@ -103,6 +103,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                     throw new InvalidDataException($"{name}: unsupported mount options.");
                 if ((string?)mount["type"] == "volume") continue;
                 var target = (string?)mount["target"];
+                if (target == "/run/rokorag-dns" && name == "traefik" && (string?)mount["type"] == "bind" &&
+                    (bool?)mount["read_only"] == true) continue;
                 if ((string?)mount["type"] != "bind" || target is not ("/var/lib/rokorag/models" or "/run/rokorag-keys"
                     or "/run/rokorag-exports" or "/run/rokorag-ingress" or "/etc/traefik/dynamic" or "/etc/traefik/certificates"
                     or "/run/rokorag-ca"))
@@ -154,6 +156,12 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 continue;
             }
             RunService(service);
+            if (service == "traefik" && (string?)profile.Document["ingress"]?["mode"] == "acme")
+            {
+                activity?.Invoke("Waiting for Let's Encrypt DNS validation and checking the served certificate");
+                AcmeCertificate.Wait((string)profile.Document["ingress"]!["hostname"]!, maintenancePort ?? profile.HttpsPort,
+                    commands, Name("traefik")).GetAwaiter().GetResult();
+            }
             // Realm discovery must succeed before the OIDC proxies can become healthy.
             if (service == "keycloak")
             {

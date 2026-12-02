@@ -328,7 +328,7 @@ internal static class SetupInstallation
         }
         catch (Exception error)
         {
-            if (error is DatabaseIdentityFailure)
+            if (error is DatabaseIdentityFailure or AcmeFailure)
             {
                 Set("failed", error.Message);
                 return 1;

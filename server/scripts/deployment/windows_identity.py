@@ -106,7 +106,8 @@ def initialize(config, state, stack, administrator=None):
             raise ValueError(f'Identity maintenance failed during {action}.')
         return response
 
-    if not saved.get('active'):
+    previously_configured = bool(saved.get('active'))
+    if not previously_configured:
         if 'bootstrap_id' not in saved:
             result = job('bootstrap-id', bootstrap=True)
             saved.update(bootstrap_id=result['user_id'], not_before=time.time())
@@ -120,11 +121,20 @@ def initialize(config, state, stack, administrator=None):
         job('verify', credential=saved['pending'])
         saved['active'] = saved.pop('pending')
         atomic_write(path, json.dumps(saved))
-    if administrator and administrator.get('restoring'):
-        # A replacement PC may have a different public hostname. Reconcile
-        # the realm clients' callbacks using the recovered maintenance client.
-        job('prepare', credential=saved['active'])
+    origin = console['environment']['CONSOLE_PUBLIC_URL']
+    origin_file = path.parent / 'public-origin'
+    saved_origin = origin_file.read_text() if origin_file.exists() else None
+    restoring = administrator and administrator.get('restoring')
+    reconcile_origin = previously_configured and saved_origin != origin and (
+        saved_origin is not None or config['ingress']['mode'] == 'acme')
+    if restoring or reconcile_origin:
+        # A hostname change, including rollback after a partially applied change,
+        # must reconcile Keycloak redirect URIs before the Console verifies sign-in.
+        atomic_write(origin_file, 'pending')
+        job('prepare' if restoring else 'ingress', credential=saved['active'])
         job('verify', credential=saved['active'])
+    if restoring or saved_origin != origin:
+        atomic_write(origin_file, origin)
     job('policy', credential=saved['active'])
     if administrator is None:
         configure_administrator(config, lambda action, values: job(action, values, saved['active']))

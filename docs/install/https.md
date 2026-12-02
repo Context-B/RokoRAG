@@ -19,6 +19,25 @@ connections are separate and do not use this certificate.
 
 ## First setup
 
+### Windows (WSL Containers)
+
+Choose **Advanced Setup**. On the secure address page choose **Use Let's Encrypt
+(Cloudflare DNS)…**. Enter the Console hostname, an ACME contact email, and a
+Cloudflare API token scoped to that hostname's zone with **Zone Read** and
+**DNS Edit**. The hostname must resolve to the Windows PC for Setup and Console
+users. A LAN address is fine. The public DNS zone must be reachable by
+Let's Encrypt for TXT validation.
+
+Traefik creates and cleans up the challenge TXT record and automatically serves
+renewed certificates. Inbound port 80 and a Cloudflare Tunnel are unnecessary.
+Keep the token valid for renewals. To enable this on an existing installation or
+replace the token, use **RokoRAG Setup → Change settings → Advanced HTTPS
+settings → Let's Encrypt (Cloudflare DNS)…**. A running installation checks the
+candidate certificate before restarting. Setup checks Windows trust and the
+served hostname before reporting success.
+
+### Linux
+
 Server setup configures HTTPS before it starts any application interface; there
 is no unencrypted setup page. After **Public hostname or IP address**, setup asks:
 
@@ -83,7 +102,8 @@ repeat these steps with the new `local-ca.pem`.
 
 ## Change the hostname or certificate
 
-Use the Console for routine changes. You need the Pipeline administrator role.
+On WSLC, use the [Windows certificate settings](#windows-wsl-containers).
+On Linux, use the Console for routine changes. You need the Pipeline administrator role.
 
 1. **Console:** on the Dashboard, select **HTTPS and certificates**.
 2. Under **Certificate configuration**, set **Hostname or IP address** and
