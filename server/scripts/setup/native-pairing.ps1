@@ -18,17 +18,23 @@ function Show-NativePairingSetup([string]$NativeApp, [string]$PairingScript) {
     if (-not $address -and $active.Count -and $active[0].PSObject.Properties['endpoint']) {
         $address = [string]$active[0].endpoint
     }
-    $label = if ($address) { $address } else { 'address not recorded' }
-    Write-Host "URL that the Linux app uses to access this machine (Currently $label)."
-    Write-Host 'This is the last address recorded by Native; Linux may have changed it independently.'
-    $change = Read-NativeSetupChoice 'Change this URL? [y/N] (q to cancel)'
+    if ($address) {
+        Write-Host "Last Native URL recorded for Linux: $address"
+        Write-Host 'Linux may have changed this address independently.'
+    } else {
+        try { $dnsName = [System.Net.Dns]::GetHostEntry([System.Net.Dns]::GetHostName()).HostName }
+        catch { $dnsName = [System.Net.Dns]::GetHostName() }
+        $address = "https://${dnsName}:7446"
+        Write-Host "Native has no recorded URL. Suggested URL for Linux: $address"
+        Write-Host 'Use this address only if the Linux host can resolve and reach it.'
+    }
+    $change = Read-NativeSetupChoice "Change this URL ($address)? [y/N] (q to cancel)"
     if (-not $change) {
         if (-not (Read-NativeSetupChoice 'Issue a new pairing token? [y/N] (q to cancel)')) { return }
     }
     $parameters = @{ SetupConfirmed = $true; NoCopyDialog = $true }
     if ($active.Count) { $parameters.ReplaceController = [string]$active[0].id }
-    if ($change -or -not $address) {
-        if (-not $change) { Write-Host 'No URL was recorded. Enter one to issue the token.' }
+    if ($change) {
         $parameters.PromptForAddress = $true
     } else {
         $parameters.AgentEndpoint = $address

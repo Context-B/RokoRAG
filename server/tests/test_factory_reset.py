@@ -1,3 +1,7 @@
+"""Exercise confirmed installation resets through FactoryResetTests using temporary
+host state and simulated Docker resources. No deployed stack is required.
+"""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -15,6 +19,20 @@ class FactoryResetTests(unittest.TestCase):
         self.addCleanup(interactive.stop)
 
     def fixture(self, root):
+        """Create isolated host directories and a Docker inventory for one test stack."""
+        maintenance = root / 'identity-maintenance'
+        maintenance.mkdir()
+        (maintenance / 'state.json').write_text(json.dumps({
+            'active': {'client_id': 'old'}, 'retired': True, 'account_deleted': True,
+        }))
+        for name, replacement in (
+            ('directory', lambda config: maintenance),
+            ('locked', lambda config: nullcontext(maintenance)),
+            ('UNIT_DIRECTORY', root),
+        ):
+            override = patch('scripts.deployment.identity_maintenance.' + name, replacement)
+            override.start()
+            self.addCleanup(override.stop)
         identity = root / 'identity'
         identity.mkdir()
         (identity / 'replacement').mkdir()
@@ -51,6 +69,7 @@ class FactoryResetTests(unittest.TestCase):
             self.assertFalse(any('rm' in c.args for c in docker.run.call_args_list))
             self.assertEqual(saved.read_text(), '{}')
             self.assertTrue((saved.parent / 'identity/key.pem').exists())
+            self.assertTrue((saved.parent / 'identity-maintenance/state.json').is_file())
 
     def test_reset_retains_key_reference_without_contacting_native(self):
         """
@@ -92,9 +111,9 @@ class FactoryResetTests(unittest.TestCase):
 
     def test_reset_clears_state_only_after_success_and_keeps_settings(self):
         """
-        GIVEN the factory reset fixtures used by this case.
-        WHEN reset.reset() runs.
-        THEN reset clears state only after success and keeps settings.
+        GIVEN a deployment with an active host credential for its Keycloak database.
+        WHEN an administrator confirms factory reset and resource removal succeeds.
+        THEN fresh setup can bootstrap a new maintenance identity using retained settings.
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -111,6 +130,7 @@ class FactoryResetTests(unittest.TestCase):
             self.assertEqual(json.loads(saved.read_text())['secrets'], {})
             self.assertEqual(json.loads(saved.read_text())['engine_id'], 'engine')
             self.assertEqual(settings.read_text(), '{"keep":"settings"}')
+            self.assertFalse((root / 'identity-maintenance/state.json').exists())
             self.assertFalse(saved.with_suffix('.factory-reset.json').exists())
             self.assertTrue((root / 'identity/.lock').exists())
             for folder in (root / 'identity', root / 'identity/replacement'):
@@ -131,11 +151,31 @@ class FactoryResetTests(unittest.TestCase):
             self.assertTrue(saved.with_suffix('.factory-reset.json').exists())
             self.assertEqual(saved.read_text(), '{}')
             self.assertTrue((saved.parent / 'identity/key.pem').exists())
+            self.assertTrue((saved.parent / 'identity-maintenance/state.json').is_file())
             objects[('volume', 'rokorag_postgres')]['CreatedAt'] = 'replacement'
             with patch.object(ops, 'state_path', return_value=saved), patch.object(reset, 'remove_stack') as stop:
                 with self.assertRaisesRegex(ops.DeploymentError, 'was replaced'):
                     reset.reset(docker, config, saved, 600)
                 stop.assert_not_called()
+
+    def test_setup_after_reset_provisions_keycloak_bootstrap_password(self):
+        """GIVEN the old Keycloak bootstrap administrator was retired,
+        WHEN reset completes and setup provisions credentials for the empty database,
+        THEN the new installation receives a bootstrap password in its Swarm secret inventory.
+        """
+        from scripts.deployment import swarm_credentials
+
+        with tempfile.TemporaryDirectory() as directory:
+            saved, config, docker, objects = self.fixture(Path(directory))
+            with patch.object(ops, 'state_path', return_value=saved), patch.object(reset, 'remove_stack'), \
+                 patch('builtins.input', return_value='reset rokorag'):
+                self.assertTrue(reset.reset(docker, config, saved, 600))
+            objects.clear()
+            fresh = {**config, 'secrets': {}}
+            stack = {'volumes': {'postgres_data': {'name': 'rokorag_postgres'}}}
+            swarm_credentials.initialize(docker, fresh, stack, saved)
+            self.assertEqual(fresh['secrets']['KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD']['name'],
+                             'rokorag_keycloak_bootstrap_admin_password_v1')
 
     def test_scope_and_fingerprint_mismatches_block_inventory(self):
         """

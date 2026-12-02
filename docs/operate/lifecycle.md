@@ -37,6 +37,11 @@ installation ID, Native's public identity and the key purpose in
 file: it contains no secret, but identifies the key needed to recover older
 backups. A fresh setup afterwards uses a new installation ID and key.
 
+Keycloak stores its realms, users and clients in the installation's PostgreSQL
+volume. Reset removes that volume and clears the corresponding host maintenance
+credential and bootstrap-account retirement record. The next setup provisions a
+fresh Keycloak administrator and maintenance client.
+
 If setup finds a missing key or ambiguous existing data, it stops without
 replacing or deleting anything: restore Native access and rerun setup, or reset
 explicitly.

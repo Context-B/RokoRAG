@@ -31,8 +31,8 @@ again: completed work, the pairing and your earlier answers are reused.
 ### Windows Native host
 
 - Windows x64, and you can open PowerShell with **Run as administrator**. Setup
-  installs the .NET 10 ASP.NET Core runtime if it is missing. Python, Docker and
-  development tools are not needed.
+  automatically installs whichever x64 .NET 10 runtimes are missing (.NET Runtime
+  and ASP.NET Core Runtime). Python, Docker and development tools are not needed.
 - A Windows account to run Native: an ordinary local account (`.\username`) or a
   domain account (`DOMAIN\username`). A dedicated account is better than a
   personal one. Managed service accounts are not supported. Setup can create a
@@ -127,10 +127,11 @@ application pairings..." Setup continues straight into Stage 3.
 
 ## Stage 3: Create a pairing code
 
-11. **Windows Native host:** at "URL that the Linux app uses to access this
-    machine", answer **y** to **Change this URL? [y/N]**.
-12. At "Enter the Native HTTPS endpoint reachable from Docker", enter this
-    machine's name or IP address as the Linux host reaches it, with port 7446,
+11. **Windows Native host:** review the URL in the **Change this URL** prompt.
+    On first install, setup suggests the Windows hostname. If Linux can reach
+    that URL, press Enter to keep it and answer **y** to issue a pairing token.
+12. If Linux needs a different address, answer **y** at **Change this URL** and
+    enter this machine's name or IP address as Linux reaches it, with port 7446,
     for example `https://winhost.example.com:7446`.
     - You should see: "Docker will connect to Native at: …" followed by the
       pairing code, a long line beginning `rokorag-pair:v3:`.
