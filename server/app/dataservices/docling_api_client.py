@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from urllib.error import HTTPError, URLError
 
 from app.core.config import settings
+from shared.docling_audio import AUDIO_EXTENSIONS, audio_enabled
 from app.services.docling_ocr_settings import DoclingOcrSettings
 from app.services.docling_enrichment_settings import DoclingEnrichmentSettings, OPTIONS
 from app.services.docling_timeout_settings import DoclingTimeoutSettings
@@ -44,7 +45,7 @@ class DoclingApiClient:
     @staticmethod
     def _service_url(source_format):
         if source_format == 'audio':
-            if os.environ.get('ROKORAG_AUDIO_ENABLED', 'false') != 'true':
+            if not audio_enabled():
                 raise ValueError('Audio transcription is disabled. Enable audio processing in setup.')
             return os.environ.get('ROKORAG_AUDIO_URL', 'http://docling-audio:5001')
         return settings.docling_url
@@ -341,6 +342,8 @@ class DoclingApiClient:
     @staticmethod
     def _resolve_from_format(path: Path) -> str | None:
         suffix = path.suffix.lower()
+        if suffix in AUDIO_EXTENSIONS:
+            return "audio"
         format_map = {
             ".pdf": "pdf",
             ".docx": "docx",
@@ -367,12 +370,6 @@ class DoclingApiClient:
             ".tiff": "image",
             ".bmp": "image",
             ".webp": "image",
-            ".wav": "audio",
-            ".mp3": "audio",
-            ".m4a": "audio",
-            ".aac": "audio",
-            ".ogg": "audio",
-            ".flac": "audio",
             ".vtt": "vtt",
             ".tex": "latex",
             ".eml": "email",

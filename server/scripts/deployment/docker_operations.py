@@ -501,8 +501,9 @@ def render(config: dict, *, defer_native_credentials: bool = False, release_root
         env = service.setdefault('environment', {})
         if name in {'console', 'rokorag', 'indexing-worker', 'scan-worker', 'docling-model-worker'}:
             env['ROKORAG_PARSING_GPU_UUID'] = parsing_gpu
-        if name in {'rokorag', 'indexing-worker', 'scan-worker'}:
+        if name in {'console', 'rokorag', 'indexing-worker', 'scan-worker'}:
             env['ROKORAG_AUDIO_ENABLED'] = config['settings'].get('DOCLING_AUDIO_ENABLED', 'false')
+        if name in {'rokorag', 'indexing-worker', 'scan-worker'}:
             env['ROKORAG_AUDIO_URL'] = 'http://docling-audio:5001'
             service.setdefault('volumes', []).append('/var/lib/rokorag/models:/var/lib/rokorag/models:ro')
         if name == 'docling-audio':

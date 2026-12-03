@@ -181,6 +181,8 @@ class ResourceSelectionTests(unittest.TestCase):
                         self.assertEqual(stack['services']['docling']['image'], GPU if gpu else CPU)
                         self.assertNotIn('docling', builds)
                         self.assertEqual('docling-audio' in stack['services'], audio)
+                        self.assertEqual(stack['services']['console']['environment']['ROKORAG_AUDIO_ENABLED'],
+                                         str(audio).lower())
                         self.assertEqual(builds['fastembed']['args']['FASTEMBED_EXTRA'],
                             'fastembed-gpu-service' if embedding else 'fastembed-service')
                         if audio:

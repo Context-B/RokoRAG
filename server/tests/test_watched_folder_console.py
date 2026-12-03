@@ -257,10 +257,9 @@ class WatchedFolderTemplateTests(unittest.TestCase):
 
     def test_supported_patterns_follow_configured_routes(self):
         """
-        GIVEN the watched folder console fixtures used by this case.
-        WHEN supported_include_patterns() runs.
-        THEN supported_include_patterns() equals ['*.dclg.xml', '*.legacy', '*.pdf',
-          '*.txt'].
+        GIVEN legacy routes, overrides, and an audio file with a fallback parser
+        WHEN transcription is disabled
+        THEN the picker retains routable extensions and skips explicitly disabled ones.
         """
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "file-types.toml"
@@ -270,11 +269,26 @@ class WatchedFolderTemplateTests(unittest.TestCase):
 [file_types.extension_routes]
 ".pdf" = ["docling"]
 ".txt" = "text"
+".mp3" = ["docling", "text"]
 ".disabled" = []
 ".dclg.xml" = ["structured_text"]
 ''')
-            self.assertEqual(supported_include_patterns(config),
-                             ['*.dclg.xml', '*.legacy', '*.pdf', '*.txt'])
+            with patch.dict('os.environ', ROKORAG_AUDIO_ENABLED='false'):
+                self.assertEqual(supported_include_patterns(config),
+                                 ['*.dclg.xml', '*.legacy', '*.mp3', '*.pdf', '*.txt'])
+
+    def test_button_only_offers_transcription_when_enabled(self):
+        """GIVEN the packaged parser routes and setup's audio processing choice
+        WHEN the watched-folder dialog renders the supported file types button
+        THEN it offers all six audio extensions only on transcription-enabled installs.
+        """
+        template = self.environment.get_template('admin/partials/supported_file_patterns.html')
+        for enabled in ('false', 'true'):
+            with self.subTest(enabled=enabled), patch.dict('os.environ', ROKORAG_AUDIO_ENABLED=enabled):
+                html = template.render()
+                for pattern in ('*.wav', '*.mp3', '*.m4a', '*.aac', '*.ogg', '*.flac'):
+                    self.assertEqual(pattern in html, enabled == 'true', pattern)
+                self.assertIn('*.pdf', html)
 
     def test_supported_types_button_contains_patterns_without_submitting(self):
         """
