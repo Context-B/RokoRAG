@@ -16,8 +16,11 @@ picture-classification settings are ignored, and existing indexed text is not re
 
 ## Audio transcription
 
-Audio is a separate optional service. New installs default to audio disabled;
-upgrades with no saved audio choice ask explicitly. For unattended upgrades, set
+Audio is a separate optional service. To enable or disable it on an existing Linux
+installation, rerun `sudo ./setup.sh` from the release folder. At **Enable Docling
+audio transcription?**, enter **y** to enable it or **n** to disable it. Press
+**Enter** to keep the saved choice. New installations default to disabled.
+For unattended upgrades with no saved audio choice, set
 `settings.DOCLING_AUDIO_ENABLED` to `"true"` or `"false"` before running setup.
 Enabling audio selects its matching CPU/GPU image and prepares Whisper tiny
 (about 72 MiB). Disabling it omits the service and rejects audio inputs explicitly.

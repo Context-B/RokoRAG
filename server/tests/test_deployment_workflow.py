@@ -147,6 +147,25 @@ class DeploymentPaths(unittest.TestCase):
             result = run(flow.steps(), preview=operation == 'plan').exit_code
         return result
 
+    def test_audio_choice_survives_setup_reruns(self):
+        """GIVEN an existing install with audio disabled
+        WHEN the operator enables audio, accepts that default, then disables it
+        THEN each run uses and persists the chosen value for the next deployment.
+        """
+        self.path.write_text(json.dumps(self.config))
+        self.ops.write_json = swarm.write_json
+        for answers, expected in [(['typo', 'yes'], 'true'), ([''], 'true'), (['n'], 'false'), ([''], 'false')]:
+            with self.subTest(answers=answers):
+                flow = DeploymentWorkflow(DeploymentRequest('setup', self.path), self.ops)
+                flow.choices.config = json.loads(self.path.read_text())
+                flow.docker = self.engine
+                with patch('builtins.input', side_effect=answers), \
+                     patch('deployment.swarm.gpu.configure', side_effect=lambda _, settings: settings), \
+                     patch('deployment.swarm.concurrency.configure', side_effect=lambda settings: settings):
+                    flow.processing_choices()
+                self.assertEqual(flow.choices.config['settings']['DOCLING_AUDIO_ENABLED'], expected)
+                self.assertEqual(json.loads(self.path.read_text())['settings']['DOCLING_AUDIO_ENABLED'], expected)
+
     def test_all_running_compose_services_are_conflicts(self):
         """
         GIVEN the deployment workflow case configured with original and services.

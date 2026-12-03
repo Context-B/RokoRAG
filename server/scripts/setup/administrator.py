@@ -1,6 +1,11 @@
+"""Guide operators through administrator setup and recovery for the deployed Console.
+
+Call ensure_administrator for Swarm, configure_administrator with a maintenance
+callback, or recovery_command for host repair. These flows prompt on the
+terminal and can change identity accounts, secrets, and running Docker services.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
-"""Create the initial standalone administrator as part of normal server setup."""
 import getpass
 import json
 import re
@@ -152,7 +157,11 @@ def configure_administrator(config, maintenance, *, unattended=False, read=None,
     The callback exchanges action names and JSON objects. Existing identities and
     federation follow the same recovery and role-selection rules on either host.
     """
-    read = read or input
+    if read is None:
+        if not unattended:
+            from scripts.deployment.restore_inputs import enable_line_editing
+            enable_line_editing()
+        read = input
     password = password or getpass.getpass
 
     def exchange(action, values=None):

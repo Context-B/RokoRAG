@@ -250,7 +250,7 @@ class GpuSelectionTests(unittest.TestCase):
                 elif mode == 'decline':
                     discover.assert_called_once_with(docker)
                     self.assertEqual([c.args[0] for c in prompt.call_args_list],
-                                     ['Configure local GPUs? [y/N]: '])
+                                     ['Enable Docling audio transcription? [y/N]: ', 'Configure local GPUs? [y/N]: '])
                     self.assertEqual(saved['DOCLING_GPU_UUID'], '')
                 else:
                     self.assertEqual(saved, document['settings'])

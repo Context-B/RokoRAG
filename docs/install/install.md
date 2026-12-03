@@ -178,7 +178,7 @@ If the code expires, see
       30 minutes old, that this host can resolve the Windows address, and that
       ports 7444 and 7446 are open. Paste another code to retry.
 21. Answer the processing questions. If unsure, answer **N** to
-    **Enable audio transcription? [y/N]** and **Configure local GPUs? [y/N]**
+    **Enable Docling audio transcription? [y/N]** and **Configure local GPUs? [y/N]**
     (documents are then processed on the CPU), and press Enter to accept the
     suggested capacity numbers.
 22. At "Ready to deploy", answer **Continue? [Y/N]** with **Y**. Setup now gets the
@@ -192,7 +192,9 @@ If the code expires, see
 **Checkpoint:** "RokoRAG Linux setup complete. Native access, application
 services, Native certificate renewal timer, and Console URL verified."
 
-On later runs, setup shows your saved choices and asks before changing them, for
+On later runs, enter **y** at the Docling audio prompt to enable transcription,
+**n** to disable it, or press **Enter** to keep your saved choice.
+Setup also shows your other saved choices and asks before changing them, for
 example **Change HTTPS/SSL settings? [y/N]**. If the Native connection check fails
 then, it offers: **1. Verify connection / retry**, **2. Change Native
 hostname/IP**, **3. Enter a new pairing code**, **4. Stop setup**.

@@ -233,19 +233,29 @@ class DeploymentWorkflow:
             return 0
 
     def processing_choices(self):
+        """Persist processing choices before rendering the stack, retaining saved defaults on reruns."""
         if self.request.operation in {'setup', 'update', 'repair'}:
             settings = self.choices.config['settings']
-            if 'DOCLING_AUDIO_ENABLED' not in settings:
-                if self.request.yes and self.choices.config.get('service_fingerprints'):
+            saved_audio = settings.get('DOCLING_AUDIO_ENABLED')
+            audio = saved_audio or 'false'
+            if self.request.yes:
+                if saved_audio is None and self.choices.config.get('service_fingerprints'):
                     raise self.ops.DeploymentError('Choose DOCLING_AUDIO_ENABLED=true or false in settings before an unattended upgrade; previous releases included audio.')
-                enabled = False
-                if not self.request.yes:
-                    print('Audio transcription uses a separate image and a persistent Whisper tiny model download (about 73 MiB).', flush=True)
-                    enabled = input('Enable audio transcription? [y/N]: ').strip().lower() in {'y', 'yes'}
-                settings['DOCLING_AUDIO_ENABLED'] = str(enabled).lower()
+            else:
+                print('Docling audio transcription uses a separate image and prepares the Whisper tiny model (about 72 MiB).', flush=True)
+                default = 'Y/n' if audio == 'true' else 'y/N'
+                while True:
+                    answer = input(f'Enable Docling audio transcription? [{default}]: ').strip().lower()
+                    if answer in {'', 'y', 'yes', 'n', 'no'}:
+                        if answer:
+                            audio = 'true' if answer in {'y', 'yes'} else 'false'
+                        break
+                    print('Enter y or n, or press Enter to keep the default.')
+            if audio != saved_audio:
                 document = json.loads(self.request.config.read_text(encoding='utf-8'))
-                document['settings'] = settings
+                document['settings']['DOCLING_AUDIO_ENABLED'] = audio
                 self.ops.write_json(self.request.config, document)
+                settings['DOCLING_AUDIO_ENABLED'] = audio
             if not self.request.yes:
                 from deployment.swarm.gpu import GpuUnavailable, configure
                 try:
