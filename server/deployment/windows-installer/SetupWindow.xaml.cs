@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.IO;
 using System.Net.Mail;
 using System.Security.Cryptography.X509Certificates;
-using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -100,14 +99,6 @@ public partial class SetupWindow : Window
         {
             try
             {
-                using var identity = WindowsIdentity.GetCurrent();
-                if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                {
-                    Heading.Text = "Open Setup from your Windows Start menu";
-                    Description.Text = "Setup runs as the Windows user who will use RokoRAG. Windows will ask for administrator approval only when needed.";
-                    Back.IsEnabled = Next.IsEnabled = false;
-                    return;
-                }
                 if (control)
                 {
                     openingRoute = "Control requested";

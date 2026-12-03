@@ -11,6 +11,8 @@
   <ItemGroup>
     <PackageReference Include="WixToolset.BootstrapperApplicationApi" Version="6.0.2" />
     <Compile Include="../windows-installer/MaintenanceStop.cs" Link="MaintenanceStop.cs" />
+    <Compile Include="../windows-installer/ElevatedLaunch.cs" Link="ElevatedLaunch.cs" />
+    <Reference Include="Microsoft.CSharp" />
     <Compile Include="../windows-installer/WindowsHost.cs" Link="WindowsHost.cs" />
     <Compile Include="../windows-installer/ConsoleLink.cs" Link="ConsoleLink.cs" />
     <Compile Include="../windows-installer/SetupAttention.cs" Link="SetupAttention.cs" />

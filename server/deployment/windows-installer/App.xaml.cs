@@ -21,6 +21,13 @@ public partial class App : Application
             catch (Exception error) { Console.Error.WriteLine(error.Message); Shutdown(1); }
             return;
         }
+        // An elevated account may have a different package layout and maintenance
+        // journal. Recover before looking at either or claiming a wizard window.
+        if (ElevatedLaunch.IsInteractive(e.Args) && ElevatedLaunch.IsAdministrator())
+        {
+            new ElevatedLaunchWindow(e.Args).Show();
+            return;
+        }
         if (PackageLayout.InstalledSource == null ||
             !File.Exists(Path.Combine(AppContext.BaseDirectory, "installer-manifest.json")))
         {

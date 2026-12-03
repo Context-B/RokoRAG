@@ -13,6 +13,11 @@ var commands = new Commands(name);
 var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
 try
 {
+    if (args is ["--elevated-launch"])
+    {
+        ElevatedLaunchAcceptance.Run();
+        return;
+    }
     if (args is ["--acme-settings"])
     {
         AcmeSettingsAcceptance.Run(directory.FullName);

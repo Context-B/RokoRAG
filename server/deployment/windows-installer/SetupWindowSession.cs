@@ -39,9 +39,8 @@ internal sealed class SetupWindowSession : IDisposable
         window = handle;
     }
 
-    internal static bool ActivateExisting(bool control, bool returnToControl = false)
+    internal static IntPtr FindVisible(string key)
     {
-        var key = Key(control);
         IntPtr existing = IntPtr.Zero;
         EnumWindows((handle, _) =>
         {
@@ -49,6 +48,12 @@ internal sealed class SetupWindowSession : IDisposable
             existing = handle;
             return false;
         }, IntPtr.Zero);
+        return existing;
+    }
+
+    internal static bool ActivateExisting(bool control, bool returnToControl = false)
+    {
+        IntPtr existing = FindVisible(Key(control));
         if (existing == IntPtr.Zero || !PostMessage(existing, ActivateMessage, returnToControl ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero))
             return false;
         SetForegroundWindow(existing);

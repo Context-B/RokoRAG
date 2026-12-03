@@ -64,6 +64,11 @@ Open the bundle from File Explorer. Choose **Install** to set up the launcher,
 then **Launch** to start the wizard. A direct launch from the source tree does
 not have the release files the wizard needs.
 
+If you choose **Run as administrator**, the first window explains that Setup
+needs your signed-in Windows account. Choose **Reopen without administrator privileges** to open the same
+installer on your desktop. Windows requests approval later for machine-wide
+changes. If reopening fails, choose **Retry without administrator privileges** to try again.
+
 For local rebuilds on the machine being upgraded, set `"UpgradeInstalledRelease": true`
 and omit both explicit upgrade fields. The builder checks the active release's
 manifest hash and builds a higher version for that upgrade.

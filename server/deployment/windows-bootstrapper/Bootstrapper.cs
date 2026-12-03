@@ -9,6 +9,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Windows.Forms;
 using RokoRAG.Setup;
 using WixToolset.BootstrapperApplicationApi;
@@ -55,6 +56,25 @@ internal sealed class Bootstrapper : BootstrapperApplication
     protected override void Run()
     {
         Application.EnableVisualStyles();
+        // Burn also runs related bundles during upgrades. Only intercept a
+        // user's interactive launch, before taking locks or changing HKCU.
+        if (Interactive && !Related && ElevatedLaunch.IsAdministrator())
+        {
+            string source = engine.GetVariableString("WixBundleSourceProcessPath");
+            string arguments = action switch
+            {
+                LaunchAction.Repair => "/repair",
+                LaunchAction.Uninstall => "/uninstall",
+                LaunchAction.Modify => "/modify",
+                LaunchAction.Layout => "/layout",
+                LaunchAction.Help => "/help",
+                _ => ""
+            };
+            using var recovery = new MaintenanceWindow();
+            bool reopened = recovery.RecoverDesktopLaunch(source, arguments);
+            engine.Quit(reopened ? 0 : 1602);
+            return;
+        }
         // The deployment can start from the Start menu after a reboot. Keep
         // the media location per version so another bundle cannot redirect it.
         if (!Related && engine.ContainsVariable("WixBundleOriginalSource"))
@@ -590,6 +610,51 @@ internal sealed class MaintenanceWindow : Form
         while (Actions.Controls.Count > 0) Actions.Controls[0].Dispose();
         progress.Style = ProgressBarStyle.Marquee;
         progress.Visible = working;
+    }
+
+    // This modal loop runs before Burn detection starts. It never publishes
+    // itself as the Setup window that acknowledges the desktop handoff.
+    internal bool RecoverDesktopLaunch(string source, string arguments)
+    {
+        bool reopened = false;
+        using var lifetime = new CancellationTokenSource();
+        FormClosed += (_, _) => lifetime.Cancel();
+        async void Reopen()
+        {
+            SetWizardActions("Reopening Setup as your signed-in Windows user…", ("Close", Close));
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            // Explorer automation can stall. Bound both the COM call and the
+            // wait for the replacement window so Retry always becomes available.
+            var deadline = Task.Delay(TimeSpan.FromSeconds(30), attempt.Token);
+            try
+            {
+                var token = attempt.Token;
+                var launch = Task.Run(() => ElevatedLaunch.LaunchBundle(source, arguments, token), token);
+                if (await Task.WhenAny(launch, deadline) != launch)
+                    throw new TimeoutException("Windows did not confirm that Setup opened.");
+                string sid = await launch;
+                while (!ElevatedLaunch.Ready(sid, control: false))
+                {
+                    if (deadline.IsCompleted) throw new TimeoutException("Windows did not confirm that Setup opened.");
+                    await Task.Delay(200, token);
+                }
+                token.ThrowIfCancellationRequested();
+                reopened = true;
+                Close();
+            }
+            catch (Exception error)
+            {
+                if (!lifetime.IsCancellationRequested)
+                    SetWizardActions($"Setup could not reopen. {error.Message}\n\nOpen the downloaded RokoRAG-Setup.exe from File Explorer as your signed-in Windows user.",
+                        ("Close", Close), ("Retry without administrator privileges", Reopen));
+            }
+            finally { attempt.Cancel(); }
+        }
+
+        SetWizardActions("Setup was opened as administrator. Reopen it as your signed-in Windows user to continue. Windows will ask for administrator approval when a step needs it.",
+            ("Close", Close), ("Reopen without administrator privileges", Reopen));
+        ShowDialog();
+        return reopened;
     }
 
     internal void ShowConsoleLink()
