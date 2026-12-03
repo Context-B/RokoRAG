@@ -1,0 +1,274 @@
+"""Verify first-install Console behavior with disposable substitutes for external services.
+
+Pytest exercises both embedding branches, permission boundaries, and retry
+outcomes. The database test uses a dedicated empty PostgreSQL database when
+PIPELINE_TEST_DATABASE_URL is set; all other cases run without network access.
+"""
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from app.services import first_index_probe as probe
+from console import first_index as wizard
+from console.services import first_index_state as state
+from console.services.oidc_auth_service import Principal
+from shared.permissions import INDEXING_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, console_access_allowed
+
+
+@pytest.mark.parametrize('cloud', [False, True])
+def test_model_branch_prepares_a_reviewable_selection(cloud):
+    """GIVEN a new installation WHEN an embedding route is chosen THEN only its model steps run before Docling."""
+    choices = {}
+    route = 'cloud_bifrost' if cloud else 'local_fastembed'
+    req = SimpleNamespace(state=SimpleNamespace(audit_context=None))
+    with patch.object(wizard, 'ModelSourceStore') as store, patch.object(wizard, '_models') as models, \
+         patch.object(wizard.FastEmbedModelService, 'from_environment') as local, \
+         patch.object(wizard, 'audit_call', side_effect=lambda ctx, op, name, fn: fn()):
+        cloud_model = SimpleNamespace(model_id='deployment', output_vector_size=384, model_name='Cloud model')
+        models.return_value = [cloud_model]
+        store.return_value.source.return_value = SimpleNamespace(id='provider', local_name='Configured provider', provider='openai')
+        local.return_value.get_model.return_value = SimpleNamespace(model_name=wizard.DEFAULT_MODEL, downloaded=False, dimensions=384)
+        step = wizard._pipeline('embedding', choices, {'route': route}, req, None)
+        if cloud:
+            assert step == 'provider'
+            step = wizard._pipeline(step, choices, {'provider':'provider'}, req, None)
+        assert step == 'model'
+        name = 'deployment' if cloud else wizard.DEFAULT_MODEL
+        step = wizard._pipeline(step, choices, {'model':name}, req, None)
+        if not cloud:
+            assert step == 'download' and choices['model'] == name
+            step = wizard._pipeline(step, choices, {}, req, None)
+        assert step == 'docling'
+        assert choices['dimensions'] == 384 and choices['model'] == name
+
+
+@pytest.mark.parametrize('bad_stage', ['parser', 'embedding', None])
+def test_probe_requires_expected_text_and_dimensions(bad_stage):
+    """GIVEN the bundled fixture WHEN parsing or embedding is invalid THEN setup reports that stage before granting readiness."""
+    expected = Path(probe.__file__).with_suffix('.md').read_text().strip()
+    profile = {'route_type':'local_fastembed', 'model_reference':'local', 'vector_dimensions':2,
+               'preparation':{'preparation_id':'revision'}}
+    with patch.object(probe, 'DoclingApiClient') as docling, patch.object(probe, '_resolve_embedding_profile', return_value=profile), \
+         patch.object(probe, 'resolve_preparation', side_effect=lambda p:p), \
+         patch.object(probe, 'prepare_chunks', side_effect=lambda chunks, *args: chunks), \
+         patch.object(probe, '_embed_local_batch', return_value=[[1] if bad_stage == 'embedding' else [1, 2]]):
+        docling.return_value.iter_chunks.return_value = ['wrong text' if bad_stage == 'parser' else expected]
+        if bad_stage:
+            with pytest.raises(ValueError, match='Docling' if bad_stage == 'parser' else 'Embedding'):
+                probe.verify_pipeline()
+        else:
+            assert probe.verify_pipeline() == {'route':'local_fastembed', 'model':'local', 'dimensions':2}
+
+
+def test_location_and_folder_require_native_verification():
+    """GIVEN a reachable source WHEN its folder identity changes THEN the schedule remains inaccessible."""
+    source_id, folder_id = str(uuid4()), str(uuid4())
+    api = Mock()
+    api.storage_sources.return_value = [SimpleNamespace(source_id=source_id, is_native=True, can_browse=True,
+                                                        revision=3, display_name='Files')]
+    choices = {}
+    api.storage_action.return_value = {'probe_succeeded':False}
+    with pytest.raises(ValueError, match='verify'):
+        wizard._storage('location', choices, {'source':source_id}, api)
+    api.storage_action.return_value = {'probe_succeeded':True}
+    assert wizard._storage('location', choices, {'source':source_id}, api) == 'folder'
+    with patch.object(wizard.WatchedFolderService, 'from_environment') as service:
+        service.return_value.get_folder.return_value = SimpleNamespace(source_id=source_id, folder_id=folder_id,
+            is_active=True, folder_path='Reports', filesystem_device_id='disk', filesystem_directory_id='original')
+        api.inspect_mount.return_value = SimpleNamespace(device_id='disk', directory_id='replacement')
+        with pytest.raises(ValueError, match='identity changed'):
+            wizard._storage('folder', choices, {'folder':folder_id}, api)
+        api.inspect_mount.return_value.directory_id = 'original'
+        assert wizard._storage('folder', choices, {'folder':folder_id}, api) == 'schedule'
+        assert choices['folder'] == folder_id
+
+
+@pytest.mark.parametrize('scheduled', [False, True])
+def test_full_index_retries_use_reserved_job(scheduled):
+    """GIVEN a saved or skipped schedule WHEN start is retried THEN one reservation survives until a terminal failure."""
+    api = Mock()
+    choices = {'folder':str(uuid4())}
+    api.sync_schedule.return_value = {'enabled':True}
+    assert wizard._storage('schedule', choices, {} if scheduled else {'action':'skip'}, api) == 'index'
+    reservation = choices['job']
+    assert choices['scheduled'] == scheduled
+    for _ in range(2):
+        assert wizard._storage('index', choices, {}, api) == 'progress'
+        assert choices['job'] == reservation
+    api.get_job.return_value.status = 'failed'
+    assert wizard._storage('progress', choices, {}, api) == 'index'
+    assert choices['job'] != reservation
+
+
+def test_role_separation_and_direct_urls():
+    """GIVEN separate administrators WHEN they enter onboarding THEN each may change only steps owned by their role."""
+    for role in (PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE):
+        principal = Principal('subject','user',None,frozenset({role}))
+        assert console_access_allowed(principal, 'POST', wizard.URL)
+        assert wizard.allowed(principal,'review') == (role == PIPELINE_ADMIN_ROLE)
+        assert wizard.allowed(principal,'location') == (role == INDEXING_ADMIN_ROLE)
+    assert state.gated_path('/admin/folders/new') and state.gated_path('/admin/storage-sources')
+    assert state.gated_path('/admin/indexing/reindex/full') and not state.gated_path('/admin/native-agent')
+
+
+@pytest.fixture(scope='module')
+def onboarding_database():
+    """Install minimal dependent tables into the runner's empty test database and return its URL."""
+    url = os.environ.get('PIPELINE_TEST_DATABASE_URL')
+    if not url:
+        pytest.skip('Requires a disposable first-index PostgreSQL database.')
+    with psycopg.connect(url) as conn:
+        assert conn.info.dbname.startswith('rokorag_pipeline_test_')
+        conn.execute('CREATE SCHEMA indexing; CREATE SCHEMA crawl; CREATE SCHEMA ai; CREATE SCHEMA admin; '
+                     'CREATE TABLE crawl.folders(id uuid); CREATE TABLE ai.embedding_profiles(is_active bool,is_default bool,bifrost_model_id text); '
+                     'CREATE TABLE admin.settings(setting_key text, setting_value text); CREATE TABLE ai.model_deployments(id uuid,revision int); '
+                     'CREATE TABLE indexing.sync_schedules(folder_id uuid, updated_at timestamptz); '
+                     'CREATE TABLE indexing.bulk_index_jobs(id uuid, folder_id uuid, mode text, status text, indexed_count int)')
+        migration = Path('deployment/sql/migrations/indexing/040_first_index_setup.sql').read_text().split('-- migrate:down')[0]
+        conn.execute(migration)
+    return url
+
+
+@pytest.fixture
+def fresh_install(onboarding_database, monkeypatch):
+    """Reset this module's wizard and job data so each case starts as a new installation."""
+    monkeypatch.setenv('DATABASE_URL', onboarding_database)
+    with psycopg.connect(onboarding_database) as conn:
+        conn.execute("DELETE FROM indexing.bulk_index_jobs; DELETE FROM indexing.sync_schedules; DELETE FROM admin.settings; "
+                     "UPDATE indexing.first_index_setup SET step='embedding',revision=0,choices='{}'")
+    return onboarding_database
+
+
+@pytest.mark.postgres
+def test_persisted_resume_and_successful_empty_full_index(fresh_install):
+    """GIVEN a disposable installation WHEN another session resumes THEN only its successful full job retires the wizard."""
+    url = fresh_install
+    step, rev, choices = state.read_state()
+    assert step == 'embedding'
+    folder, job = uuid4(), uuid4()
+    with state.edit_state(rev) as (conn, _, choices):
+        choices.update(folder=str(folder), job=str(job), verified=state.pipeline_signature(conn))
+        state.advance(conn, 'index', choices)
+    with pytest.raises(ValueError, match='advanced'), state.edit_state(rev):
+        pass
+    with psycopg.connect(url) as conn:
+        conn.execute("INSERT INTO indexing.bulk_index_jobs VALUES (%s,%s,'update','completed',1)", (uuid4(), folder))
+    assert state.read_state()[0] == 'index'
+    with psycopg.connect(url) as conn:
+        conn.execute("INSERT INTO indexing.bulk_index_jobs VALUES (%s,%s,'force','running',0)", (job, folder))
+    assert state.read_state()[0] == 'progress'
+    with psycopg.connect(url) as conn:
+        conn.execute("UPDATE indexing.bulk_index_jobs SET status='completed' WHERE id=%s", (job,))
+    assert state.read_state()[0] == 'complete'
+    assert state.read_state()[2]['indexed'] == 0
+    with psycopg.connect(url) as conn:
+        conn.execute('DELETE FROM indexing.bulk_index_jobs')
+        conn.execute('INSERT INTO crawl.folders VALUES (%s)', (folder,))
+        conn.execute('DROP TABLE indexing.first_index_setup')
+        conn.execute(Path('deployment/sql/migrations/indexing/040_first_index_setup.sql').read_text().split('-- migrate:down')[0])
+    assert state.read_state()[0] == 'complete'
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize('cloud', [False, True])
+def test_console_resumes_first_index_through_authenticated_routes(fresh_install, cloud):
+    """GIVEN an installed Console WHEN an administrator revisits each step THEN verified choices lead to one full job."""
+    from console import main
+    principal = Principal('tester', 'Tester', None, frozenset({PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE}),
+                          'test-issuer', str(uuid4()))
+    source, folder, provider = (str(uuid4()) for _ in range(3))
+    local_model = SimpleNamespace(model_name=wizard.DEFAULT_MODEL, downloaded=False, dimensions=384, size_gb=0.1)
+    folder_row = SimpleNamespace(source_id=source, folder_id=folder, folder_path='Docs', is_active=True,
+                                 filesystem_device_id='dev', filesystem_directory_id='dir')
+    route = 'cloud_bifrost' if cloud else 'local_fastembed'
+    model_id = str(uuid4()) if cloud else wizard.DEFAULT_MODEL
+    api = Mock()
+    api.docling_parsing_options.return_value = dict(ocr_enabled=True, choices={}, gpu_available=False, timeout_seconds=300)
+    api.verify_pipeline.return_value = dict(route=route, model=model_id, dimensions=384)
+    api.storage_sources.return_value = [SimpleNamespace(source_id=source, display_name='Files', is_native=True,
+                                                        can_browse=True, revision=1)]
+    api.storage_action.return_value = {'probe_succeeded': True}
+    api.inspect_mount.return_value = SimpleNamespace(device_id='dev', directory_id='dir')
+    api.sync_schedule.return_value = {'enabled':True}
+
+    def start_job(selected_folder, reserved_id):
+        """Emulate successful queue admission at the remote service's transaction boundary."""
+        with psycopg.connect(fresh_install) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs VALUES (%s,%s,'force','running',0)", (reserved_id, selected_folder))
+
+    def visit(step, **fields):
+        """Start a new browser session and submit the revision displayed by the persisted wizard step."""
+        client = TestClient(main.app, follow_redirects=False)
+        assert client.get('/').headers['location'] == wizard.URL
+        response = client.get(wizard.URL)
+        assert response.status_code == 200 and wizard.TITLES[step] in response.text
+        assert state.read_state()[0] == step
+        response = client.post(wizard.URL, data={'revision':state.read_state()[1], **fields},
+                               headers={'HX-Request':'true', 'X-CSRF-Token':'test'})
+        assert response.headers.get('HX-Redirect') == wizard.URL, response.text
+
+    api.start_first_index.side_effect = start_job
+    with patch.object(main, 'oidc_auth_service') as auth, patch.object(main, 'identity_bootstrap_service') as identity, \
+         patch.object(wizard.IndexingService, 'from_environment', return_value=api), \
+         patch.object(wizard.FastEmbedModelService, 'from_environment') as local, \
+         patch.object(wizard, 'ModelSourceStore') as store, patch.object(wizard, '_models') as models, \
+         patch.object(wizard.WatchedFolderService, 'from_environment') as folders, patch.object(wizard, 'EmbeddingProfileService'), \
+         patch.object(wizard, 'audit_call', side_effect=lambda ctx, op, name, fn: fn()):
+        identity.return_value.get_state.return_value.setup_required = False
+        auth.return_value.authenticate.return_value = principal
+        auth.return_value.csrf_is_valid.return_value = True
+        local.return_value.get_model.return_value = local_model
+        local.return_value.list_models.return_value = [local_model]
+        store.return_value.list_sources.return_value = [SimpleNamespace(id=provider, label='Example')]
+        store.return_value.source.return_value = SimpleNamespace(id=provider, local_name='Example', provider='openai')
+        models.return_value = [SimpleNamespace(model_id=model_id, model_name='Example', output_vector_size=384)]
+        folders.return_value.list_folders.return_value = [folder_row]
+        folders.return_value.get_folder.return_value = folder_row
+        client = TestClient(main.app, follow_redirects=False)
+        assert client.get('/admin/folders').headers['location'] == wizard.URL
+        assert client.post('/admin/folders', headers={'HX-Request':'true','X-CSRF-Token':'test'}).headers['HX-Redirect'] == wizard.URL
+        visit('embedding', route=route)
+        if cloud:
+            visit('provider', provider=provider)
+        visit('model', model=model_id)
+        if not cloud:
+            local.return_value.download_model.side_effect = RuntimeError('Model download interrupted')
+            failed = client.post(wizard.URL, data={'revision':state.read_state()[1]}, headers={'X-CSRF-Token':'test'})
+            assert 'Model download interrupted' in failed.text
+            assert state.read_state()[0] == 'download' and state.read_state()[2]['model'] == model_id
+            local.return_value.download_model.side_effect = None
+            visit('download')
+        visit('docling', ocr='on')
+        if cloud:
+            api.verify_pipeline.side_effect = RuntimeError('Embedding provider rejected the request')
+            failed = client.post(wizard.URL, data={'revision':state.read_state()[1]}, headers={'X-CSRF-Token':'test'})
+            assert 'Embedding provider rejected' in failed.text and state.read_state()[0] == 'review'
+            assert client.get('/admin/folders/new').headers['location'] == wizard.URL
+            api.verify_pipeline.side_effect = None
+        visit('review')
+        if not cloud:
+            with psycopg.connect(fresh_install) as conn:
+                conn.execute("INSERT INTO admin.settings VALUES ('docling_do_ocr','false')")
+            assert client.get('/admin/folders/new').headers['location'] == wizard.URL
+            visit('review')
+        visit('location', source=source)
+        visit('folder', folder=folder)
+        if cloud:
+            assert state.read_state()[0] == 'schedule'
+            # The browser closed immediately after the schedule editor committed.
+            with psycopg.connect(fresh_install) as conn:
+                conn.execute('INSERT INTO indexing.sync_schedules VALUES (%s, now())', (folder,))
+        else:
+            visit('schedule', action='skip')
+        visit('index')
+        assert state.read_state()[0] == 'progress'
+        with psycopg.connect(fresh_install) as conn:
+            assert conn.execute('SELECT count(*) FROM indexing.bulk_index_jobs').fetchone() == (1,)
+            conn.execute("UPDATE indexing.bulk_index_jobs SET status='completed'")
+        assert client.get(wizard.URL).headers['location'] == '/?first_index=finished'

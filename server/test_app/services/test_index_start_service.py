@@ -1,3 +1,8 @@
+"""Exercise start_index admission, durable job identity, and task dispatch.
+
+Pytest uses in-memory collaborators and a confirmed audit fixture, so no real
+database, broker, or Native service receives an indexing request.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 from types import SimpleNamespace
@@ -108,7 +113,17 @@ def test_start_index_dispatches_and_returns_current_job(services, force, retry, 
     scopes.get_scope.assert_called_once_with(folder_id='folder-id')
     profiles.get_active_profile.assert_called_once_with()
     jobs.create.assert_called_once_with(scopes.get_scope.return_value, force_reindex=force,
-                                       folder_id='folder-id', retry_incomplete=retry, audit_context=context)
+                                       folder_id='folder-id', retry_incomplete=retry, audit_context=context,
+                                       job_id=None)
     tasks.start_bulk_index.assert_called_once_with(jobs.create.return_value)
     jobs.get.assert_called_once_with('job-id')
     jobs.fail.assert_not_called()
+
+
+def test_retry_returns_the_reserved_full_job(services):
+    """GIVEN a full index accepted before disconnect WHEN its ID is retried THEN return that same job without republishing."""
+    jobs, _, _, tasks = services
+    reserved = SimpleNamespace(job_id='first-full-index', status='running')
+    jobs.get.return_value = reserved
+    assert start(services, force_reindex=True, job_id=reserved.job_id) is reserved
+    tasks.start_bulk_index.assert_not_called()

@@ -1,6 +1,9 @@
+"""Map Keycloak roles to Console routes without external I/O.
+
+Use has_role for individual checks and console_access_allowed for HTTP requests.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
-"""Application permissions expressed as Keycloak realm roles."""
 
 IDENTITY_ADMIN_ROLE = 'rokorag-identity-admin'
 PIPELINE_ADMIN_ROLE = 'rokorag-pipeline-admin'
@@ -17,6 +20,8 @@ def has_role(principal, role: str) -> bool:
 def console_access_allowed(principal, method: str, path: str) -> bool:
     if principal is None:
         return False
+    if path == '/admin/first-index' and method in ('GET', 'POST'):
+        return has_role(principal, PIPELINE_ADMIN_ROLE) or has_role(principal, INDEXING_ADMIN_ROLE)
     if (method, path) in {('GET', '/'), ('GET', '/auth/logout'), ('POST', '/auth/logout'),
                          ('GET', '/services/signoz'), ('GET', '/admin/native-agent'),
                          ('POST', '/admin/native-agent/test')}:

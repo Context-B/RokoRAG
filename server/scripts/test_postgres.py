@@ -1,4 +1,8 @@
-"""Run PostgreSQL integration tests in an owned, disposable Docker container."""
+"""Run PostgreSQL integration tests in an owned, disposable Docker container.
+
+main starts Runner, which creates the isolated databases, runs the registered
+pytest modules, writes test evidence, and removes its container.
+"""
 import argparse
 import json
 import os
@@ -19,7 +23,7 @@ MODULES = tuple('tests/test_' + name + '.py' for name in (
     'chat_clients_postgres', 'chat_wizard', 'bulk_stream_postgres', 'collections', 'search_flexibility',
     'corpus_reconciliation', 'direct_mcp', 'embedding_overflow_postgres',
     'document_retrieval_postgres', 'document_extensions', 'document_listing_postgres',
-    'folder_jobs_postgres', 'index_versions', 'model_source_store',
+    'first_index_setup', 'folder_jobs_postgres', 'index_versions', 'model_source_store',
     'rabbitmq_pipeline', 'search_acceleration', 'search_postgres'))
 DATABASES = {
     'PIPELINE_TEST_DATABASE_URL': 'rokorag_pipeline_test_runner',

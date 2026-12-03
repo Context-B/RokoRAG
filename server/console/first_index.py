@@ -1,0 +1,231 @@
+"""Guide Console administrators from embedding setup through their first full index.
+
+The router serves the installation's current step and accepts revision-checked
+answers. It uses the existing provider, Native storage and indexing services;
+submissions may download models, save configuration, or queue one indexing job.
+"""
+import asyncio
+from uuid import UUID, uuid4
+
+import psycopg
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from console.services.bifrost_model_service import BifrostModelService
+from console.services.embedding_profile_service import EmbeddingProfileService
+from console.services.fastembed_model_service import FastEmbedModelService
+from console.services.first_index_state import PIPELINE, StaleStep, advance, edit_state, pipeline_signature, read_state
+from console.services.indexing_service import IndexingService
+from console.services.watched_folder_service import WatchedFolderService
+from shared.audit_operations import call as audit_call
+from shared.docling_audio import audio_enabled
+from shared.model_sources import ModelSourceStore
+
+router = APIRouter()
+templates = Jinja2Templates(directory='console/templates')
+URL = '/admin/first-index'
+DEFAULT_MODEL = 'BAAI/bge-small-en-v1.5'
+TITLES = {
+    'embedding': 'Where should embeddings be created?', 'provider': 'Add or choose a cloud provider',
+    'model': 'Choose an embedding model', 'download': 'Download your embedding model', 'docling': 'What should Docling extract?',
+    'review': 'Confirm your indexing pipeline', 'location': 'Where are your files?',
+    'folder': 'Which folder should RokoRAG index?', 'schedule': 'Would you like to schedule future syncs?',
+    'index': 'Start your first full index', 'progress': 'Your first full index',
+}
+
+
+def allowed(principal, step):
+    """Return whether this administrator can configure the current installation step."""
+    return principal.is_pipeline_administrator if step in PIPELINE else principal.is_indexing_administrator
+
+
+def redirect(request, destination):
+    """Navigate the whole browser for both HTMX submissions and ordinary page loads."""
+    if request.headers.get('HX-Request') == 'true':
+        return HTMLResponse('', headers={'HX-Redirect': destination, 'Cache-Control': 'no-store'})
+    return RedirectResponse(destination, status_code=303)
+
+
+def _models(provider):
+    """List active embedding deployments belonging to the chosen provider UUID."""
+    return [m for m in BifrostModelService.from_environment().list_models()
+            if m.mode == 'embedding' and m.is_active and str(m.source_id) == provider]
+
+
+def _context(step, choices):
+    """Load only the resources needed to render one step, leaving credentials in Native."""
+    api = IndexingService.from_environment()
+    if step == 'provider':
+        return {'providers': ModelSourceStore().list_sources()}
+    if step == 'model':
+        if choices['route'] == 'local_fastembed':
+            return {'models': FastEmbedModelService.from_environment().list_models()}
+        return {'models': _models(choices['provider'])}
+    if step == 'docling':
+        return {'options': api.docling_parsing_options(), 'audio': audio_enabled()}
+    if step == 'location':
+        return {'sources': api.storage_sources()}
+    if step == 'folder':
+        return {'folders': WatchedFolderService.from_environment().list_folders(choices['source'])}
+    if step == 'progress':
+        return {'job': api.get_job(choices['job'])}
+    return {}
+
+
+@router.get(URL, response_class=HTMLResponse)
+def page(request: Request, error: str = ''):
+    """Render the durable step or return a completed installation to the dashboard."""
+    step, revision, choices = read_state()
+    if step == 'complete':
+        return redirect(request, '/?first_index=finished' if 'indexed' in choices else '/')
+    can_edit = allowed(request.state.principal, step)
+    context = {}
+    if can_edit:
+        try:
+            context = _context(step, choices)
+        except (ValueError, RuntimeError, OSError) as exc:
+            error = error or str(exc)
+    return templates.TemplateResponse(request=request, name='admin/first_index.html',
+        context=dict(step=step, revision=revision, choices=choices, title=TITLES[step], can_edit=can_edit,
+                     default_model=DEFAULT_MODEL, error=error, **context), headers={'Cache-Control': 'no-store'})
+
+
+def _pipeline(step, choices, form, request, api, conn=None):
+    """Stage answers and return the next step; only review activates and verifies the profile."""
+    def change(name, action):
+        """Record setup configuration changes under the current administrator's audit context."""
+        return audit_call(request.state.audit_context, 'configuration.change', name, action)
+    if step == 'embedding':
+        route = form.get('route')
+        if route not in ('local_fastembed', 'cloud_bifrost'):
+            raise ValueError('Choose where embeddings should be created.')
+        if choices.get('route') != route:
+            choices.clear()
+        choices['route'] = route
+        return 'provider' if route == 'cloud_bifrost' else 'model'
+    if step == 'provider':
+        provider = ModelSourceStore().source(form.get('provider'))
+        choices.update(provider=str(provider.id), provider_label=provider.local_name or provider.provider)
+        return 'model'
+    if step == 'download':
+        service = FastEmbedModelService.from_environment()
+        model = service.get_model(choices['model'])
+        if not model.downloaded:
+            change('download_embedding_model', lambda: service.download_model(model.model_name))
+        return 'docling'
+    if step == 'model':
+        name = str(form.get('model') or '')
+        if choices['route'] == 'local_fastembed':
+            service = FastEmbedModelService.from_environment()
+            model = service.get_model(name)
+            choices.update(model=name, model_label=name, dimensions=model.dimensions)
+            return 'docling' if model.downloaded else 'download'
+        else:
+            model = next((m for m in _models(choices['provider']) if str(m.model_id) == name), None)
+            if model is None:
+                raise ValueError('Add and select an active embedding model for this provider.')
+            dimensions = model.output_vector_size or int(form.get('dimensions') or 0)
+            if dimensions <= 0:
+                raise ValueError('Enter the embedding dimensions reported by the provider.')
+            choices.update(model=name, model_label=model.model_name, dimensions=dimensions)
+        return 'docling'
+    if step == 'docling':
+        options = api.docling_parsing_options()
+        choices['ocr'] = form.get('ocr') == 'on'
+        choices['enrichments'] = ({key: form.get(key) == 'on' for key in ('code', 'formula')}
+                                  if options['gpu_available'] else None)
+        return 'review'
+    profiles = EmbeddingProfileService.from_environment(audit_context=request.state.audit_context)
+    if choices['route'] == 'local_fastembed':
+        change('apply_embedding_config', lambda: profiles.set_local_selection(choices['model'], choices['dimensions']))
+    else:
+        model = next((m for m in _models(choices['provider']) if str(m.model_id) == choices['model']), None)
+        if not model:
+            raise ValueError('The selected embedding model is unavailable. Go back and choose another.')
+        change('apply_embedding_config', lambda: profiles.set_cloud_selection(model, choices['dimensions']))
+    options = api.docling_parsing_options()
+    api.save_docling_parsing_options(choices['ocr'], choices['enrichments'], options['timeout_seconds'])
+    signature = pipeline_signature(conn)
+    checked = api.verify_pipeline()
+    if signature != pipeline_signature(conn) or any(checked[key] != choices[key] for key in ('route', 'model', 'dimensions')):
+        raise ValueError('The active embedding settings changed. Review the pipeline and test again.')
+    choices['verified'] = signature
+    return 'location'
+
+
+def _storage(step, choices, form, api):
+    """Verify the chosen Native resources and reserve a stable UUID before publishing a full job."""
+    if step == 'location':
+        source_id = str(UUID(str(form.get('source'))))
+        source = next((s for s in api.storage_sources() if s.source_id == source_id and s.is_native), None)
+        if not source or not source.can_browse:
+            raise ValueError('Enable this Native location and check its connection.')
+        result = api.storage_action(source_id, 'probe', source.revision)
+        if result.get('probe_succeeded') is not True:
+            raise ValueError(result.get('probe_message') or 'Native could not verify this location.')
+        choices.update(source=source_id, source_label=source.display_name)
+        return 'folder'
+    if step == 'folder':
+        folder = WatchedFolderService.from_environment().get_folder(UUID(str(form.get('folder'))))
+        if folder.source_id != choices['source'] or not folder.is_active:
+            raise ValueError('Choose an enabled watched folder in the verified location.')
+        identity = api.inspect_mount(folder.source_id, folder.folder_path)
+        if (identity.device_id, identity.directory_id) != (folder.filesystem_device_id, folder.filesystem_directory_id):
+            raise ValueError('Folder identity changed. Verify the watched folder again.')
+        choices.update(folder=str(folder.folder_id), folder_label=folder.folder_path)
+        return 'schedule'
+    if step == 'schedule':
+        scheduled = form.get('action') != 'skip'
+        if scheduled and not api.sync_schedule(choices['folder']):
+            raise ValueError('Save the sync schedule or choose Skip for now.')
+        choices.update(scheduled=scheduled, job=str(uuid4()))
+        return 'index'
+    if step == 'index':
+        api.start_first_index(choices['folder'], choices['job'])
+        return 'progress'
+    job = api.get_job(choices['job'])
+    if job.status in ('failed', 'cancelled'):
+        choices['job'] = str(uuid4())
+        return 'index'
+    if job.status in ('paused', 'backoff'):
+        api.resume_job(choices['job'])
+    return 'progress'
+
+
+def submit(request, form):
+    """Serialize one answer, check the step's role, and redirect stale or duplicate submissions."""
+    api = IndexingService.from_environment()
+    revision = int(form['revision'])
+    if read_state()[1] != revision:
+        raise StaleStep('Setup has advanced. Review the current step.')
+    with edit_state(revision) as (conn, step, choices):
+        if not allowed(request.state.principal, step):
+            raise HTTPException(403, 'This setup step requires another administrator role.')
+        if form.get('action') == 'back':
+            previous = {'provider': 'embedding', 'model': 'provider' if choices['route'] == 'cloud_bifrost' else 'embedding',
+                        'download': 'model', 'docling': 'model', 'review': 'docling', 'folder': 'location', 'schedule': 'folder',
+                        'index': 'schedule'}
+            if step not in previous:
+                raise ValueError('This step cannot be reopened.')
+            target = previous[step]
+        elif step in PIPELINE:
+            target = _pipeline(step, choices, form, request, api, conn)
+        else:
+            target = _storage(step, choices, form, api)
+        advance(conn, target, choices)
+
+
+@router.post(URL, response_class=HTMLResponse)
+async def answer(request: Request):
+    """Process a CSRF-protected answer off the event loop; keep the step available after failure."""
+    form = await request.form()
+    try:
+        await asyncio.to_thread(submit, request, form)
+    except StaleStep:
+        return redirect(request, URL)
+    except (ValueError, RuntimeError, KeyError, OSError) as exc:
+        return await asyncio.to_thread(page, request, str(exc))
+    except psycopg.Error:
+        return await asyncio.to_thread(page, request, 'Setup progress could not be saved. Refresh and retry.')
+    return redirect(request, URL)

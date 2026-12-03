@@ -1,3 +1,8 @@
+"""Expose audited indexing and parsing operations through the indexing router.
+
+Handlers read and update PostgreSQL, contact parsing and embedding services,
+and submit or manage durable indexing jobs for authorized Console callers.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -43,6 +48,16 @@ class DoclingParsingChoice(BaseModel):
     ocr_enabled: StrictBool
     timeout_seconds: StrictInt = Field(ge=30, le=3600)
     choices: DoclingEnrichmentChoice | None = None
+
+
+@router.post('/docling/verify-pipeline')
+def verify_first_index_pipeline():
+    """Check the deployment's active settings against a fixed document and return its profile metadata."""
+    from app.services.first_index_probe import verify_pipeline
+    try:
+        return verify_pipeline()
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
 
 
 @router.get('/docling/parsing-options')
@@ -170,6 +185,24 @@ def full_reindex(http_request: Request, request: IndexScopeRequest | None = None
 @router.get("/overview")
 def indexing_overview():
     return bulk_jobs.overview()
+
+
+@router.post('/first-index/{folder_id}/{job_id}', response_model=BulkIndexJob)
+def first_full_index(request: Request, folder_id: UUID, job_id: UUID):
+    """Start or recover the full job reserved by onboarding, scoped to its verified folder."""
+    from app.services.index_start_service import IndexStartError, start_index
+    with psycopg.connect(settings.database_url) as conn:
+        reserved = conn.execute("SELECT 1 FROM indexing.first_index_setup WHERE step='index' "
+                                "AND choices->>'folder'=%s AND choices->>'job'=%s",
+                                (str(folder_id), str(job_id))).fetchone()
+    if not reserved:
+        raise HTTPException(409, 'First index selection has changed. Refresh setup.')
+    try:
+        return start_index(folder_id, force_reindex=True, job_id=job_id, audit_context=request.state.audit_context)
+    except IndexStartError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
 
 
 @router.post("/clear-completed-counters")

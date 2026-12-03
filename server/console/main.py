@@ -1,3 +1,8 @@
+"""Serve the administrative Console through the FastAPI app.
+
+The app authenticates browser requests, renders administration and first-run
+pages, and delegates database, identity, storage and indexing operations.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -5,6 +10,7 @@ from __future__ import annotations
 
 import os
 import asyncio
+import psycopg
 from shared.audit_context import AuditContext
 from shared.audit_operations import record as record_audit, call as audit_call
 from shared.native_audit import NativeAuditError
@@ -87,6 +93,9 @@ from console.ingress import router as ingress_router
 app.include_router(ingress_router)
 from console.search_indexes import router as search_indexes_router
 app.include_router(search_indexes_router)
+from console import first_index
+from console.services.first_index_state import PIPELINE, gated_path, read_state
+app.include_router(first_index.router)
 templates = Jinja2Templates(directory="console/templates")
 templates.env.globals["supported_include_patterns"] = supported_include_patterns
 class ConsoleStaticFiles(StaticFiles):
@@ -683,6 +692,14 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
                 context=dict(title='Reload this page to continue', error='Your Console request token is invalid or expired. Reload the page, then try again. No changes were made.',
                              action_url=path, action_label='Reload page'),
                 headers={'Cache-Control': 'no-store', 'X-RokoRAG-Console-Error': 'true'})
+    if gated_path(path) or (path == '/' and console_access_allowed(principal, 'GET', first_index.URL)):
+        try:
+            step, _, choices = await asyncio.to_thread(read_state)
+        except (psycopg.Error, KeyError):
+            return PlainTextResponse('Indexing setup status is unavailable. Check the database and retry.', status_code=503)
+        if (path == '/' and step != 'complete') or (gated_path(path) and step in PIPELINE):
+            return first_index.redirect(request, first_index.URL)
+        request.state.first_index_choices = choices
     return await call_next(request)
 
 
@@ -1174,7 +1191,9 @@ async def create_storage_source(request: Request) -> HTMLResponse:
     except IndexingServiceError as exc:
         return storage_source_dialog_response(request, values=values, error=str(exc))
     response = HTMLResponse("")
-    response.headers["HX-Redirect"] = "/admin/folders"
+    from urllib.parse import urlsplit
+    in_wizard = urlsplit(request.headers.get('HX-Current-URL', '')).path == first_index.URL
+    response.headers["HX-Redirect"] = first_index.URL if in_wizard else "/admin/folders"
     return response
 
 
@@ -2024,10 +2043,11 @@ async def delete_fastembed_model(request: Request) -> HTMLResponse:
 
 
 @app.get("/admin/ai/models/new", response_class=HTMLResponse)
-def new_model(request: Request) -> HTMLResponse:
+def new_model(request: Request, source_id: UUID | None = None) -> HTMLResponse:
+    """Open model registration, optionally selecting the provider chosen in first-run setup."""
     return model_form_response(
         request,
-        model=BifrostModelInput(model_name="", source_id="", provider_model_name=""),
+        model=BifrostModelInput(model_name="", source_id=str(source_id or ""), provider_model_name=""),
     )
 
 

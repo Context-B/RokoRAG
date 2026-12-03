@@ -1,11 +1,10 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (c) 2026 Context B LLC
-
 """Console client for indexing and storage operations on the RokoRAG backend.
 
 Use IndexingService.from_environment() to construct the HTTP client. Storage
 discovery may also revalidate the caller's Console session through OIDC and the DB.
 """
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Context B LLC
 from __future__ import annotations
 
 import json
@@ -441,6 +440,14 @@ class IndexingService:
 
     def docling_ocr(self) -> dict[str, object]:
         return self._request('/indexing/docling/ocr', 'Docling OCR setting', 'GET')
+
+    def verify_pipeline(self):
+        """Return the route, model and dimensions verified by the backend's first-run fixture."""
+        return self._post('/indexing/docling/verify-pipeline', 'pipeline verification', {})
+
+    def start_first_index(self, folder_id, job_id):
+        """Return the durable full job for this wizard reservation, including after a lost reply."""
+        return self._job(self._post(f'/indexing/first-index/{folder_id}/{job_id}', 'first full index', {}))
 
     def save_docling_ocr(self, enabled: bool) -> dict[str, object]:
         return self._request('/indexing/docling/ocr', 'Docling OCR setting', 'PUT',

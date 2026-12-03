@@ -7,6 +7,9 @@
 <section class="space-y-8">
   <div>
     <h2 class="text-3xl font-semibold tracking-tight">Dashboard</h2>
+    {% if request is defined and request.state.first_index_choices is defined and (request.state.first_index_choices.just_completed or (request.query_params and request.query_params.get('first_index') == 'finished')) %}
+    <p role="status" class="mt-2 text-emerald-800">First full index completed. Files indexed: {{ request.state.first_index_choices.indexed }}.</p>
+    {% endif %}
     <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
       Configure indexing here, then open the platform tools for queue status,
       operational telemetry, database backups, model providers, identity, and edge routing.

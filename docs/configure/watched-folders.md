@@ -9,6 +9,21 @@ controller private key or the local pipe token.
 
 ## Operator flow
 
+### First indexing setup
+
+On a new installation, sign in to the Console and choose where to create
+embeddings. For local processing, select and download a model. For cloud
+processing, add or select a provider and an embedding model. Choose Docling's
+extraction options, review the settings, and select **Confirm and test pipeline**.
+Setup parses a small test document and checks the embedding dimensions.
+
+After the test passes, add and enable your first Windows location. Verify the
+location, then add and verify its watched folder. Save a sync schedule or choose
+**Skip for now**, then select **Start full index now**. Signing in again resumes
+the unfinished step or shows the running job. A successful full index completes
+setup even when the folder is empty. Subsequent syncs and schedules use the
+regular **Indexing** page.
+
 ### Scheduled Sync
 
 Each folder on **Indexing** has **Schedule Sync** (or **Edit schedule**). Choose
