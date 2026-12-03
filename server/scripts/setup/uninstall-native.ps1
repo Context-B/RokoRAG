@@ -7,7 +7,8 @@ function Assert-UninstallAdministrator {
 }
 
 function Uninstall-NativeApplication {
-    param([string]$ProgramRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG'))
+    param([string]$ProgramRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG'),
+          [switch]$Confirmed)
     $ErrorActionPreference = 'Stop'
     Assert-UninstallAdministrator
     $ProgramRoot = [IO.Path]::GetFullPath($ProgramRoot).TrimEnd('\')
@@ -34,6 +35,16 @@ function Uninstall-NativeApplication {
             }
         }
     }
+    # Windows PowerShell can recurse through directory junctions. Refuse a
+    # linked descendant before stopping the service or deleting any files.
+    function Assert-UnlinkedTree([string]$Directory) {
+        foreach ($child in Get-ChildItem -LiteralPath $Directory -Force) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Uninstall will not follow a linked Native file: $($child.FullName)"
+            }
+            if ($child.PSIsContainer) { Assert-UnlinkedTree $child.FullName }
+        }
+    }
     # Validate every absolute deletion target and ancestor before any mutation.
     foreach ($target in $targets) {
         $full = [IO.Path]::GetFullPath($target)
@@ -48,6 +59,7 @@ function Uninstall-NativeApplication {
             }
             $ancestor = Split-Path -Parent $ancestor
         }
+        if (Test-Path -LiteralPath $full) { Assert-UnlinkedTree $full }
     }
     $rules = @(Get-NetFirewallRule -Group 'RokoRAG installer - Native' -PolicyStore PersistentStore -ErrorAction SilentlyContinue)
     $task = Get-ScheduledTask -TaskName 'RokoRAG Native WSL Firewall' -ErrorAction SilentlyContinue
@@ -58,7 +70,7 @@ function Uninstall-NativeApplication {
     Write-Host 'This stops and removes its Windows service, installed Native binaries, and installer-owned firewall rules.'
     Write-Host 'Native identity, private keys, pairing data, runtime account, and installer files are preserved for reinstall.'
     Write-Host 'The Linux Docker application and indexed data will not be deleted. Native access will stop.'
-    if ((Read-Host 'Uninstall Native now? [y/N]') -notmatch '^(?i:y|yes)$') {
+    if (!$Confirmed -and (Read-Host 'Uninstall Native now? [y/N]') -notmatch '^(?i:y|yes)$') {
         Write-Host 'Uninstall cancelled. Nothing was changed.'
         return
     }

@@ -1,3 +1,8 @@
+"""Check Console and proxy identity routing with test requests and simulated realm state.
+
+Run the test functions with pytest. They exercise URL generation and realm
+reconciliation without contacting the identity provider.
+"""
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -101,20 +106,20 @@ def test_other_public_connection_is_not_an_acceptable_login_redirect():
                         'https://chat.example.test/identity/realms/rokorag')
 
 
-def test_keycloak_reconciliation_removes_only_fixed_frontend_attribute():
+def test_keycloak_reconciliation_retires_pairing_theme_and_removes_fixed_frontend_attribute():
     """
-    GIVEN the connection identity routing case configured with client.
-    WHEN client.provision_base_realm() runs.
-    THEN Keycloak reconciliation removes only fixed frontend attribute.
+    GIVEN an existing realm with a fixed frontend URL and another saved attribute.
+    WHEN provisioning reconciles the realm.
+    THEN the stock pairing page is restored and the unrelated attribute is preserved.
     """
     from console.services.identity_bootstrap_service import KeycloakAdminClient
     client = KeycloakAdminClient('http://keycloak:8080', 'admin', 'secret')
     with patch.object(client, '_request', side_effect=[
-        (200, {'attributes': {'frontendUrl': 'https://old.example.test/identity', 'other': 'retained'}}),
+        (200, {'loginTheme': 'rokorag', 'attributes': {'frontendUrl': 'https://old.example.test/identity', 'other': 'retained'}}),
         (204, None)]) as request, patch.object(client, '_ensure_console_client'), patch.object(client, 'configure_audit_history'), \
             patch.object(client, 'configure_identity_administration'):
         client.provision_base_realm('https://server.example.test', 'client-secret')
-    assert request.call_args.args[2] == {'attributes': {'other': 'retained'}}
+    assert request.call_args.args[2] == {'loginTheme': '', 'attributes': {'other': 'retained'}}
 
 
 def test_local_proxy_overwrites_browser_headers_and_preserves_prefix():

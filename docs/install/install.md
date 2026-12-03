@@ -199,6 +199,9 @@ example **Change HTTPS/SSL settings? [y/N]**. If the Native connection check fai
 then, it offers: **1. Verify connection / retry**, **2. Change Native
 hostname/IP**, **3. Enter a new pairing code**, **4. Stop setup**.
 
+During fresh administrator setup, enter an identifying name for this instance,
+such as **RokoRAG vm1**. Keycloak uses that name for new authenticator entries.
+
 ## Stage 5: Sign in for the first time
 
 24. **Workstation:** if you chose a generated certificate, first make this
@@ -212,13 +215,18 @@ hostname/IP**, **3. Enter a new pairing code**, **4. Stop setup**.
 26. Select **Sign in** and enter the administrator username and temporary
     password.
 27. When asked, choose your new password (at least 14 characters).
-28. When asked to set up an authenticator, scan the QR code with your
-    authenticator app, enter the code the app shows, and submit.
+28. Scan the QR code with your authenticator app, enter the code it shows,
+    and submit. For example, the entry for the `admin` account on
+    **RokoRAG vm1** will use **RokoRAG vm1** as its issuer.
 
 **Checkpoint:** the Console **Dashboard** opens, with tiles that include
 **Chat clients**.
 
 ## After installation
+
+To rename an instance, select the **rokorag** realm in Keycloak and edit
+**Realm settings → General → Display name**. New pairings use the updated
+name. Entries already on a phone keep the name they were paired with.
 
 ### Where things are
 

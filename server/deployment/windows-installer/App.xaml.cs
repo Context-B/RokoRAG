@@ -13,6 +13,17 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--uninstall-deployment", var cleanup])
+        {
+            try
+            {
+                Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+                DeploymentUninstall.Run(cleanup);
+                Shutdown();
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Shutdown(1); }
+            return;
+        }
         if (e.Args is ["--measure-clean-install", var bytes] && long.TryParse(bytes, out long archiveBytes) && archiveBytes >= 0)
         {
             // Read the packaged release using the normal renderer without opening

@@ -34,7 +34,7 @@ internal static class SetupInstallation
     internal static string? NativeServiceAccount => (string?)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent", "ObjectName", null);
 
     internal sealed record Opening(string Route, bool ProfilePresent, bool ResumePresent);
-    internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount, Opening? Opening = null);
+    internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount, Opening? Opening = null, string? InstanceName = null);
     internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null,
         ReadinessEvidence? Readiness = null, Resources? SavedResources = null, MigrationConflict? Migration = null,
         bool? ActiveReleasePresent = null, bool? ReadyMarkerPresent = null, string? GuardRelease = null);
@@ -193,7 +193,9 @@ internal static class SetupInstallation
         const string description = "RokoRAG installer: start the evaluation installation at sign-in";
         dynamic? existing = null;
         try { existing = folder.GetTask(taskName); }
-        catch (System.Runtime.InteropServices.COMException error) when (error.HResult == unchecked((int)0x80070002)) { }
+        // Task Scheduler may surface a missing optional task as either a COM
+        // or a mapped file-not-found exception when uninstall disables startup.
+        catch (Exception error) when (error.HResult == unchecked((int)0x80070002)) { }
         if (existing is not null && (string)existing.Definition.RegistrationInfo.Description != description)
             throw new InvalidOperationException("Another application owns the RokoRAG sign-in task name.");
         if (!enable)

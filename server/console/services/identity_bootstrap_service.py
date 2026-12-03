@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
+"""Provision the Console identity realm through IdentityBootstrapService.
+
+Its Keycloak admin client makes network requests and its repository persists
+bootstrap progress so setup can continue after an interrupted first sign-in.
+"""
 from __future__ import annotations
 
 import json
@@ -278,6 +283,12 @@ class KeycloakAdminClient:
         bifrost_public_url: str = "",
         bifrost_client_secret: str = "",
     ) -> None:
+        """Create or reconcile the RokoRAG realm and clients through the admin API.
+
+        Inputs are public client URLs and their corresponding OIDC secrets.
+        Existing realms retain their display name and unrelated attributes.
+        Successful reconciliation returns no value.
+        """
         if not console_client_secret:
             raise IdentityBootstrapError("The Console OIDC client secret is not configured.")
         from shared.keycloak_audit import RETENTION_SECONDS, USER_EVENTS
@@ -308,10 +319,16 @@ class KeycloakAdminClient:
         status, existing = self._request("GET", f"/admin/realms/{REALM_NAME}", expected={200, 404})
         if status == 404:
             self._request("POST", "/admin/realms", realm, expected={201})
-        elif isinstance(existing, dict) and (existing.get('attributes') or {}).get('frontendUrl'):
-            attributes = dict(existing['attributes'])
-            attributes.pop('frontendUrl')
-            self._request('PUT', f'/admin/realms/{REALM_NAME}', {'attributes': attributes}, expected={204})
+        elif isinstance(existing, dict):
+            changes = {}
+            if existing.get('loginTheme') == 'rokorag':
+                changes['loginTheme'] = ''
+            if (existing.get('attributes') or {}).get('frontendUrl'):
+                attributes = dict(existing['attributes'])
+                attributes.pop('frontendUrl')
+                changes['attributes'] = attributes
+            if changes:
+                self._request('PUT', f'/admin/realms/{REALM_NAME}', changes, expected={204})
         self.configure_audit_history()
         self.configure_identity_administration()
         self._ensure_console_client(console_public_url, console_client_secret)

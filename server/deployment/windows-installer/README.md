@@ -7,6 +7,33 @@ packages. Its native launcher installs any missing .NET runtimes, then opens the
 WPF wizard in the evaluator's Windows session. The wizard uses the existing WSL
 deployer and asks for Windows elevation when preparing the machine or Native.
 
+## Uninstall from Windows
+
+In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**. The
+default removes this installation's WSLC containers and keeps its local data.
+For a clean reinstall, select **Also delete local RokoRAG data**, review the
+listed paths, then choose **Uninstall**. This deletes the listed runtime and
+recovery disks, including the index, and the listed installation state. Original
+documents in watched folders and external backup exports stay in place.
+
+After the Windows application is removed, Setup requests administrator
+approval to check the machine-wide Native service. It removes the service,
+its installed binaries, managed firewall settings, and the **RokoRAG Native
+setup components** entry when the last verified consumer has gone. It preserves
+Native identity, pairing material, and private keys. If another account or
+standalone installation uses Native, or ownership cannot be verified, Setup
+explains why Native remains. If only the Native entry remains after an older
+uninstall, open the updated installer and choose **Remove remaining Native
+components** to run the same check.
+
+Updates, repairs, and rollback do not run deployment cleanup. For release
+acceptance, install two successive cleanup-capable bundles on a disposable
+Windows machine. Before upgrading, index a uniquely named file and record the
+hash of a recovery disk. After successful upgrade, cancellation, injected
+failure with rollback, reboot/resume, and repair, verify the file remains
+searchable and the recorded recovery disk matches its hash. Exercise each
+explicit uninstall choice from a fresh copy of that test installation.
+
 ## Build inputs
 
 - The default build snapshots the current application and Native working trees,

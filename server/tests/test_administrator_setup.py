@@ -1,3 +1,8 @@
+"""Exercise host administrator setup, realm settings, and recovery decisions.
+
+Pytest runs these scenarios with simulated Docker and identity-provider
+responses so they can check setup prompts and saved state offline.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 import json
@@ -6,11 +11,35 @@ from unittest.mock import Mock
 import pytest
 
 from console.services.identity_bootstrap_service import IdentityBootstrapState, KeycloakAdminClient, LocalIdentityInput, IdentityBootstrapError
-from console.services.identity_install import provision
+from console.services.identity_install import initial_instance_name, provision
 from scripts.setup.administrator import ensure_administrator
 
 
 CONFIG = {'stack': 'customer', 'settings': {'CONSOLE_PUBLIC_URL': 'https://rag.example.test'}}
+
+
+def test_named_instance_resumes_without_overwriting_an_operator_rename():
+    """GIVEN a fresh realm, WHEN naming resumes, THEN the saved display name wins even after an operator edit."""
+    realm = {'displayName': 'RokoRAG', 'attributes': {'other': 'kept'}}
+    admin = Mock()
+
+    def realm_request(method, path, payload=None, *, expected):
+        """Model Keycloak's partial realm update and return the resulting representation."""
+        if method == 'PUT':
+            realm.update(payload)
+            return 204, None
+        return 200, realm
+
+    admin._request.side_effect = realm_request
+    assert initial_instance_name(admin, {})['name'] == ''
+    for invalid in ('  ', 'vm:1'):
+        with pytest.raises(ValueError):
+            initial_instance_name(admin, {'name': invalid})
+    assert initial_instance_name(admin, {'name': ' RokoRAG '})['name'] == 'RokoRAG'
+    assert initial_instance_name(admin, {})['name'] == 'RokoRAG'
+    assert realm['attributes']['other'] == 'kept'
+    realm['displayName'] = 'Operator rename'
+    assert initial_instance_name(admin, {'name': 'Old setup choice'})['name'] == 'Operator rename'
 
 
 @pytest.fixture(autouse=True)
@@ -189,6 +218,8 @@ def test_saved_or_live_federation_blocks_recovery(mode, inventory):
 def engine(status='required', mode=None):
     docker = Mock()
     docker.run.side_effect = ['abc123\n', json.dumps({'status': status, 'identity_mode': mode}),
+                             *(['{"status":"instance_name","name":""}', '{"status":"instance_name","name":"RokoRAG vm1"}']
+                               if status == 'required' and mode is None else []),
                              json.dumps({'status': 'awaiting_login_verification', 'identity_mode': 'local'})]
     return docker
 
@@ -201,10 +232,12 @@ def test_first_install_creates_account_with_private_input_and_prints_login_url(c
       value.
     """
     docker = engine()
-    read = Mock(side_effect=['admin', 'admin@example.test'])
+    read = Mock(side_effect=['  ', 'bad:name', ' RokoRAG vm1 ', 'admin', 'admin@example.test'])
     password = Mock(return_value='test-password-long-enough')
     ensure_administrator(docker, CONFIG, read=read, password=password)
     args, kwargs = docker.run.call_args
+    assert any(call.args == ('maintenance', 'instance-name') and json.loads(call.kwargs['input']) == {'name': 'RokoRAG vm1'}
+               for call in docker.run.call_args_list)
     assert args == ('maintenance', 'create')
     assert json.loads(kwargs['input']) == {'username': 'admin', 'email': 'admin@example.test', 'password': 'test-password-long-enough'}
     assert 'test-password' not in str(args)
@@ -365,7 +398,7 @@ def test_backend_failure_does_not_report_success_or_print_password(capsys):
     THEN backend failure does not report success or print password.
     """
     docker = engine()
-    docker.run.side_effect = ['abc123', '{"status":"required"}', '{"status":"error"}']
+    docker.run.side_effect = ['abc123', '{"status":"required"}', '{"status":"instance_name","name":"Saved instance"}', '{"status":"error"}']
     with pytest.raises(ValueError, match='could not finish') as error:
         ensure_administrator(docker, CONFIG, read=Mock(side_effect=['admin', 'admin@example.test']),
                              password=Mock(return_value='synthetic-private-password'))

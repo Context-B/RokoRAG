@@ -16,6 +16,7 @@ internal sealed class InstallInputs
     public bool RestoringBackup { get; set; }
     public string? PairingCode { get; set; }
     public string? Username { get; set; }
+    public string? InstanceName { get; set; }
     public string? Email { get; set; }
     public string? Password { get; set; }
     public MigrationConflict? ReviewedMigration { get; set; }

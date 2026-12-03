@@ -15,6 +15,11 @@ from console.services.identity_bootstrap_service import IdentityBootstrapService
 
 
 def provision(service, action, values=None):
+    """Return a status object for a host setup action and its optional JSON inputs.
+
+    Identity inventory and persisted setup state gate writes so retries cannot
+    reconfigure a completed installation or replace another administrator.
+    """
     state = service.get_state()
     try:
         inventory = service.keycloak.local_recovery_inventory()
@@ -64,6 +69,8 @@ def provision(service, action, values=None):
         if inventory in {'existing', 'federated'}:
             return {'status': 'identity_admin_selection_required', 'identity_mode': state.identity_mode}
         return {'status': 'required', 'identity_mode': state.identity_mode}
+    if action == 'instance-name' and inventory == 'empty' and state.identity_mode is None:
+        return initial_instance_name(service.keycloak, values or {})
     if action != 'create':
         raise ValueError('Invalid operation')
     # Do not replace an interrupted federation configuration with a local account.
@@ -75,11 +82,35 @@ def provision(service, action, values=None):
     return {'status': state.status, 'identity_mode': state.identity_mode}
 
 
+def initial_instance_name(admin, values):
+    """Read or initialize the realm display name during fresh host setup.
+
+    An empty input probes for a saved choice. The marker distinguishes an
+    explicit choice of RokoRAG from the bootstrap default. The display name
+    itself is authoritative, including subsequent edits in Keycloak.
+    """
+    path = '/admin/realms/rokorag'
+    _, realm = admin._request('GET', path, expected={200})
+    attributes = dict(realm.get('attributes') or {})
+    saved = realm.get('displayName') or ''
+    if attributes.get('rokorag.instance-named') or saved not in ('', 'RokoRAG'):
+        return {'status': 'instance_name', 'name': saved}
+    if 'name' not in values:
+        return {'status': 'instance_name', 'name': ''}
+    name = values['name']
+    if not isinstance(name, str) or not name.strip() or ':' in name:
+        raise ValueError('Enter an instance name without a colon.')
+    name = name.strip()
+    attributes['rokorag.instance-named'] = '1'
+    admin._request('PUT', path, {'displayName': name, 'attributes': attributes}, expected={204})
+    return {'status': 'instance_name', 'name': name}
+
+
 def main():
     try:
         action = sys.argv[1]
         values = None
-        if action in {'create', 'select-identity-administrator', 'grant-identity-administrator', 'recover-advanced'}:
+        if action in {'create', 'instance-name', 'select-identity-administrator', 'grant-identity-administrator', 'recover-advanced'}:
             raw = sys.stdin.buffer.read(16385)
             if len(raw) > 16384:
                 raise ValueError('Oversized input')

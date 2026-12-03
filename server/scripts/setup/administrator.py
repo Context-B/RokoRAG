@@ -176,7 +176,7 @@ def configure_administrator(config, maintenance, *, unattended=False, read=None,
         if status == 'recovery_account_missing':
             raise ValueError('The pending recovery account is missing, but other users now exist. Review those accounts in Keycloak before continuing recovery.')
         if not isinstance(status, str) or status not in {'required', 'local_recovery_required', 'complete', 'awaiting_login_verification', 'federation_repair_required',
-                                                       'identity_admin_selection_required', 'identity_admin_candidate'}:
+                                                       'identity_admin_selection_required', 'identity_admin_candidate', 'instance_name'}:
             raise ValueError('Administrator setup could not finish. Check Keycloak availability and the account details, then rerun setup. Existing passwords were not reset.')
         return result
 
@@ -208,6 +208,14 @@ def configure_administrator(config, maintenance, *, unattended=False, read=None,
         raise ValueError('An organizational sign-in configuration needs repair. Repair it in Keycloak; setup will not replace it with a standalone account.')
     if unattended or (read is input and not sys.stdin.isatty()):
         raise ValueError('Initial administrator account required. Rerun server setup interactively without --yes.')
+    if state['status'] == 'required' and state.get('identity_mode') is None:
+        if not exchange('instance-name').get('name'):
+            while True:
+                name = read('What name should identify this RokoRAG instance? (example: RokoRAG vm1) ').strip()
+                if name and ':' not in name:
+                    exchange('instance-name', {'name': name})
+                    break
+                print('Enter an instance name without a colon.')
     if state['status'] == 'local_recovery_required':
         print('No users remain in the RokoRAG realm and federation is not configured. Create a replacement administrator.', flush=True)
     print('Create the initial RokoRAG administrator account with all three administration roles. '

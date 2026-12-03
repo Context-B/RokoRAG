@@ -104,7 +104,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         string RuntimeHelper(string action, string? argument)
         {
             if (inputs == null || action != "administrator") return Helper(action, argument);
-            try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password, restoring = inputs.RestoringBackup })); }
+            try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password, instance_name = inputs.InstanceName, restoring = inputs.RestoringBackup })); }
             finally { inputs.ClearPassword(); }
         }
         var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration, inputs?.RestoringBackup == true);

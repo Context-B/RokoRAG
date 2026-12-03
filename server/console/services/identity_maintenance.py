@@ -1,4 +1,8 @@
-"""Fixed host-maintenance operations. Credentials enter only through stdin."""
+"""Apply deployment-time identity maintenance through execute and the stdin CLI.
+
+Operations reconcile Keycloak through its admin API and can update identity
+state in PostgreSQL. The CLI reads credentials through stdin.
+"""
 import json
 import os
 import re
@@ -114,7 +118,11 @@ def repair_applied_flow(admin, realm, current):
 
 
 def configure_policy(admin, *, require_totp=True):
-    """One-time migration; never replace operator choices on later updates."""
+    """Apply local sign-in policy using a Keycloak admin client and return no value.
+
+    Already migrated realms still receive sign-in flow repairs and removal
+    of the retired enrollment theme. Disabling TOTP is unsupported.
+    """
     if not require_totp:
         raise ValueError('Local password authentication must require TOTP, including enterprise installations.')
     for realm in ('rokorag', 'master'):
@@ -124,6 +132,8 @@ def configure_policy(admin, *, require_totp=True):
             continue
         attributes = dict(current.get('attributes') or {})
         previous = attributes.get('rokorag.local-policy-version')
+        if realm == 'rokorag' and current.get('loginTheme') == 'rokorag':
+            admin._request('PUT', path, {'loginTheme': ''}, expected={204})
         if attributes.get('rokorag.local-policy-version') == POLICY_VERSION:
             if require_totp:
                 repair_applied_flow(admin, realm, current)

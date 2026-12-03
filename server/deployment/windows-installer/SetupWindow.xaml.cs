@@ -31,7 +31,7 @@ public partial class SetupWindow : Window
     int port;
     SetupInstallation.Resources draftResources = null!;
     InstallationSpace diskSpace = null!;
-    string administrator = "", email = "";
+    string administrator = "", email = "", instanceName = "";
     string? nativeSecret, administratorSecret;
     bool atSignIn, createLocalAccount, busy;
     bool advanced;
@@ -211,6 +211,9 @@ public partial class SetupWindow : Window
 
     void Restore()
     {
+        var resume = File.Exists(SetupInstallation.ResumePath)
+            ? JsonSerializer.Deserialize<SetupInstallation.ResumeState>(File.ReadAllText(SetupInstallation.ResumePath)) : null;
+        instanceName = resume?.InstanceName ?? "";
         if (!File.Exists(SetupInstallation.ProfilePath))
         {
             var host = WindowsHost.Read();
@@ -225,8 +228,6 @@ public partial class SetupWindow : Window
         draftResources = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
         openingRoute = "Welcome with saved profile";
         advanced = (string?)saved["ingress"]!["mode"] == "manual";
-        if (!File.Exists(SetupInstallation.ResumePath)) return;
-        var resume = JsonSerializer.Deserialize<SetupInstallation.ResumeState>(File.ReadAllText(SetupInstallation.ResumePath));
         if (resume == null) return;
         attemptOpening = resume.Opening;
         atSignIn = resume.StartAtSignIn;
@@ -410,12 +411,16 @@ public partial class SetupWindow : Window
                     break;
                 }
                 Description.Text = "Choose the first Console administrator. Use a temporary password of at least 14 characters. On first sign-in, RokoRAG prompts you to change it and set up your authenticator.";
+                var nameField = TextField("What name should identify this RokoRAG _instance? (example: RokoRAG vm1)", instanceName);
                 var admin = TextField("_Username", administrator);
                 var mail = TextField("_Email address", email);
                 var secret = PasswordField("_Temporary password");
                 var confirm = PasswordField("C_onfirm password");
                 collect = () =>
                 {
+                    instanceName = nameField.Text.Trim();
+                    if (instanceName.Length == 0 || instanceName.Contains(':'))
+                        throw new InvalidOperationException("Enter an instance name without a colon.");
                     administrator = admin.Text.Trim(); email = mail.Text.Trim();
                     if (!Regex.IsMatch(administrator, "^[a-zA-Z0-9][a-zA-Z0-9._-]{2,63}$") || !MailAddress.TryCreate(email, out var parsed) || parsed.Address != email || !email.Contains('@'))
                         throw new InvalidOperationException("Enter a valid email address and a username of 3–64 letters, digits, dots, dashes, or underscores.");
@@ -424,6 +429,7 @@ public partial class SetupWindow : Window
                         if (secret.Password.Length < 14 || secret.Password != confirm.Password) throw new InvalidOperationException("Enter matching passwords of at least 14 characters.");
                         administratorSecret = secret.Password;
                     }
+                    SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening, instanceName));
                     secret.Clear(); confirm.Clear();
                 };
                 break;
@@ -787,7 +793,7 @@ public partial class SetupWindow : Window
         }
         busy = true; step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
-        var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret };
+        var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret, InstanceName = instanceName };
         try
         {
             Report("Checking storage and saving setup choices");
@@ -803,7 +809,7 @@ public partial class SetupWindow : Window
             }
             else SetupInstallation.SaveDraftResources(draftResources, storage);
             attemptOpening = CurrentOpening;
-            SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening));
+            SetupInstallation.SaveResume(new(account, atSignIn, createLocalAccount, attemptOpening, instanceName));
             Report("Checking whether deployment is already running");
             if (!SetupInstallation.IsRunning())
             {

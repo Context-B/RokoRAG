@@ -74,6 +74,9 @@ function Install-NativeForSetup($Request) {
             if ((Install-RuntimeNativeService $runtime $native $trusted -LocalOnly) -eq $false) {
                 throw 'Native audit readiness requires administrator attention.'
             }
+            # Only tag services created here. Reusing an independently installed
+            # service must not turn it into a WSLC-owned uninstall target.
+            New-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent' -Name RokoRAGProvisioner -Value 'WSLC' -PropertyType String -Force | Out-Null
         } finally { $secret.Dispose(); $Request.password = $null }
     }
     # Service Control Manager can report Running before the registration pipe opens.

@@ -14,6 +14,7 @@ function Get-CimInstance {
 }
 function Test-Path { param($LiteralPath) return $LiteralPath -eq 'C:\RokoRAG-Uninstall-Test\Native' }
 function Get-Item { return @{Attributes=[IO.FileAttributes]::Directory} }
+function Get-ChildItem { param($LiteralPath,[switch]$Force) }
 function Get-NetFirewallRule {
     param($Group,$PolicyStore,$ErrorAction)
     if ($Group -ne 'RokoRAG installer - Native') { throw 'Unsafe firewall selection' }

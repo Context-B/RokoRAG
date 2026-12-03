@@ -144,6 +144,10 @@ def initialize(config, state, stack, administrator=None):
         return
     if current['status'] != 'required' or current.get('identity_mode') not in (None, 'local'):
         raise ValueError('Existing identity setup requires manual recovery. Setup will preserve its accounts.')
+    if not restoring and current.get('identity_mode') is None:
+        named = job('instance-name', {'name': administrator.get('instance_name')}, saved['active'])
+        if named.get('status') != 'instance_name' or not named.get('name'):
+            raise ValueError('The RokoRAG instance name could not be saved.')
     values = {key: administrator.get(key) for key in ('username', 'email', 'password')}
     if not all(isinstance(value, str) and value for value in values.values()):
         raise ValueError('Enter the initial administrator details in Windows Setup.')
