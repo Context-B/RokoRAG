@@ -47,8 +47,10 @@ again: completed work, the pairing and your earlier answers are reused.
 
 - x86_64 Ubuntu, Debian, Fedora or Rocky Linux with systemd, and an account that can use
   `sudo`. Docker runs on this machine; a remote Docker host is not supported.
-- At least 64 GiB of free disk space for container images, plus space for
-  indexed data, models and backups. Check with
+- For a fresh install on a single filesystem, have 43 GiB free **after
+  unpacking** the release. Setup credits existing Docker and containerd storage
+  on reruns and reports the free space required on each filesystem. Allow
+  additional space for index growth, extra models and backups. Check with
   `df -h / /var/lib/docker /var/lib/containerd` (and `sudo vgs` if the disk uses
   LVM): a large virtual disk does not guarantee a large root filesystem.
 - Internet access to download packages and container images, and TCP access to

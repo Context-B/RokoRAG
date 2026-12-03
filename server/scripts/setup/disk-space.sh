@@ -2,14 +2,13 @@
 # Conservative installation reserves, not a prediction of indexed-data growth.
 check_install_space() {
     local bundle=$1 docker_root=${2:-/var/lib/docker}
-    local gib=1073741824 archive_bytes=0 archive image_reserve
-    while IFS= read -r -d '' archive; do
-        archive_bytes=$((archive_bytes + $(stat -c %s "$archive")))
-    done < <(find "$bundle" -maxdepth 3 -type f -name '*.tar' -print0)
-    image_reserve=$((32*gib + 2*archive_bytes))
-    (( image_reserve >= 64*gib )) || image_reserve=$((64*gib))
+    local gib=1073741824
+    # The measured Rocky footprint including the Whisper weights allowance is
+    # about 36.8 GiB. Round up after adding 15%, and keep 4 GiB of the resulting
+    # 43 GiB budget available for setup and runtime work even on reruns.
+    local image_reserve=$((39*gib))
     echo 'Installation space requirements (conservative capacity estimate):'
-    echo '  Docker image storage: at least 64 GiB; larger bundled archives increase this reserve.'
+    echo '  Fresh install after unpacking: 43 GiB on a shared filesystem (39 GiB image budget plus 4 GiB working space).'
     echo '  Existing Docker storage counts toward capacity; at least 8 GiB free image working space is required on reruns.'
     echo '  Installer/Python runtime: 4 GiB. Indexed documents, models, and backups need additional space.'
     local path existing device available needed used failed=0
