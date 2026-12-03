@@ -41,6 +41,10 @@ class DeploymentWorkflow:
         self.assets = {}
 
     def run(self):
+        """Run the requested deployment and return its exit code, enabling editing before any setup question."""
+        if not self.request.yes and self.request.operation in {'setup', 'update', 'repair', 'engine', 'gpu'}:
+            from scripts.deployment.restore_inputs import enable_line_editing
+            enable_line_editing()
         if self.request.operation in {'setup', 'update', 'repair'}:
             import os
             if os.name == 'nt':
