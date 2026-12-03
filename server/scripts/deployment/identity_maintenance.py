@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+from scripts.deployment.installation_paths import service_code_root
 import re
 import secrets
 import subprocess
@@ -327,7 +328,7 @@ def install_timer(config, settings):
         return
     # Preserve the venv executable path: resolving its symlink would run the base
     # interpreter without the application's dependencies on Linux.
-    script = Path(__file__).resolve().parents[1] / 'deploy.py'
+    script = service_code_root() / 'scripts/deploy.py'
     units = timer_units(Path(sys.executable).absolute(), script, Path(settings).resolve())
     paths = {UNIT_DIRECTORY / (name + suffix): text for suffix, text in units.items()}
     for path, text in paths.items():

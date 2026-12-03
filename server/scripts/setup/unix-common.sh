@@ -163,10 +163,26 @@ setup_main() {
     # Its runtime contains code and dependencies, never the bundled Docker image tar.
     local maintenance_root
     maintenance_root=$(.venv/bin/python -m scripts.setup.maintenance_runtime "$root") || return $?
-    (cd "$maintenance_root" && uv sync --frozen --python 3.13 --group backup-host) || return $?
+    # systemd must be able to execute both the venv and its base interpreter.
+    # uv's root-user default puts the latter under /root, even for a venv in /opt.
+    export UV_PYTHON_INSTALL_DIR=/opt/rokorag/python
+    uv python install 3.13 || return $?
+    local service_python
+    service_python=$(uv python find --managed-python --system --no-project 3.13) || return $?
+    (cd "$maintenance_root" && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen --python "$service_python" --group backup-host) || return $?
+    if command -v restorecon >/dev/null; then
+        restorecon -RF "$UV_PYTHON_INSTALL_DIR" "$maintenance_root" || return $?
+    fi
+    # Exercise systemd's execution context before provisioning any database keys.
+    systemd-run --quiet --wait --pipe --collect --property=NoNewPrivileges=yes \
+        --working-directory="$maintenance_root" "$maintenance_root/.venv/bin/python" \
+        -c 'import scripts.deployment.tde' || {
+            echo "systemd could not run the installed Python and TDE dependencies in $maintenance_root. Inspect the service error above." >&2
+            return 1
+        }
     .venv/bin/python -m scripts.setup.lifecycle_launchers /opt/rokorag --runtime "$maintenance_root" || return $?
     echo 'Installed lifecycle commands: /opt/rokorag/{start,stop,restart,reset,restore}.sh'
-    .venv/bin/python scripts/deploy.py install --layout two-machine --role docker --config "$config" "$@" || return $?
+    "$maintenance_root/.venv/bin/python" scripts/deploy.py install --layout two-machine --role docker --config "$config" "$@" || return $?
     (cd "$maintenance_root" && .venv/bin/python -c 'from scripts.deployment.export_service import install; import sys; install(sys.argv[1])' "$config") || return $?
     (cd "$maintenance_root" && .venv/bin/python -c 'from deployment.swarm.native_credentials import install_timer; import sys; install_timer(sys.argv[1])' "$config") || return $?
     .venv/bin/python -m scripts.setup.verify_console "$config" || return $?

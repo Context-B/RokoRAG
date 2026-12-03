@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from scripts.deployment.installation_paths import service_code_root
 import socketserver
 import subprocess
 import sys
@@ -126,7 +127,7 @@ def install(settings):
     # systemd quoting is not shell quoting; reject directive/control injection.
     # Preserve the venv executable path: resolving its symlink would run the
     # base interpreter without the application's dependencies on Linux.
-    paths = [str(Path(sys.executable).absolute()), str(Path(__file__).resolve().parents[2]), str(manager.settings)]
+    paths = [str(Path(sys.executable).absolute()), str(service_code_root()), str(manager.settings)]
     unit = unit_text(*paths)
     name = 'rokorag-ingress-' + manager.config['stack'] + '.service'
     install_unit(name, unit)

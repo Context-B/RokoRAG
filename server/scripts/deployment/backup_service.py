@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+from scripts.deployment.installation_paths import service_code_root
 import sys
 import threading
 import time
@@ -81,7 +82,7 @@ def install(settings):
     from scripts.deployment.backup_mount import directory
     directory(manager.config).mkdir(mode=0o700, exist_ok=True)
     install_unit('rokorag-backups-' + manager.config['stack'] + '.service', unit_text(
-        str(Path(sys.executable).absolute()), str(Path(__file__).resolve().parents[2]), str(Path(settings).resolve())))
+        str(Path(sys.executable).absolute()), str(service_code_root()), str(Path(settings).resolve())))
 
 
 def worker(manager, stop):

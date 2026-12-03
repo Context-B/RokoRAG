@@ -19,6 +19,20 @@ def local_docker():
     return docker
 
 
+@pytest.mark.skipif(os.name != 'posix', reason='Linux systemd uses absolute POSIX executable paths')
+def test_installer_generates_loader_using_installed_service_runtime():
+    """GIVEN an installer running from an extracted TAR with the maintenance venv
+    WHEN it generates the TDE unit THEN its interpreter and modules both live under /opt.
+    """
+    runtime = Path('/opt/rokorag/runtime-fixture').absolute()
+    venv = runtime / '.venv'
+    with patch.object(tde.sys, 'prefix', str(venv)), patch.object(tde.sys, 'executable', str(venv / 'bin/python')), \
+         patch.object(tde.subprocess, 'run', return_value=Mock(stdout='run-rokorag-test-tde.mount')):
+        loader = tde.units(configuration(), Path('/var/lib/rokorag/installation/settings.json'))[3]
+    assert f'WorkingDirectory={runtime}\n' in loader
+    assert f'ExecStart="{venv / "bin/python"}" -m scripts.deployment.tde' in loader
+
+
 @pytest.mark.parametrize('show_stderr', [False, True])
 @pytest.mark.parametrize('binary', [False, True])
 def test_docker_error_details_never_include_stdout(show_stderr, binary):

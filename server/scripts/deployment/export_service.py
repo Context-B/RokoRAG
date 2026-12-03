@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+from scripts.deployment.installation_paths import service_code_root
 import sys
 import threading
 
@@ -53,7 +54,7 @@ def install(settings):
     (manager.store.root / 'control').mkdir(mode=0o700, exist_ok=True)
     # Enrollment is performed once by setup before rendering Docker binds.
     # The permanent runtime install must preserve its result and all policy.
-    unit = unit_text(str(Path(sys.executable).absolute()), str(Path(__file__).resolve().parents[2]),
+    unit = unit_text(str(Path(sys.executable).absolute()), str(service_code_root()),
                      str(Path(settings).resolve())).replace('HTTPS certificate management', 'backup exports').replace(
                          'deployment.ingress_service', 'deployment.export_service')
     install_unit('rokorag-exports-' + manager.config['stack'] + '.service', unit)

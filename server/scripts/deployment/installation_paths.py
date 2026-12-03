@@ -30,6 +30,20 @@ def installed_release(root):
     return (Path(root) / '.release-bundle').is_file()
 
 
+def service_code_root():
+    """Return the module directory for persistent systemd units created during deployment.
+
+    Setup runs the release's installer using the installed maintenance venv so
+    image import can still read the release TAR. Services load the matching
+    installed code, including after the extracted bundle has been removed.
+    Source-tree callers continue to use their own module directory.
+    """
+    venv = Path(sys.prefix)
+    if venv.name == '.venv' and venv.parent.parent == Path('/opt/rokorag') and venv.parent.name.startswith('runtime-'):
+        return venv.parent
+    return Path(__file__).resolve().parents[2]
+
+
 def installation_directory(name='rokorag'):
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}', name):
         raise ValueError('Invalid installation name.')

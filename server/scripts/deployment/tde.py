@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from scripts.deployment.installation_paths import service_code_root
 import subprocess
 import sys
 import tempfile
@@ -178,7 +179,7 @@ Options=noswap,size=128m,mode=0700,uid={PG_UID},gid={PG_UID},nodev,nosuid,noexec
 [Install]
 RequiredBy=docker.service
 '''
-    loader = unit_text(str(Path(sys.executable).absolute()), str(Path(__file__).resolve().parents[2]),
+    loader = unit_text(str(Path(sys.executable).absolute()), str(service_code_root()),
                        str(Path(settings).resolve())).replace('HTTPS certificate management', 'TDE key retrieval')
     loader = loader.replace('After=docker.service network-online.target\nRequires=docker.service',
         f'After=network-online.target {mount_name}\nWants=network-online.target\nRequires={mount_name}\nStartLimitIntervalSec=0')
