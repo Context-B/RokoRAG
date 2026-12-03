@@ -70,6 +70,8 @@ deployable no-auth or document-permission bypass.
 
 From the repository root in PowerShell 7.4 or later, run `.\build.ps1` for the target menu. Append `-Plan` to any target to preview its build. Files appear under `server/build/dist/`.
 
+A real build removes previous artifacts for all selected outputs before checking prerequisites or packaging. After a failed build, rerun it successfully before looking for an installer or archive in those folders. Previewing a build preserves existing outputs.
+
 | Command | Files to distribute |
 | --- | --- |
 | `.\build.ps1 docker-win` | The server TAR in `docker/` and Windows Native ZIP in `native/`, each with its SHA-256 sidecar |
