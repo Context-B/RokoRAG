@@ -71,9 +71,9 @@
         <p class="text-sm font-semibold text-blue-700">Chat clients</p>
         <p class="mt-2 text-sm text-slate-600">Manage ChatGPT tunnels, credentials, and connection status.</p>
       </a>{% endif %}
-      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/index-checker" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
-        <p class="text-sm font-semibold text-blue-700">Index checker</p>
-        <p class="mt-2 text-sm text-slate-600">Find indexed documents by filename or full source path.</p>
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/index-diagnostics" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+        <p class="text-sm font-semibold text-blue-700">Index diagnostics</p>
+        <p class="mt-2 text-sm text-slate-600">Search indexed content or check a file by name or path.</p>
       </a>{% endif %}
       <a href="/admin/native-agent" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Native Agent diagnostics</p>

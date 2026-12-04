@@ -136,6 +136,7 @@ public sealed class StorageFileAccessTests
             });
             await authorized.Stream.DisposeAsync();
             string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("hello")));
+            Assert.True(access.CanReadAsService(active.SourceId, "hello.txt"));
             Assert.True(access.CanReadLocalFile(active.SourceId, "hello.txt", hash));
             Assert.False(access.CanReadLocalFile(active.SourceId, "hello.txt", new string('0', 64)));
             Assert.Throws<ArgumentException>(() => access.CanReadLocalFile(active.SourceId, "../outside", hash));
@@ -149,6 +150,7 @@ public sealed class StorageFileAccessTests
             try
             {
                 System.IO.FileSystemAclExtensions.SetAccessControl(deniedInfo, deniedAcl);
+                Assert.False(access.CanReadAsService(active.SourceId, "hello.txt"));
                 Assert.ThrowsAny<Exception>(() => access.CanReadLocalFile(active.SourceId, "hello.txt", hash));
                 await Assert.ThrowsAsync<IOException>(() => access.ExecuteAsync(
                     active.SourceId, "stat", "hello.txt", null, null, default));

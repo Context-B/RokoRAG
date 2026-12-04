@@ -26,7 +26,8 @@ def test_every_role_combination():
             for method in ('GET', 'POST'):
                 for path in ('/services/backups', '/admin/https', '/admin/chat-clients', '/admin/ai'):
                     assert console_access_allowed(user, method, path) == (PIPELINE_ADMIN_ROLE in roles)
-                for path in ('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-checker'):
+                for path in ('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-diagnostics',
+                             '/admin/index-diagnostics/files', '/admin/index-diagnostics/login', '/admin/index-diagnostics/callback'):
                     assert console_access_allowed(user, method, path) == (INDEXING_ADMIN_ROLE in roles)
             assert not console_access_allowed(user, 'POST', '/admin/unclassified')
     legacy = Principal('user', 'user', None, frozenset({'rokorag-admin'}))

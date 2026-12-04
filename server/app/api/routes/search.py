@@ -1,3 +1,8 @@
+"""Serve authorized chat and Console search over the shared indexed retrieval pipeline.
+
+Search routes validate caller credentials with Native and read indexed passages
+from PostgreSQL. Only chat requests record chat-client setup observations.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -5,11 +10,16 @@ import os
 import logging
 import traceback
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header
 from app.schemas.search import SearchRequest
 from app.services.search_service import SearchService, SearchNotReady
 from shared.embedding_policy import EmbeddingInputTooLong
 from shared import search_trace
+
+from app.services.chat_authorization import ChatAuthorization, ChatAuthenticationError
+from app.services.console_storage_authorization import require_storage_administrator
+from app.services.native_storage_service import NativeStorageError, NativeStorageService
+from app.services.source_document_service import browser
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -81,7 +91,7 @@ def _search(request, authorization, x_rokorag_chat_provider):
 
 def native_identity(header, provider='openai'):
     from app.services.chat_authorization import ChatAuthorization, ChatAuthenticationError
-    from app.services.native_storage_service import NativeStorageError
+    from app.services.native_storage_service import NativeStorageError, NativeStorageService
     scheme, _, token = header.partition(' ')
     if scheme.lower() != 'bearer' or not token:
         raise HTTPException(401, 'RokoRAG access token required')
@@ -104,3 +114,72 @@ def authenticate(authorization: str = Header(default=''), x_rokorag_chat_provide
         raise HTTPException(404)
     native_identity(authorization, x_rokorag_chat_provider)
     return {'active': True}
+
+
+class DocumentSearchAuthorization(ChatAuthorization):
+    """Authorize ranked candidates using the Native browser session and batch ACL checks."""
+
+    def __init__(self):
+        super().__init__(provider="documents")
+        self.trace_files = False
+
+    def validate(self, token):
+        """Require a live diagnostic browser grant before and after candidate selection."""
+        self.validated = False
+        try:
+            active = token and browser("validateDiagnostics", session=token).get("active")
+        except NativeStorageError as error:
+            raise HTTPException(401 if error.status == 401 else 503, "Document access unavailable") from None
+        if active is not True:
+            raise HTTPException(401, "Document sign-in required")
+        self.validated = True
+
+
+class PersonalDiagnosticAuthorization:
+    """Check candidate paths using the paired Native service account for a verified Console request."""
+
+    trace_files = False
+
+    def authorize(self, token, files):
+        """Return one read decision per ordered source-relative path. Reject malformed Native replies."""
+        try:
+            reply = NativeStorageService()._exchange("POST", "/documents/diagnostic-access", {"files": files})
+        except NativeStorageError:
+            raise HTTPException(503, "Native file access checks are unavailable") from None
+        decisions = reply.get("decisions") if isinstance(reply, dict) else None
+        if not isinstance(decisions, list) or len(decisions) != len(files) or any(type(d) is not bool for d in decisions):
+            raise HTTPException(503, "Native file access checks are unavailable")
+        return decisions
+
+    def validate(self, token):
+        """An empty batch verifies current pairing and hydrated storage, including for an empty index."""
+        self.authorize(token, [])
+
+
+@router.post("/api/v1/index-diagnostics/search", dependencies=[Depends(require_storage_administrator)])
+def diagnostic_search(request: SearchRequest, x_rokorag_document_session: str = Header(default="")):
+    """Return only authorized passage rows to a CSRF-verified indexing administrator."""
+    mode = os.environ.get("MCP_IDENTITY_MODE")
+    if mode == "native_single_user":
+        auth = PersonalDiagnosticAuthorization()
+    elif mode == "entra":
+        auth = DocumentSearchAuthorization()
+    else:
+        raise HTTPException(503, "Installation document identity mode is unavailable")
+    try:
+        auth.validate(x_rokorag_document_session)
+        result = SearchService().search_authorized(request, x_rokorag_document_session, auth)
+        return {"results": result["results"]}
+    except HTTPException:
+        raise
+    except ChatAuthenticationError:
+        # Recheck the session to distinguish expiration during a batch from an ACL service outage.
+        auth.validate(x_rokorag_document_session)
+        raise HTTPException(503, "File authorization unavailable") from None
+    except SearchNotReady:
+        raise HTTPException(409, "Search index is not ready") from None
+    except EmbeddingInputTooLong:
+        raise HTTPException(422, "Shorten the query") from None
+    except Exception as error:
+        logger.error("Diagnostic search failed: %s", _safe_exception_diagnostic(error))
+        raise HTTPException(503, "Search dependencies are unavailable") from None

@@ -309,6 +309,7 @@ def test_claude_local_and_cloudflare_routes_preserve_the_native_boundary(tmp_pat
         stack, _ = resolve(config, None, tmp_path)
         routes = configure(config, stack)
     services = stack['services']
+    assert services['rokorag']['environment']['MCP_IDENTITY_MODE'] == config['settings']['MCP_IDENTITY_MODE']
     assert {name for name in services if name.startswith('mcp')} == {'mcp-claude', 'mcp-direct', 'mcp-tunnel-manager'}
     assert services['console']['environment']['MCP_ENABLED'] == 'true'
     assert services['mcp-claude']['networks'] == ['rokorag']

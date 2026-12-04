@@ -1,0 +1,4 @@
+<nav aria-label="Index diagnostics" class="flex gap-4 border-b border-slate-200 pb-3">
+  <a href="/admin/index-diagnostics" class="text-blue-700 {% if active_tab == 'search' %}font-semibold underline{% endif %}" {% if active_tab == 'search' %}aria-current="page"{% endif %}>Search indexed content</a>
+  <a href="/admin/index-diagnostics/files" class="text-blue-700 {% if active_tab == 'files' %}font-semibold underline{% endif %}" {% if active_tab == 'files' %}aria-current="page"{% endif %}>Index checker</a>
+</nav>

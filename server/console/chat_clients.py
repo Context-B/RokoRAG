@@ -1,8 +1,12 @@
+"""Serve chat-client administration through the Console router.
+
+Admin pages and setup actions contact the backend and Native services. Submitted
+secrets are never rendered back to the browser.
+"""
 from shared.audit_operations import call as audit_call
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
-"""Chat-client administration; submitted secrets are never rendered back."""
 import asyncio
 import json
 import os
@@ -186,11 +190,16 @@ def _post_approval(url, code, headers, provider='openai'):
     return _post_chat(url, {'code': code, 'provider': provider}, headers)
 
 
-def _post_chat(url, payload, headers, *, limit=4096):
+def _post_chat(url, payload, headers, *, limit=4096, timeout=15):
+    """Post JSON with Console credentials and return a bounded status/payload pair.
+
+    Settings operations expect small responses. Search callers supply a larger
+    byte limit and timeout for ranked passages and Native file checks.
+    """
     request = UrlRequest(url, data=json.dumps(payload).encode('utf-8'), method='POST',
         headers={'Content-Type': 'application/json', **headers})
     try:
-        response = urlopen(request, timeout=15)
+        response = urlopen(request, timeout=timeout)
     except HTTPError as error:
         response = error
     with response:

@@ -293,7 +293,8 @@ def test_authenticated_console_preserves_login_role_and_csrf_rules(direct_consol
     response = client.get('/admin/chat-clients/direct')
     assert response.status_code == 403
     assert 'text/html' in response.headers['content-type']
-    assert 'Change account' in response.text
+    assert 'Return to dashboard' in response.text
+    assert 'href="/auth/logout"' in response.text
     assert response.headers['x-rokorag-console-error'] == 'true'
     auth.authenticate.return_value = Principal('test', 'test', None, frozenset({'rokorag-pipeline-admin'}), 'https://identity.test', '12345678-1234-1234-1234-123456789abc')
     auth.csrf_is_valid.return_value = False

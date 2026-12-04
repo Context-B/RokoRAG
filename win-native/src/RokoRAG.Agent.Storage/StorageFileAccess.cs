@@ -36,6 +36,24 @@ public sealed partial class StorageFileAccess(IStorageSourceManager manager)
         return hash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase) && Active(sourceId).Revision == source.Revision;
     }
 
+    /// <summary>Probe read access without loading content or impersonating a chat identity.</summary>
+    public bool CanReadAsService(Guid sourceId, string relative)
+    {
+        try
+        {
+            StorageSource source = Active(sourceId);
+            using LockedPath file = LockedPath.Open(source.ConfiguredPath, relative, false);
+            if (file.IsDirectory) return false;
+            // GENERIC_READ requests actual file data rights. Share read/write/delete so an ordinary
+            // concurrent reader or writer does not lose access while the diagnostic probes the file.
+            using SafeFileHandle handle = LockedPath.OpenHandle(file.Path, 0x80000000, 7);
+            file.Verify(handle);
+            return Active(sourceId).Revision == source.Revision;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
+        { return false; }
+    }
+
     public static int CompareScanPaths(string left, string right)
     {
         string[] a = left.Split('/'), b = right.Split('/');

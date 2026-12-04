@@ -1,7 +1,11 @@
+"""Validate Native chat credentials and authorize candidate files through gRPC.
+
+ChatAuthorization supplies the validation and batch-read interface used by
+retrieval. Its document-browser subclass uses the same Native file checks.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
-"""Native token validation and protobuf file authorization."""
 import logging
 import os
 from uuid import UUID
@@ -19,8 +23,6 @@ class ChatAuthenticationError(Exception):
 
 class ChatAuthorization:
     def __init__(self, client=None, authorization_stub=None, provider='openai'):
-        from shared.chat_providers import provider_path
-        self.provider_path = provider_path(provider)
         self.client = client or NativeStorageService()
         self.authorization_stub = authorization_stub
         self.provider = provider
@@ -31,6 +33,7 @@ class ChatAuthorization:
         self.allow_all_documents = False
 
     def validate(self, token):
+        from shared.chat_providers import provider_path
         self.validated = False
         if self.provider == 'direct':
             from shared.direct_mcp import active_configuration
@@ -41,7 +44,7 @@ class ChatAuthorization:
         if not isinstance(token, str) or not token or len(token) > 16384 or any(c.isspace() for c in token):
             raise ChatAuthenticationError()
         body = {'token': token}
-        result = self.client.request('POST', '/chat' + self.provider_path + '/validate', body)
+        result = self.client.request('POST', '/chat' + provider_path(self.provider) + '/validate', body)
         if not isinstance(result, dict) or result != {'active': True}:
             raise ChatAuthenticationError()
         self.validated = True

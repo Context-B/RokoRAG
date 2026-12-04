@@ -9,6 +9,7 @@ pages, and delegates database, identity, storage and indexing operations.
 from __future__ import annotations
 
 import os
+import logging
 import asyncio
 import psycopg
 from shared.audit_context import AuditContext
@@ -72,6 +73,7 @@ from console.services.watched_folder_service import (
 
 
 from console.model_sources import router as model_sources_router
+from console import index_diagnostics
 from console.chat_clients import router as chat_clients_router
 
 app = FastAPI(title="RokoRAG Console")
@@ -87,6 +89,7 @@ app.include_router(model_sources_router)
 from console.local_claude import router as local_claude_router
 app.include_router(local_claude_router)
 app.include_router(chat_clients_router)
+app.include_router(index_diagnostics.router)
 from console.direct_mcp import router as direct_mcp_router
 app.include_router(direct_mcp_router)
 from console.ingress import router as ingress_router
@@ -626,7 +629,7 @@ async def storage_request_identity(request: Request, call_next: Any) -> Any:
         console_storage_headers.reset(token)
 
 
-from shared.permissions import console_access_allowed
+from shared.permissions import console_access_allowed, console_route_roles
 from console.services.oidc_auth_service import OidcUnavailableError
 
 
@@ -635,6 +638,10 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
     request.state.principal = None
     request.state.csrf_token = ""
     path = request.url.path
+    # Browsers fetch this automatically during login. Starting another OIDC transaction
+    # for the icon can replace the pending login cookie and save the icon as its destination.
+    if path == "/favicon.ico" and request.method in {"GET", "HEAD"}:
+        return PlainTextResponse(status_code=204)
     if path.startswith('/internal/tool-auth/'):
         return await asyncio.to_thread(authorize_tool, request, path.rsplit('/', 1)[-1])
     if path == '/internal/backups-auth':
@@ -666,15 +673,21 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
     except OidcAuthError:
         principal = None
     if principal is None:
-        return_to = path if request.method == "GET" else "/"
+        # A retired Console page is not a login destination. Existing protected pages
+        # retain their destination and undergo the normal role check after sign-in.
+        return_to = path if request.method == "GET" and console_route_roles("GET", path) is not None else "/"
+        logging.getLogger("uvicorn.error").info("Console sign-in requested path=%r destination=%r", path, return_to)
         if request.headers.get('hx-request') == 'true':
             return PlainTextResponse('', headers={'HX-Redirect': f'/auth/login?return_to={return_to}', 'Cache-Control': 'no-store'})
         return RedirectResponse(f"/auth/login?return_to={return_to}", status_code=303)
     if not console_access_allowed(principal, request.method, path) and path != '/auth/logout':
+        roles = console_route_roles(request.method, path)
+        logging.getLogger("uvicorn.error").warning("Console access denied method=%s path=%r required_roles=%s",
+                                                   request.method, path, roles if roles is not None else "unmapped")
         await record_audit(AuditContext.from_principal(principal), 'access.denied', 'denied', 'ROLE_REQUIRED', required=False)
         return templates.TemplateResponse(request=request, name='auth/access_error.html', status_code=403,
             context=dict(title='Permission required', error='This account does not have the role required for this operation. Ask your Identity administrator for access.',
-                         action_url='/auth/logout', action_label='Change account'),
+                         action_url='/', action_label='Return to dashboard', offer_sign_out=True),
             headers={'Cache-Control': 'no-store', 'X-RokoRAG-Console-Error': 'true'})
 
     request.state.principal = principal
@@ -771,7 +784,11 @@ async def login_callback(request: Request) -> Any:
         )
 
     await record_audit(AuditContext.from_principal(result.principal), "session.login", "succeeded", "COMPLETED", required=False)
-    response = RedirectResponse(result.return_to, status_code=303)
+    requested = urlparse(result.return_to).path
+    destination = result.return_to if console_route_roles("GET", requested) is not None else "/"
+    logging.getLogger("uvicorn.error").info("Console login verified requested=%r destination=%r",
+                                            requested, urlparse(destination).path)
+    response = RedirectResponse(destination, status_code=303)
     secure = console_public_url().startswith("https://")
     response.set_cookie(
         "rokorag_console_session",
@@ -1019,8 +1036,9 @@ async def save_docling_enrichments_config(request: Request) -> HTMLResponse:
     return docling_enrichments_response(request, message='Enrichment settings saved. New parsing uses these choices.')
 
 
-@app.get("/admin/index-checker", response_class=HTMLResponse)
+@app.get("/admin/index-diagnostics/files", response_class=HTMLResponse)
 def index_checker(request: Request, q: str = "", page: int = 1) -> HTMLResponse:
+    """Render filename or path matches, retaining the entered query across result pages."""
     result = None
     error = ""
     if "q" in request.query_params:

@@ -17,20 +17,24 @@ def has_role(principal, role: str) -> bool:
     return principal is not None and role in principal.roles
 
 
-def console_access_allowed(principal, method: str, path: str) -> bool:
-    if principal is None:
-        return False
+def console_route_roles(method: str, path: str) -> tuple[str, ...] | None:
+    """Return any-of required roles, an empty tuple for signed-in access, or None for unmapped routes."""
     if path == '/admin/first-index' and method in ('GET', 'POST'):
-        return has_role(principal, PIPELINE_ADMIN_ROLE) or has_role(principal, INDEXING_ADMIN_ROLE)
+        return PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE
     if (method, path) in {('GET', '/'), ('GET', '/auth/logout'), ('POST', '/auth/logout'),
                          ('GET', '/services/signoz'), ('GET', '/admin/native-agent'),
                          ('POST', '/admin/native-agent/test')}:
-        return True
+        return ()
     for roots, role in (
         (('/admin/ai', '/admin/chat-clients', '/admin/https', '/services/backups', '/services/bifrost',
           '/services/litellm'), PIPELINE_ADMIN_ROLE),
-        (('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-checker'), INDEXING_ADMIN_ROLE),
+        (('/admin/folders', '/admin/storage-sources', '/admin/indexing', '/admin/index-diagnostics'), INDEXING_ADMIN_ROLE),
     ):
         if any(path == root or path.startswith(root + '/') for root in roots):
-            return has_role(principal, role)
-    return False
+            return (role,)
+    return None
+
+def console_access_allowed(principal, method: str, path: str) -> bool:
+    """Decide admission from the same route requirements reported on access denial."""
+    roles = console_route_roles(method, path)
+    return principal is not None and roles is not None and (not roles or any(has_role(principal, role) for role in roles))

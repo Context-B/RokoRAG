@@ -17,7 +17,7 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
     public sealed record Command(string Operation, string Origin = "", string Session = "", string Code = "", string State = "", string Document = "");
     public sealed record Session(Guid Controller, string Origin, EnterpriseChatSettings Settings,
         DateTimeOffset Expires, string State, string Verifier, string Approval, string Sid = "",
-        string Access = "", string Refresh = "", DateTimeOffset TokenExpires = default, bool Approved = false, string Document = "", string Provider = "");
+        string Access = "", string Refresh = "", DateTimeOffset TokenExpires = default, bool Approved = false, string Document = "", string Provider = "", bool Diagnostics = false);
     private readonly SemaphoreSlim gate = new(1);
     private readonly Dictionary<string, Session> sessions = new();
     private bool loaded;
@@ -36,6 +36,7 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
     private static string Base64(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     private async Task<ChatRuntime> ActiveRuntime(CancellationToken ct, string? origin = null, string provider = "")
     {
+        if (provider == "diagnostics-direct") return direct ?? throw new InvalidOperationException("Direct identity unavailable.");
         if (provider == "direct" && (direct is null || direct.PublicOrigin != origin))
             throw new InvalidOperationException("Direct browser origin changed.");
         if (direct is not null && origin is not null && direct.PublicOrigin == origin)
@@ -65,6 +66,9 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
         try { File.WriteAllBytes(Store + ".tmp", Protector.Protect(bytes)); File.Move(Store + ".tmp", Store, true); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
+    // Diagnostics authenticates on the Console origin, independently of citation links.
+    private static string Callback(Session session) => session.Origin + (session.Diagnostics
+        ? "/admin/index-diagnostics/callback" : "/documents/callback");
     private async Task<Session> Refresh(Session session, CancellationToken ct, string? code = null)
     {
         var settings = session.Settings;
@@ -78,7 +82,7 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
             ["scope"] = "api://" + settings.ClientId + "/rokorag.search offline_access",
             ["grant_type"] = code is null ? "refresh_token" : "authorization_code" };
         if (code is null) fields["refresh_token"] = session.Refresh;
-        else { fields["code"] = code; fields["code_verifier"] = session.Verifier; fields["redirect_uri"] = session.Origin + "/documents/callback"; }
+        else { fields["code"] = code; fields["code_verifier"] = session.Verifier; fields["redirect_uri"] = Callback(session); }
         using var response = await http.PostAsync($"https://login.microsoftonline.com/{settings.TenantId}/oauth2/v2.0/token", new FormUrlEncodedContent(fields), ct);
         if (!response.IsSuccessStatusCode) throw new UnauthorizedAccessException();
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -126,22 +130,24 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
             if (request.Operation == "logout") { if (sessions.TryGetValue(Hash(request.Session), out var old) && old.Controller == controller) sessions.Remove(Hash(request.Session)); Save(); return new { loggedOut = true }; }
             var requestedSession = request.Operation == "approve" ? sessions.Values.FirstOrDefault(s => s.Controller == controller && s.Approval == request.Code) :
                 sessions.GetValueOrDefault(Hash(request.Session));
-            string? requestedOrigin = request.Operation == "begin" ? request.Origin : requestedSession?.Origin;
+            string? requestedOrigin = request.Operation is "begin" or "beginDiagnostics" ? request.Origin : requestedSession?.Origin;
             var active = await ActiveRuntime(ct, requestedOrigin, requestedSession?.Provider ?? "");
             var settings = await active.BrowserSettings(ct);
-            if (request.Operation == "begin")
+            if (request.Operation == "beginDiagnostics" && settings.Mode != "entra")
+                throw new InvalidOperationException("Organizational document identity unavailable.");
+            if (request.Operation is "begin" or "beginDiagnostics")
             {
-                if (!Guid.TryParse(request.Document, out _) || !Uri.TryCreate(request.Origin, UriKind.Absolute, out var origin) || origin.Scheme != "https" ||
+                if ((request.Operation == "begin" && !Guid.TryParse(request.Document, out _)) || !Uri.TryCreate(request.Origin, UriKind.Absolute, out var origin) || origin.Scheme != "https" ||
                     origin.UserInfo.Length != 0 || origin.GetLeftPart(UriPartial.Authority) != request.Origin || settings.Mode is not ("entra" or "native_single_user")) throw new ArgumentException();
                 if (sessions.Count >= 128) throw new InvalidOperationException("Browser session limit reached.");
                 string token = Random(), state = Random(), verifier = Base64(RandomNumberGenerator.GetBytes(32));
                 var session = new Session(controller, request.Origin, settings, DateTimeOffset.UtcNow.AddMinutes(5),
-                    Hash(state), verifier, Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), Document: request.Document,
-                    Provider: ReferenceEquals(active, direct) ? "direct" : "");
+                    Hash(state), verifier, Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), Document: request.Document, Diagnostics: request.Operation == "beginDiagnostics",
+                    Provider: ReferenceEquals(active, direct) ? (request.Operation == "beginDiagnostics" ? "diagnostics-direct" : "direct") : "");
                 sessions[Hash(token)] = session; Save();
                 string? redirect = settings.Mode == "entra" ? $"https://login.microsoftonline.com/{settings.TenantId}/oauth2/v2.0/authorize?" +
                     string.Join("&", new Dictionary<string, string> { ["client_id"] = settings.ClientId, ["response_type"] = "code",
-                        ["redirect_uri"] = request.Origin + "/documents/callback", ["scope"] = "api://" + settings.ClientId + "/rokorag.search offline_access",
+                        ["redirect_uri"] = Callback(session), ["scope"] = "api://" + settings.ClientId + "/rokorag.search offline_access",
                         ["state"] = state, ["code_challenge"] = Base64(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))), ["code_challenge_method"] = "S256" }
                         .Select(x => Uri.EscapeDataString(x.Key) + "=" + Uri.EscapeDataString(x.Value))) : null;
                 return new { session = token, approval = settings.Mode == "native_single_user" ? session.Approval : null, redirect };
@@ -163,6 +169,13 @@ public sealed class DocumentBrowserSessions(string directory, ChatRuntime runtim
                 var refreshed = await Refresh(current, ct, request.Code);
                 sessions[hash] = refreshed; Save();
                 return new { approved = true, document = current.Document };
+            }
+            if (request.Operation == "validateDiagnostics")
+            {
+                if (!current.Approved || !current.Diagnostics || current.Settings.Mode != "entra") throw new UnauthorizedAccessException();
+                var refreshed = await Refresh(current, ct);
+                if (refreshed != current) { sessions[hash] = refreshed; Save(); }
+                return new { active = true };
             }
             if (request.Operation == "poll") return new { approved = current.Approved, approval = current.Approval, document = current.Document };
             throw new ArgumentException();

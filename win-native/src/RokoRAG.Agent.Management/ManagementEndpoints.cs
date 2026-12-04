@@ -71,6 +71,7 @@ public static class ManagementEndpoints
             return await next(context);
         });
         MapStorageRoutes(controller);
+        controller.MapPost("/documents/diagnostic-access", CheckDiagnosticAccess);
         controller.MapGet("/{sourceId:guid}/backup-package", async (Guid sourceId, string path,
             string directoryKey, string name, long size, string sha256, string retention, int keep, double reserveGiB,
             double reservePercent, bool rollover, [Microsoft.AspNetCore.Mvc.FromServices] StorageFileAccess access, CancellationToken cancellation) =>
@@ -197,6 +198,34 @@ public static class ManagementEndpoints
             });
         }));
         return endpoints;
+    }
+
+    public sealed record DiagnosticFile(Guid SourceId, string Path);
+    public sealed record DiagnosticBatch(DiagnosticFile[] Files);
+
+    // Only the paired application calls this endpoint, after checking the indexing-admin session.
+    // Opening each source-scoped handle enforces the running service account's Windows file rights.
+    private static IResult CheckDiagnosticAccess(DiagnosticBatch batch, HttpContext context,
+        [Microsoft.AspNetCore.Mvc.FromServices] IStorageSourceManager manager,
+        [Microsoft.AspNetCore.Mvc.FromServices] StorageFileAccess files,
+        [Microsoft.AspNetCore.Mvc.FromServices] NativeTrustAuthority trust, CancellationToken ct)
+    {
+        var peer = context.Items[typeof(NativeTrustAuthority.Peer)] as NativeTrustAuthority.Peer;
+        if (!context.Request.IsHttps || peer is null || !trust.IsActive(peer.ControllerId)) return Results.Unauthorized();
+        if (!manager.IsHydrated) return Results.StatusCode(503);
+        // A search retrieves at most 1,000 candidate documents per authorization pass.
+        if (batch.Files is null || batch.Files.Length > 1000) return Results.BadRequest();
+        var decisions = new bool[batch.Files.Length];
+        for (int i = 0; i < batch.Files.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = batch.Files[i];
+            if (file is null || string.IsNullOrWhiteSpace(file.Path)) return Results.BadRequest();
+            try { decisions[i] = files.CanReadAsService(file.SourceId, file.Path); }
+            catch (ArgumentException) { return Results.BadRequest(); }
+        }
+        if (!manager.IsHydrated || !trust.IsActive(peer.ControllerId)) return Results.StatusCode(503);
+        return Results.Ok(new { decisions });
     }
 
     private static void MapStorageRoutes(RouteGroupBuilder storage)

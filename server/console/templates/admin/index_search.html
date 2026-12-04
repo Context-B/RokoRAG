@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="index-diagnostics" hx-history="false" class="space-y-6">
+  {% set active_tab = "search" %}
+  {% include "admin/partials/index_diagnostics_nav.html" %}
+  <h2 class="text-3xl font-semibold">Search indexed content</h2>
+  <form method="post" action="/admin/index-diagnostics" hx-post="/admin/index-diagnostics" hx-select="#index-diagnostics" hx-target="#index-diagnostics" hx-swap="outerHTML" class="space-y-3">
+    <label for="content-query">Search query</label>
+    <input id="content-query" name="query" value="{{ query|default('') }}" required maxlength="4000" class="w-full rounded-md border border-slate-300 px-3 py-2">
+    <button class="rounded-md bg-blue-700 px-4 py-2 text-white">Search</button>
+  </form>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if login_required %}
+    <p>Sign in for document access, then run your search.</p>
+    <button hx-post="/admin/index-diagnostics/login" hx-include="#content-query" hx-select="#index-diagnostics" hx-target="#index-diagnostics" hx-swap="outerHTML" class="rounded-md border px-4 py-2">Sign in for document access</button>
+  {% endif %}
+  {% if results is defined %}
+    {% for row in results %}
+      <article class="rounded-lg border border-slate-200 bg-white p-5">
+        <h3 class="font-semibold">{{ row.source.name }}</h3>
+        <p class="break-all text-sm text-slate-600">{{ row.source.path }}</p>
+        <p class="mt-3 whitespace-pre-wrap">{{ row.text }}</p>
+      </article>
+    {% else %}<p>No matching passages in documents you can access.</p>{% endfor %}
+  {% endif %}
+</section>
+{% endblock %}

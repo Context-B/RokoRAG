@@ -42,6 +42,15 @@ class SwarmTests(unittest.TestCase):
         model_patch.start()
         self.addCleanup(model_patch.stop)
 
+    def test_diagnostic_identity_is_configured_before_chat(self):
+        """GIVEN a Personal installation WHEN rendered without chat THEN search receives its explicit identity mode."""
+        config = configuration()
+        config['settings']['MCP_ENABLED'] = 'false'
+        stack, _, _ = swarm.render(config)
+        env = stack['services']['rokorag']['environment']
+        self.assertEqual(env['MCP_ENABLED'], 'false')
+        self.assertEqual(env['MCP_IDENTITY_MODE'], 'native_single_user')
+
     def test_upgrade_reuses_original_gateway_secret_and_canonical_service(self):
         """GIVEN legacy settings and saved Docker secret metadata.
         WHEN the installer loads and renders the upgraded stack.

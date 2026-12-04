@@ -521,7 +521,7 @@ def render(config: dict, *, defer_native_credentials: bool = False, release_root
             env['ROKORAG_PARSING_WORKERS'] = str(parsing_workers)
         if name in {'console', 'rokorag', 'mcp-tunnel-manager', 'native-configuration-worker'}:
             env['MCP_ENABLED'] = config['settings'].get('MCP_ENABLED', 'false')
-        if name == 'console':
+        if name in {'console', 'rokorag'}:
             env['MCP_IDENTITY_MODE'] = config['settings']['MCP_IDENTITY_MODE']
         if name in {'native-configuration-worker', 'mcp', 'mcp-claude', 'mcp-direct', 'rokorag', 'console'} and config['settings'].get('MCP_ENABLED') == 'true':
             env['ROKORAG_CLAUDE_RUNTIME_FILE'] = '/run/rokorag-chat/claude.json'

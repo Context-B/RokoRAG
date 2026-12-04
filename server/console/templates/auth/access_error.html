@@ -1,9 +1,10 @@
 {% extends 'base.html' %}
 {% block content %}
 <section class="mx-auto max-w-xl rounded border bg-white p-6 space-y-4">
-  <a href="/" class="underline">Console home</a>
+  {% if not offer_sign_out %}<a href="/" class="underline">Console home</a>{% endif %}
   <h1 class="text-xl font-semibold">{{ title }}</h1>
   <p role="alert">{{ error }}</p>
   <a href="{{ action_url }}" class="rounded border p-2 inline-block">{{ action_label }}</a>
+  {% if offer_sign_out %}<a href="/auth/logout" class="ml-3 underline">Sign out</a>{% endif %}
 </section>
 {% endblock %}

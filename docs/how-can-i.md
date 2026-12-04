@@ -503,6 +503,20 @@ you expect appears in **RokoRAG > Audit**.
 **If something goes wrong,** after `AUDIT_OUTCOME_UNCONFIRMED` check whether the
 change happened before retrying.
 
+### How can I check what a search finds or whether a file was indexed?
+
+On the Console dashboard, open **Index diagnostics** as an indexing administrator.
+
+- **Search indexed content** accepts a query and shows matching passages with
+  their source filenames and paths. In Single Windows user mode, your Console
+  login authorizes the search. Native shows passages only from files its Windows
+  service account can read. You can use this before setting up a chat client.
+  For organizational sign-in, select **Sign in for document access** if prompted.
+  Register the Console HTTPS origin followed by `/admin/index-diagnostics/callback`
+  as a Web redirect URI on the Entra application used for document access.
+- **Index checker** accepts a filename or full source path and shows the file's
+  indexing details. Use it when you already know which file you are looking for.
+
 ### How can I find out why search is slow or missing results?
 
 <!-- assistant: task id goal.search-indexes. Also asked as: "database search indexes"; "index build failed"; "HNSW"; "exact k-NN". Indexes still building are normal. If the exact search override is turned on, remind the user to turn it off afterwards. -->
