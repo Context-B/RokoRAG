@@ -15,7 +15,7 @@
   <body class="bg-slate-100 text-slate-900">
     <div class="min-h-screen">
       {% if request is defined and request.state.principal %}
-      <nav aria-label="Application navigation" class="flex flex-wrap gap-4 px-6 py-3 bg-white border-b">
+      <nav aria-label="Application navigation" style="position:sticky;top:var(--gateway-header-height, 0px);z-index:10" class="flex flex-wrap gap-4 px-6 py-3 bg-white border-b">
         <a href="/">Dashboard</a>
         {% if request.state.principal.is_indexing_administrator %}
         <a href="/admin/folders">Folders</a><a href="/admin/indexing">Indexing</a>
@@ -33,6 +33,16 @@
       </main>
     </div>
     <script>
+      // The gateway inserts its own sticky header above the Console on proxied pages.
+      (() => {
+        const header = document.querySelector('body > nav[aria-label="RokoRAG Console navigation"]');
+        if (!header) return;
+        const updateOffset = () => document.body.style.setProperty(
+          '--gateway-header-height', header.getBoundingClientRect().height + 'px'
+        );
+        updateOffset();
+        new ResizeObserver(updateOffset).observe(header, {box: 'border-box'});
+      })();
       document.body.addEventListener('htmx:configRequest', (event) => {
         const token = document.querySelector('meta[name="csrf-token"]')?.content;
         if (token) event.detail.headers['X-CSRF-Token'] = token;
