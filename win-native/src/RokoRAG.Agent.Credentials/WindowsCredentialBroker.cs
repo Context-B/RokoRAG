@@ -9,8 +9,32 @@ using System.Security.Cryptography;
 namespace RokoRAG.Agent.Credentials;
 
 [SupportedOSPlatform("windows")]
-public sealed class WindowsCredentialBroker : IWritableCredentialBroker
+public sealed class WindowsCredentialBroker(Guid? instance = null) : IWritableCredentialBroker
 {
+    private string? Owner => instance is Guid id ? $"RokoRAG Native {id:D}" : null;
+
+    // Credential Manager is scoped to the service logon. Never inspect blobs or
+    // remove a pre-existing credential merely because its target uses our prefix.
+    public void RemoveOwnedCredentials()
+    {
+        if (Owner == null) throw new InvalidOperationException("Missing Native instance identity.");
+        if (!CredEnumerateW("RokoRAG/*", 0, out uint count, out IntPtr entries))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 1168) return;
+            throw new Win32Exception(error);
+        }
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var item = Marshal.PtrToStructure<NativeCredential>(Marshal.ReadIntPtr(entries, i * IntPtr.Size));
+                if (item.Type == 1 && item.Comment == Owner && !CredDeleteW(item.TargetName, item.Type, 0))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+        }
+        finally { CredFree(entries); }
+    }
     public sealed record EncryptionKeyInfo(Guid InstallationId, string Purpose, DateTimeOffset LastWritten);
 
     public static EncryptionKeyInfo? DescribeEncryptionKey(string target, long lastWritten)
@@ -57,7 +81,7 @@ public sealed class WindowsCredentialBroker : IWritableCredentialBroker
         {
             NativeCredential credential = new()
             {
-                Type = 1, TargetName = Target(request), UserName = username.Trim(),
+                Type = 1, TargetName = Target(request), Comment = Owner, UserName = username.Trim(),
                 CredentialBlobSize = (uint)bytes.Length,
                 CredentialBlob = handle.AddrOfPinnedObject(), Persist = 2
             };
@@ -118,6 +142,8 @@ public sealed class WindowsCredentialBroker : IWritableCredentialBroker
     private static extern bool CredWriteW(ref NativeCredential credential, uint flags);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredReadW(string target, uint type, uint flags, out IntPtr credential);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredDeleteW(string target, uint type, uint flags);
     [DllImport("advapi32.dll")] private static extern void CredFree(IntPtr buffer);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredEnumerateW(string filter, uint flags, out uint count, out IntPtr credentials);

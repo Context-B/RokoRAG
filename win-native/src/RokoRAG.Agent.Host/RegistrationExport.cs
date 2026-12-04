@@ -72,6 +72,8 @@ public static class RegistrationExport
         {
             switch (arguments[index])
             {
+                case "--remove-installation-secrets":
+                    operation = "remove-installation-secrets"; break;
                 case "--trust-status":
                     operation = "status"; break;
                 case "--audit-status":

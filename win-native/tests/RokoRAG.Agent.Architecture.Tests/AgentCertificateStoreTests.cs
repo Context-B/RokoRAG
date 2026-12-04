@@ -18,6 +18,18 @@ public sealed class AgentCertificateStoreTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "rokorag-identity-test-" + Guid.NewGuid().ToString("N"));
 
+    [Fact]
+    public void Uninstall_deletes_the_runtime_key_and_can_be_retried()
+    {
+        var store = new AgentCertificateStore(directory);
+        using (store.LoadOrCreate()) { }
+        string name = store.KeyName;
+        Assert.True(CngKey.Exists(name, CngProvider.MicrosoftSoftwareKeyStorageProvider));
+        AgentCertificateStore.RemoveStoredKeys(store.IdentityDirectory);
+        AgentCertificateStore.RemoveStoredKeys(store.IdentityDirectory);
+        Assert.False(CngKey.Exists(name, CngProvider.MicrosoftSoftwareKeyStorageProvider));
+    }
+
     // Move the identity directory after creation and compare the loaded key name and
     // certificate bytes against the original.
     [Fact]

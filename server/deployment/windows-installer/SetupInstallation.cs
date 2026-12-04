@@ -62,8 +62,14 @@ internal static class SetupInstallation
         Installation.EnsurePrivateState(Root);
         var template = JsonNode.Parse(File.ReadAllText(Path.Combine(Source, "deployment", "swarm", "development.json")))!.AsObject();
         var target = OpenStatePath();
-        if (Directory.Exists(target))
-            throw new InvalidOperationException("A separate RokoRAG deployment is using this installation name. Its state is preserved. Use that deployment’s original launcher.");
+        foreach (string name in new[] { "storage.vhdx", "swap.vhdx" })
+        {
+            string path = Path.Combine(storage, Name, name);
+            DeploymentUninstall.CheckPath(path);
+            if (File.Exists(path) || Directory.Exists(path))
+                throw new IOException($"Existing deployment disk at {path}. Review its ownership before starting a new installation.");
+        }
+        DeploymentUninstall.ClearInactiveState(target);
         resources.ApplySettings(template["settings"]!.AsObject());
         DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus);
     }
@@ -436,9 +442,37 @@ internal static class SetupInstallation
 
     internal static void Trust(X509Certificate2 certificate)
     {
+        if (IsTrusted(certificate)) return;
+        // Each marker identifies a certificate this installation added, including
+        // previous certificates after rotation. Never remove pre-existing trust.
+        string markers = Path.Combine(Root, "added-trust");
+        Directory.CreateDirectory(markers);
+        Installation.Write(Path.Combine(markers, certificate.Thumbprint), "");
         using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
         store.Open(OpenFlags.ReadWrite);
         store.Add(certificate);
         if (!IsTrusted(certificate)) throw new InvalidOperationException("Windows did not trust the certificate. Review local policy or try again.");
+    }
+
+    internal static void RemoveAddedTrust()
+    {
+        string markers = Path.Combine(Root, "added-trust");
+        DeploymentUninstall.CheckPath(markers);
+        if (!Directory.Exists(markers)) return;
+        using var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadWrite);
+        foreach (string marker in Directory.GetFiles(markers))
+        {
+            DeploymentUninstall.CheckPath(marker);
+            string thumbprint = Path.GetFileName(marker);
+            if (thumbprint.Length != 40 || !thumbprint.All(Uri.IsHexDigit))
+                throw new IOException($"Invalid certificate ownership record: {marker}");
+            foreach (var certificate in store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, false))
+                store.Remove(certificate);
+            if (store.Certificates.Find(X509FindType.FindByThumbprint, thumbprint, false).Count != 0)
+                throw new IOException($"Could not remove CurrentUser root certificate {thumbprint}.");
+            File.Delete(marker);
+        }
+        Directory.Delete(markers);
     }
 }

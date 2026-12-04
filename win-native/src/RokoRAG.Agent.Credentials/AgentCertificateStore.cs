@@ -35,6 +35,29 @@ public sealed class AgentCertificateStore(string dataDirectory, bool encryption 
     }
     public string PublicCertificatePath => Path.Combine(IdentityDirectory, "agent-certificate.pem");
 
+    // Run inside the service so the software provider opens the runtime user's
+    // key store. Verify the public certificate before deleting a named key.
+    public static void RemoveStoredKeys(string directory)
+    {
+        RejectLink(directory);
+        var store = new AgentCertificateStore(Path.GetDirectoryName(directory)!);
+        if (File.Exists(Path.Combine(directory, "agent-certificate.pem")) &&
+            string.Equals(directory, store.IdentityDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            RejectLink(store.PublicCertificatePath);
+            string name = store.KeyName;
+            if (CngKey.Exists(name, CngProvider.MicrosoftSoftwareKeyStorageProvider))
+            {
+                using var key = OpenExistingKey(name);
+                using var rsa = new RSACng(key);
+                using var certificate = X509CertificateLoader.LoadCertificateFromFile(store.PublicCertificatePath);
+                using var verified = certificate.CopyWithPrivateKey(rsa);
+                key.Delete();
+            }
+        }
+        foreach (string child in Directory.GetDirectories(directory)) RemoveStoredKeys(child);
+    }
+
     // Held by the host throughout its lifetime and by offline certificate maintenance.
     public FileStream AcquireRuntimeLease()
     {

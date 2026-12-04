@@ -13,6 +13,11 @@ var commands = new Commands(name);
 var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
 try
 {
+    if (args is ["--setup-pages"])
+    {
+        SetupPageAcceptance.Run(directory.FullName, new IOException("Fixture service did not become ready."));
+        return;
+    }
     if (args is ["--uninstall"])
     {
         UninstallAcceptance.Run(directory.FullName);

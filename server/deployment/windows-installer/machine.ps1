@@ -70,7 +70,7 @@ function Install-NativeForSetup($Request) {
         $secret = ConvertTo-SecureString ([string]$Request.password) -AsPlainText -Force
         try {
             $account = Read-RuntimeAccountName $Request.account
-            $runtime = Initialize-RuntimeAccount $account -Credential ([PSCredential]::new($account, $secret)) -NonInteractive -CreateLocal:($Request.createLocal -eq $true)
+            $runtime = Initialize-RuntimeAccount $account -Credential ([PSCredential]::new($account, $secret)) -NonInteractive -TrackInstallerOwnership -CreateLocal:($Request.createLocal -eq $true)
             if ((Install-RuntimeNativeService $runtime $native $trusted -LocalOnly) -eq $false) {
                 throw 'Native audit readiness requires administrator attention.'
             }

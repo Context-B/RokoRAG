@@ -18,6 +18,9 @@ public static class RokoRuntimeSecurity {
     }
     [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attr, uint access, out IntPtr policy);
     [DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, LsaString[] rights, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaEnumerateAccountRights(IntPtr policy, byte[] sid, out IntPtr list, out uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, byte all, LsaString[] rights, uint count);
+    [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr buffer);
     [DllImport("advapi32.dll")] static extern uint LsaNtStatusToWinError(uint status);
     [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
     public static void Validate(string user, string domain, SecureString password) {
@@ -36,6 +39,30 @@ public static class RokoRuntimeSecurity {
         return path.ToString();
     }
     public static void GrantRight(byte[] sid, string right) {
+        ChangeRight(sid, right, false);
+    }
+    public static void RemoveRight(byte[] sid, string right) {
+        if (HasRight(sid, right)) ChangeRight(sid, right, true);
+    }
+    public static bool HasRight(byte[] sid, string right) {
+        var attr = new Attributes(); attr.Length = (uint)Marshal.SizeOf(attr);
+        IntPtr policy, list; uint count;
+        uint status = LsaOpenPolicy(IntPtr.Zero, ref attr, 0x800, out policy);
+        if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+        try {
+            status = LsaEnumerateAccountRights(policy, sid, out list, out count);
+            if (status == 0xc0000034) return false; // SID has no policy entry.
+            if (status != 0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
+            try {
+                for (int i = 0; i < count; i++) {
+                    var s = (LsaString)Marshal.PtrToStructure(IntPtr.Add(list, i * Marshal.SizeOf(typeof(LsaString))), typeof(LsaString));
+                    if (String.Equals(Marshal.PtrToStringUni(s.Buffer, s.Length / 2), right, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                return false;
+            } finally { LsaFreeMemory(list); }
+        } finally { LsaClose(policy); }
+    }
+    static void ChangeRight(byte[] sid, string right, bool remove) {
         var attr = new Attributes(); attr.Length = (uint)Marshal.SizeOf(attr);
         IntPtr policy;
         uint status = LsaOpenPolicy(IntPtr.Zero, ref attr, 0x00000810, out policy);
@@ -43,7 +70,8 @@ public static class RokoRuntimeSecurity {
         var value = new LsaString { Buffer=Marshal.StringToHGlobalUni(right),
             Length=(ushort)(right.Length*2), MaximumLength=(ushort)((right.Length+1)*2) };
         try {
-            status=LsaAddAccountRights(policy, sid, new[]{value}, 1);
+            status=remove ? LsaRemoveAccountRights(policy, sid, 0, new[]{value}, 1)
+                          : LsaAddAccountRights(policy, sid, new[]{value}, 1);
             if(status!=0) throw new Win32Exception((int)LsaNtStatusToWinError(status));
         } finally { Marshal.FreeHGlobal(value.Buffer); LsaClose(policy); }
     }

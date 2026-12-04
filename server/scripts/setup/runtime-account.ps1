@@ -44,7 +44,7 @@ function Read-RuntimeAccountName([string]$Account) {
     }
 }
 
-function Initialize-RuntimeAccount([string]$Account, [PSCredential]$Credential, [switch]$NonInteractive, [switch]$CreateLocal) {
+function Initialize-RuntimeAccount([string]$Account, [PSCredential]$Credential, [switch]$NonInteractive, [switch]$CreateLocal, [switch]$TrackInstallerOwnership) {
     Show-RuntimePasswordNotice
     $Account = Read-RuntimeAccountName $Account
     if (-not $Credential -and -not $NonInteractive) {
@@ -60,7 +60,11 @@ function Initialize-RuntimeAccount([string]$Account, [PSCredential]$Credential, 
         } elseif ((Read-Host "Create local runtime account $Account (without administrator membership)? [y/N]") -notmatch '^(?i:y|yes)$') {
             throw 'Runtime account was not created.'
         }
-        New-LocalUser -Name $parts[1] -Password $credential.Password -Description 'RokoRAG runtime account' -ErrorAction Stop | Out-Null
+        $created = New-LocalUser -Name $parts[1] -Password $credential.Password -Description 'RokoRAG runtime account' -ErrorAction Stop
+        if ($TrackInstallerOwnership) {
+            $record = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("SOFTWARE\Context B\RokoRAG\NativeOwnership\$($created.SID.Value)")
+            try { $record.SetValue('CreatedAccount', 1) } finally { $record.Dispose() }
+        }
         Add-LocalGroupMember -Group (Get-LocalGroup -SID 'S-1-5-32-545').Name -Member $parts[1] -ErrorAction Stop
         $sid = ([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier])
     }
@@ -70,13 +74,17 @@ function Initialize-RuntimeAccount([string]$Account, [PSCredential]$Credential, 
     if (-not (Test-Path -LiteralPath $profileKey)) { $null = [RokoRuntimeSecurity]::EnsureProfile($sid.Value,$parts[1]) }
     $profile = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $profileKey -ErrorAction Stop).ProfileImagePath)
     if (-not [IO.Directory]::Exists($profile)) { throw 'Windows did not initialize the runtime profile.' }
-    return @{ Name=$Account; Sid=$sid.Value; Profile=$profile; Credential=$credential }
+    return @{ Name=$Account; Sid=$sid.Value; Profile=$profile; Credential=$credential; TrackInstallerOwnership=$TrackInstallerOwnership.IsPresent }
 }
 
 function Grant-RuntimeLogon($Runtime, [string]$Right) {
     $sid = [Security.Principal.SecurityIdentifier]$Runtime.Sid
     $bytes = New-Object byte[] $sid.BinaryLength
     $sid.GetBinaryForm($bytes,0)
+    if ($Runtime.TrackInstallerOwnership -and ![RokoRuntimeSecurity]::HasRight($bytes,$Right)) {
+        $record = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("SOFTWARE\Context B\RokoRAG\NativeOwnership\$($sid.Value)")
+        try { $record.SetValue($Right, 1) } finally { $record.Dispose() }
+    }
     [RokoRuntimeSecurity]::GrantRight($bytes,$Right)
 }
 

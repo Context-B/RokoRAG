@@ -11,6 +11,7 @@
   <ItemGroup>
     <EmbeddedResource Include="../../scripts/setup/uninstall-native.ps1" LogicalName="NativeUninstall.ps1" />
     <EmbeddedResource Include="NativeConsumers.ps1" LogicalName="NativeConsumers.ps1" />
+    <EmbeddedResource Include="../../scripts/setup/runtime-security.cs" LogicalName="RuntimeSecurity.cs" />
     <PackageReference Include="WixToolset.BootstrapperApplicationApi" Version="6.0.2" />
     <Compile Include="../windows-installer/MaintenanceStop.cs" Link="MaintenanceStop.cs" />
     <Compile Include="../windows-installer/ElevatedLaunch.cs" Link="ElevatedLaunch.cs" />

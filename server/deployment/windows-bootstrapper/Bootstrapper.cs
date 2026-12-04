@@ -215,9 +215,10 @@ internal sealed class Bootstrapper : BootstrapperApplication
             nativeMaintenance = NativeCleanup.Acquire();
             window.SetStatus("Checking Native installations on this PC…", working: true);
             var result = await Task.Run(() => NativeCleanup.Run(NativeCleanup.OrphanController(), Interactive));
-            Finish(result.Code, result.Message);
+            if (result.Code == 0) FinishUserCleanup();
+            Finish(result.Code, result.Message, retryNative: result.Code is not (0 or 3010));
         }
-        catch (Exception error) { Finish(1603, error.Message); }
+        catch (Exception error) { Finish(1603, error.Message, retryNative: true); }
     }
 
     // Burn can request Uninstall while replacing or rolling back an older
@@ -242,6 +243,10 @@ internal sealed class Bootstrapper : BootstrapperApplication
         {
             // Burn invokes the preceding bundle as a related uninstall during
             // an upgrade. Its parent already owns all maintenance decisions.
+            if (explicitUninstall && Interactive && !await Confirm(
+                "Uninstall RokoRAG? This permanently deletes this instance’s administrator accounts, settings, index, containers, and recovery disks. Your original documents and exported backups will be preserved.",
+                "Uninstall RokoRAG"))
+            { Finish(1602); return; }
             if (!Related && action is LaunchAction.Install or LaunchAction.Uninstall or LaunchAction.Repair)
             {
                 if (!command.Passthrough) nativeMaintenance = NativeCleanup.Acquire();
@@ -275,6 +280,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
                                 $"{d.Name} has {d.AvailableFreeSpace / 1e9:N2} GB free and needs {Required(d) / 1e9:N2} GB.")));
                     }
                 }
+                if (explicitUninstall && HasDeploymentFiles()) Directory.CreateDirectory(MaintenanceStop.Root);
                 if (Directory.Exists(MaintenanceStop.Root))
                 {
                     maintenanceLock = MaintenanceStop.UpdateLock();
@@ -310,7 +316,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
                 bool coordinatedInstall = action == LaunchAction.Install && MaintenanceStop.ActiveRelease() != null;
                 if (!coordinatedInstall && MaintenanceStop.Running())
                 {
-                    if (Interactive && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
+                    if (Interactive && !explicitUninstall && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
                     { Finish(1602); return; }
                     engine.Log(LogLevel.Standard, Interactive ? "User confirmed the RokoRAG shutdown." : "Stopping RokoRAG for unattended maintenance.");
                     if (!ownsStop)
@@ -389,10 +395,12 @@ internal sealed class Bootstrapper : BootstrapperApplication
         {
             if (explicitUninstall)
             {
-                var controller = NativeCleanup.SavedController();
+                var controller = NativeCleanup.OrphanController();
+                // A failed purge or MSI removal can be retried after identity.json is gone.
+                if (controller != Guid.Empty) NativeCleanup.RecordController(controller);
                 if (!await CleanDeployment()) { Finish(1602); return; }
                 // Only a successful explicit uninstall may trigger machine cleanup.
-                // Capture the local pairing before optional WSLC data removal.
+                // Capture the local pairing before WSLC data removal.
                 nativeAfterApply = controller;
             }
             else if (Interactive && !window.IsActive && !await Confirm(approval, "Apply changes")) { Finish(1602); return; }
@@ -405,42 +413,31 @@ internal sealed class Bootstrapper : BootstrapperApplication
 
     protected override void OnProgress(ProgressEventArgs args) => Post(() => window.ShowProgress(args.OverallPercentage));
 
+    static bool HasDeploymentFiles() =>
+        Directory.Exists(MaintenanceStop.Root) ||
+        Directory.Exists(Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag")) ||
+        File.Exists(Path.Combine(MaintenanceStop.Vendor, "wsl", "rokorag", "storage.vhdx")) ||
+        File.Exists(Path.Combine(MaintenanceStop.Vendor, "wsl", "rokorag", "swap.vhdx"));
+
     async Task<bool> CleanDeployment()
     {
-        // Consume this authorization before displaying choices. Detection,
+        // Consume this authorization before cleanup. Detection,
         // rollback and a later maintenance run cannot replay the decision.
         explicitUninstall = false;
-        if (!File.Exists(Path.Combine(MaintenanceStop.Root, "deployment.json")) &&
-            !File.Exists(Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag", "storage.txt")) &&
-            !File.Exists(Path.Combine(MaintenanceStop.Root, "active-release.json"))) return true;
+        // The application MSI may have been installed without opening the wizard.
+        // A partially configured wizard can already have saved identity or resume state.
+        if (!HasDeploymentFiles()) return true;
         while (true)
         {
             try
             {
                 string inventory = await Task.Run(() => CleanupHelper("review", ""));
-                var targets = new JavaScriptSerializer().Deserialize<string[]>(inventory)
-                    ?? throw new InvalidDataException("Setup could not read the uninstall review.");
-                bool purge = false;
-                if (Interactive)
-                {
-                    var choice = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    decision = choice;
-                    try
-                    {
-                        window.SetWizardActions("Uninstall RokoRAG and remove its WSLC containers? Local data is kept by default. Original files in watched folders are preserved.",
-                            ("Cancel", () => choice.TrySetResult(false)), ("Uninstall", () => choice.TrySetResult(true)));
-                        window.OfferDataRemoval(targets);
-                        if (!await choice.Task) return false;
-                        purge = window.DeleteLocalData;
-                    }
-                    finally { decision = null; }
-                }
                 window.SetStatus("Removing the RokoRAG deployment…", working: true);
                 // A failed purge may already have removed disks or credentials.
                 // Retain the stop marker instead of restarting a partial deployment.
-                deletingLocalData |= purge;
-                await Task.Run(() => CleanupHelper(purge ? "delete-data" : "containers", inventory));
-                if (purge && ownsStop) { MaintenanceStop.Clear(); ownsStop = false; }
+                deletingLocalData = true;
+                await Task.Run(() => CleanupHelper("delete-data", inventory));
+                if (ownsStop) { MaintenanceStop.Clear(); ownsStop = false; }
                 return true;
             }
             catch (Exception error)
@@ -489,12 +486,12 @@ internal sealed class Bootstrapper : BootstrapperApplication
             if (action == LaunchAction.Uninstall && nativeAfterApply is Guid controller)
             {
                 nativeAfterApply = null;
-                NativeCleanup.RecordController(controller);
                 window.SetStatus("Checking whether this PC still needs Native…", working: true);
                 var cleanup = await Task.Run(() => NativeCleanup.Run(controller, Interactive));
+                if (cleanup.Code == 0) FinishUserCleanup();
                 if (cleanup.Code == 0 && args.Restart != ApplyRestart.None)
                     Finish(3010, cleanup.Message + " Restart Windows to finish uninstalling RokoRAG.");
-                else Finish(cleanup.Code, cleanup.Message);
+                else Finish(cleanup.Code, cleanup.Message, retryNative: cleanup.Code is not (0 or 3010));
                 return;
             }
             if (args.Restart != ApplyRestart.None)
@@ -585,6 +582,38 @@ internal sealed class Bootstrapper : BootstrapperApplication
 
     void ReleaseStartupLock() { startupLock?.Dispose(); startupLock = null; }
 
+    void FinishUserCleanup()
+    {
+        // Retain the machine-wide maintenance mutex until the last user paths
+        // are retired. Windows cannot delete our exclusively opened lock files.
+        ReleaseStartupLock();
+        maintenanceLock?.Dispose();
+        maintenanceLock = null;
+        foreach (string name in new[] { "start.lock", "update.lock" })
+        {
+            string path = Path.Combine(MaintenanceStop.Root, name);
+            if (File.Exists(path))
+            {
+                using var lease = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete);
+                if (lease.Length != 0) throw new IOException($"Unexpected contents in {path}.");
+                File.Delete(path);
+            }
+        }
+        foreach (string path in new[] { MaintenanceStop.Root, Path.Combine(MaintenanceStop.Vendor, "Programs"), MaintenanceStop.Vendor })
+            if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
+        const string product = @"Software\Context B\RokoRAG";
+        using (var diagnostics = Registry.CurrentUser.OpenSubKey(product + @"\Diagnostics", true))
+            diagnostics?.DeleteValue("LastBundleLaunch", false);
+        using (var media = Registry.CurrentUser.OpenSubKey(product + @"\ImageMedia", true))
+            if (media != null)
+                foreach (string name in media.GetValueNames().Where(n => Version.TryParse(n, out _))) media.DeleteValue(name);
+        foreach (string path in new[] { product + @"\Diagnostics", product + @"\ImageMedia", product, @"Software\Context B" })
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(path);
+            if (key != null && key.SubKeyCount == 0 && key.ValueCount == 0) Registry.CurrentUser.DeleteSubKey(path, false);
+        }
+    }
+
     void ReleaseMaintenanceLock()
     {
         ReleaseStartupLock();
@@ -595,7 +624,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
         nativeMaintenance = null;
     }
 
-    void Finish(int code, string? message = null)
+    void Finish(int code, string? message = null, bool retryNative = false)
     {
         try { Restore(); }
         catch (Exception error)
@@ -612,7 +641,15 @@ internal sealed class Bootstrapper : BootstrapperApplication
             if (Interactive)
             {
                 showingResult = true;
-                if (result is 1223 or 1602)
+                if (retryNative)
+                {
+                    window.SetWizardActions(message, ("Close", Quit), ("Retry", () =>
+                    {
+                        showingResult = false;
+                        RemoveOrphanNative();
+                    }));
+                }
+                else if (result is 1223 or 1602)
                 {
                     window.SetWizardActions(message, ("Cancel", Quit), ("Retry", () =>
                     {
@@ -656,8 +693,6 @@ internal sealed class MaintenanceWindow : Form
     readonly LinkLabel console = new() { AutoSize = true, TabStop = true, Visible = false };
     readonly Label status = new() { AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 12, 0, 16) };
     readonly ProgressBar progress = new() { Dock = DockStyle.Top, Height = 10, Visible = false };
-    readonly CheckBox deleteData = new() { Text = "Also delete local RokoRAG data", AutoSize = true, Visible = false };
-    readonly Label deleteTargets = new() { AutoSize = true, Dock = DockStyle.Top, Visible = false };
     internal readonly FlowLayoutPanel Actions = new() { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
     readonly FlowLayoutPanel leftActions = new() { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Left };
     internal bool IsActive => ActiveForm == this;
@@ -688,9 +723,6 @@ internal sealed class MaintenanceWindow : Form
         content.Controls.Add(status, 0, 1);
         content.Controls.Add(console, 0, 2);
         content.Controls.Add(progress, 0, 3);
-        content.Controls.Add(deleteData, 0, 4);
-        content.Controls.Add(deleteTargets, 0, 5);
-        deleteData.CheckedChanged += (_, _) => deleteTargets.Visible = deleteData.Checked;
         console.LinkClicked += (_, _) =>
         {
             if (console.Tag is Uri uri && ConsoleLink.Open(uri) is string error)
@@ -750,7 +782,6 @@ internal sealed class MaintenanceWindow : Form
 
     internal void SetStatus(string message, bool working = false)
     {
-        deleteData.Visible = deleteData.Checked = false;
         console.Visible = false;
         CancelButton = null;
         while (leftActions.Controls.Count > 0) leftActions.Controls[0].Dispose();
@@ -758,13 +789,6 @@ internal sealed class MaintenanceWindow : Form
         while (Actions.Controls.Count > 0) Actions.Controls[0].Dispose();
         progress.Style = ProgressBarStyle.Marquee;
         progress.Visible = working;
-    }
-
-    internal bool DeleteLocalData => deleteData.Checked;
-    internal void OfferDataRemoval(string[] paths)
-    {
-        deleteTargets.Text = "These items will be permanently deleted:\n" + string.Join("\n", paths);
-        deleteData.Visible = paths.Length > 0;
     }
 
     // This modal loop runs before Burn detection starts. It never publishes

@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -88,9 +90,30 @@ internal static class NativeCleanup
         // Use only code embedded in this bundle, including for an older orphan.
         // The only arguments interpolated into PowerShell are Windows SID/GUID
         // values. Elevation never executes a script from the user's profile.
+        string channel = "RokoRAG.NativeCleanup." + Guid.NewGuid().ToString("N");
+        using var errors = new NamedPipeServerStream(channel, PipeDirection.In, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var connection = errors.WaitForConnectionAsync();
         string script = "$ErrorActionPreference='Stop'\n$env:PSModulePath = Join-Path $PSHOME Modules\n" +
+            "Add-Type -TypeDefinition @'\n" + Resource("RuntimeSecurity.cs") + "\n'@\n" +
             Resource("NativeUninstall.ps1") + "\n" + Resource("NativeConsumers.ps1") +
-            $"\ntry {{ exit (Remove-LastNative '{user.User!.Value}' '{controller:D}') }} catch {{ exit 29 }}";
+            $"\ntry {{ $result=Remove-LastNative '{user.User!.Value}' '{controller:D}' }} catch {{ $cleanupError=$_.Exception.Message; $result=29 }}\n" +
+            "if ($cleanupError) { try { " +
+            $"$p=[IO.Pipes.NamedPipeClientStream]::new('.', '{channel}', [IO.Pipes.PipeDirection]::Out," +
+            "[IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification);" +
+            "$p.Connect(1500);$w=[IO.StreamWriter]::new($p);$w.Write($cleanupError.Substring(0,[Math]::Min(750,$cleanupError.Length)));$w.Dispose();$p.Dispose()" +
+            " } catch {} };exit $result";
+        // The embedded cleanup scripts exceed Windows' command line limit as
+        // UTF-16 base64. Keep the elevated payload in memory at every stage.
+        using var compressed = new MemoryStream();
+        using (var zip = new GZipStream(compressed, CompressionMode.Compress, true))
+        {
+            var bytes = Encoding.UTF8.GetBytes(script);
+            zip.Write(bytes, 0, bytes.Length);
+        }
+        script = "$bytes=[Convert]::FromBase64String('" + Convert.ToBase64String(compressed.ToArray()) +
+            "');$stream=[IO.Compression.GzipStream]::new([IO.MemoryStream]::new($bytes),[IO.Compression.CompressionMode]::Decompress);" +
+            "& ([ScriptBlock]::Create([IO.StreamReader]::new($stream).ReadToEnd()));exit $LASTEXITCODE";
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
             "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
         { UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory, Verb = admin ? "open" : "runas", WindowStyle = ProcessWindowStyle.Hidden };
@@ -98,26 +121,40 @@ internal static class NativeCleanup
         {
             using var process = Process.Start(info) ?? throw new IOException("Windows could not start Native cleanup.");
             process.WaitForExit();
-            if (process.ExitCode is 0 or 3010) RecordController(Guid.Empty);
-            return Outcome(process.ExitCode);
+            if (process.ExitCode == 0) RecordController(Guid.Empty);
+            var outcome = Outcome(process.ExitCode);
+            // Only accept a diagnostic from the elevated helper we just ran.
+            if (process.ExitCode != 0 && connection.IsCompleted && errors.IsConnected &&
+                GetNamedPipeClientProcessId(errors.SafePipeHandle, out uint client) && client == process.Id)
+                return (outcome.Code, outcome.Message + Environment.NewLine + new StreamReader(errors).ReadToEnd());
+            return outcome;
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
-        { return (5, "Native remains installed because Windows administrator approval was cancelled. Reopen Setup to retry."); }
+        { return (5, "Uninstall incomplete. Windows administrator approval for Native removal was cancelled."); }
     }
+
+    [DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
 
     internal static (int Code, string Message) Outcome(int result) => result switch
     {
-        0 => (0, "The Native service and setup components have been removed. Native identity and private keys were preserved."),
+        0 => (0, "The Native service and setup components have been removed. Installation-owned Native identity and keys were removed."),
         3010 => (3010, "Restart Windows to finish removing the Native setup components."),
         20 => (0, "Native was kept because another Windows installation of RokoRAG is present."),
-        21 => (0, "Native was kept because this PC has a separately installed Native release or configuration."),
-        22 => (0, "Native was kept because its service ownership or running state could not be verified."),
-        23 => (0, "Native was kept because the service could not confirm its active pairings."),
-        24 => (0, "Native was kept because its pairing or provisioning record could not establish ownership by this deployment."),
+        22 => (1603, "Uninstall incomplete. Check that RokoRAGNativeAgent is running from the installed Native directory and matches the packaged executable."),
+        23 => (1603, "Uninstall incomplete. Native remains because the service could not confirm its active pairings."),
+        24 => (1603, "Uninstall incomplete. Native remains because its pairing or provisioning record could not establish ownership by this deployment."),
         25 => (0, "Native was kept because the service is paired to a different deployment."),
-        26 => (0, "Native was kept because Windows Installer could not verify the Native package identity."),
-        27 => (1603, "Windows could not finish removing the managed Native service, firewall settings, or binaries. Reopen Setup to retry."),
-        28 => (1603, "Windows could not remove the Native setup MSI. Reopen Setup to retry."),
-        _ => (1603, "Native cleanup could not verify machine-wide installation records. Reopen Setup to retry.")
+        26 => (1603, "Uninstall incomplete. Native remains because Windows Installer could not verify the Native package identity."),
+        27 => (1603, "Uninstall incomplete. Windows could not remove the managed Native runtime. Close running Native programs and retry."),
+        28 => (1603, "Uninstall incomplete. The Native setup MSI is still registered."),
+        30 => (1603, "Uninstall incomplete. The RokoRAGNativeAgent service remains."),
+        31 => (1603, "Uninstall incomplete. The installed Native binaries remain."),
+        32 => (1603, "Uninstall incomplete. The managed Native firewall rules remain."),
+        33 => (1603, "Uninstall incomplete. The Native firewall scheduled task remains."),
+        34 => (1603, "Uninstall incomplete. Another Windows profile contains RokoRAG setup files without a verified application registration. Check that installation before retrying."),
+        35 => (1603, "Uninstall incomplete. The Native service could not verify removal of its runtime-account credentials and private keys. Update Native if it predates secret removal, then retry."),
+        36 => (1603, "Uninstall incomplete. Check Native ownership and access under ProgramData\\RokoRAG\\WinAgent and Program Files\\RokoRAG\\Native-Recovery before retrying."),
+        _ => (1603, "Uninstall incomplete. Windows could not verify the machine-wide installation records.")
     };
 }

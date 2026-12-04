@@ -227,7 +227,7 @@ public partial class SetupWindow : Window
         storage = (string)saved["wsl_containers"]!["storage_path"]!;
         draftResources = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
         openingRoute = "Welcome with saved profile";
-        advanced = (string?)saved["ingress"]!["mode"] == "manual";
+        advanced = (string?)saved["ingress"]!["mode"] is "manual" or "acme";
         if (resume == null) return;
         attemptOpening = resume.Opening;
         atSignIn = resume.StartAtSignIn;
@@ -365,44 +365,7 @@ public partial class SetupWindow : Window
                     if (suppliedCertificate != null)
                         AdvancedConfiguration.ValidateCertificate(address, suppliedCertificate, SetupInstallation.Source);
                 };
-                if (advanced)
-                {
-                    var status = new TextBlock { Text = certificateSummary ?? "", TextWrapping = TextWrapping.Wrap };
-                    Fields.Children.Add(status);
-                    AddButton("_Provide a certificate…", async () =>
-                    {
-                        try
-                        {
-                            var hostname = host.Text.Trim().ToLowerInvariant();
-                            SetupInstallation.ValidateAddress(hostname);
-                            var result = await ReadCertificate(hostname, SetupInstallation.Source);
-                            if (result is not { } certificate) return;
-                            suppliedCertificate = certificate.Input;
-                            acmeSelection = null;
-                            useGeneratedCertificate = false;
-                            status.Text = certificateSummary = CertificateSummary(certificate.Info);
-                            Feedback.Text = "";
-                        }
-                        catch (Exception error) { Feedback.Text = error.Message; }
-                    });
-                    AddButton("Use _Let's Encrypt (Cloudflare DNS)…", async () =>
-                    {
-                        var result = await ReadAcme(host.Text, allowHostnameChange: !host.IsReadOnly);
-                        if (result == null) return;
-                        acmeSelection = result;
-                        host.Text = result.Hostname;
-                        suppliedCertificate = null;
-                        useGeneratedCertificate = false;
-                        status.Text = certificateSummary = "Automatic Let's Encrypt certificate using Cloudflare DNS.";
-                    });
-                    AddButton("Use _generated HTTPS", () =>
-                    {
-                        suppliedCertificate = null;
-                        acmeSelection = null;
-                        useGeneratedCertificate = true;
-                        status.Text = certificateSummary = "";
-                    });
-                }
+                if (advanced) ShowCertificateOptions(host);
                 break;
             case 5:
                 if (BackupReview.PendingReplacement != null)
@@ -435,11 +398,7 @@ public partial class SetupWindow : Window
                 break;
             case 6:
                 if (BackupReview.PendingReplacement != null) Next.Content = "_Restore";
-                bool imported = suppliedCertificate != null || (!useGeneratedCertificate && File.Exists(SetupInstallation.ProfilePath)
-                    && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "manual");
-                bool automatic = acmeSelection != null || (!useGeneratedCertificate && suppliedCertificate == null &&
-                    File.Exists(SetupInstallation.ProfilePath) && (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] == "acme");
-                Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {(automatic ? "Let's Encrypt (Cloudflare DNS)" : imported ? "provided by you" : "generated on this PC")}";
+                Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {SelectedHttps(address).Description}";
                 Description.Text += $"\nWSL memory: {draftResources.Memory:N0} MiB\nWSL processors: {draftResources.Cpus?.ToString() ?? "WSL default"}" +
                     $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}";
                 if (BackupReview.PendingReplacement is { } backup) Description.Text += $"\nRestore backup from {backup["created_at"]}, installation {backup["installation_id"]}.";
@@ -982,10 +941,94 @@ public partial class SetupWindow : Window
         }
     }
 
-    static string CertificateSummary(JsonObject info) =>
-        $"Certificate validated. Expires {DateTimeOffset.Parse((string)info["expires"]!):d}.";
+    enum HttpsChoice { Generated, Provided, LetsEncrypt }
 
-    async Task<(CertificateInput Input, JsonObject Info)?> ReadCertificate(string hostname, string payload)
+    // A resumed install inherits the saved ingress mode until the user commits
+    // a replacement. Review and the radio group must resolve it identically.
+    (HttpsChoice Choice, string Description) SelectedHttps(string hostname)
+    {
+        if (acmeSelection != null) return (HttpsChoice.LetsEncrypt, $"Let's Encrypt for {acmeSelection.Hostname} (Cloudflare DNS)");
+        if (suppliedCertificate != null) return (HttpsChoice.Provided, $"{Path.GetFileName(suppliedCertificate.Certificate)} — {certificateSummary}");
+        if (!useGeneratedCertificate && File.Exists(SetupInstallation.ProfilePath))
+        {
+            var ingress = DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"];
+            string savedHost = (string?)ingress?["hostname"] ?? hostname;
+            if ((string?)ingress?["mode"] == "manual") return (HttpsChoice.Provided, $"Previously provided certificate for {savedHost}");
+            if ((string?)ingress?["mode"] == "acme") return (HttpsChoice.LetsEncrypt, $"Let's Encrypt for {savedHost} (Cloudflare DNS)");
+        }
+        return (HttpsChoice.Generated, "Generated on this PC");
+    }
+
+    void ShowCertificateOptions(TextBox host)
+    {
+        var options = new Dictionary<HttpsChoice, (RadioButton Button, TextBlock Detail)>();
+        void Refresh()
+        {
+            var selected = SelectedHttps(host.Text);
+            foreach (var (choice, option) in options)
+            {
+                bool active = choice == selected.Choice;
+                option.Button.IsChecked = active;
+                option.Detail.Text = active ? selected.Description : "";
+                option.Detail.Visibility = active && choice != HttpsChoice.Generated ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        void Add(HttpsChoice choice, string label, Func<Task> choose)
+        {
+            var radio = new RadioButton { Content = label, GroupName = "ConsoleHttps", Margin = new Thickness(0, 8, 0, 0) };
+            var detail = new TextBlock { Margin = new Thickness(20, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+            options.Add(choice, (radio, detail));
+            Fields.Children.Add(radio);
+            Fields.Children.Add(detail);
+            radio.Click += async (_, _) =>
+            {
+                // WPF checks the clicked radio before raising Click. Until its
+                // form is accepted, the previous configuration remains in force.
+                Refresh();
+                if (busy) return;
+                try { Feedback.Text = ""; await choose(); }
+                catch (Exception error) { Feedback.Text = error.Message; }
+                finally { Refresh(); }
+            };
+        }
+
+        Add(HttpsChoice.Generated, "_Generate a certificate on this PC", () =>
+        {
+            suppliedCertificate = null;
+            certificateSummary = null;
+            acmeSelection = null;
+            useGeneratedCertificate = true;
+            return Task.CompletedTask;
+        });
+        Add(HttpsChoice.Provided, "_Provide a certificate…", async () =>
+        {
+            string hostname = host.Text.Trim().ToLowerInvariant();
+            SetupInstallation.ValidateAddress(hostname);
+            var result = await ReadCertificate(hostname);
+            if (result is not { } certificate) return;
+            certificateSummary = CertificateSummary(certificate.Info);
+            suppliedCertificate = certificate.Input;
+            acmeSelection = null;
+            useGeneratedCertificate = false;
+        });
+        Add(HttpsChoice.LetsEncrypt, "Use _Let's Encrypt with Cloudflare DNS…", async () =>
+        {
+            var result = await ReadAcme(host.Text, allowHostnameChange: !host.IsReadOnly);
+            if (result == null) return;
+            acmeSelection = result;
+            host.Text = result.Hostname;
+            suppliedCertificate = null;
+            certificateSummary = null;
+            useGeneratedCertificate = false;
+        });
+        Refresh();
+    }
+
+    static string CertificateSummary(JsonObject info) =>
+        $"{info["subject"]}. Expires {DateTimeOffset.Parse((string)info["expires"]!):d}.";
+
+    async Task<(CertificateInput Input, JsonObject Info)?> ReadCertificate(string hostname, string? payload = null)
     {
         var fields = new CertificateFields(this);
         (CertificateInput, JsonObject)? selection = null;
@@ -995,7 +1038,7 @@ public partial class SetupWindow : Window
                 $"Choose a certificate that covers {hostname}.", "_Validate certificate", fields, async () =>
                 {
                     var input = fields.Read();
-                    var info = await Task.Run(() => AdvancedConfiguration.ValidateCertificate(hostname, input, payload));
+                    var info = await Task.Run(() => AdvancedConfiguration.ValidateCertificate(hostname, input, payload ?? SetupInstallation.Source));
                     selection = (input, info);
                 });
             return accepted ? selection : null;

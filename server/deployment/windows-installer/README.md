@@ -9,20 +9,23 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 
 ## Uninstall from Windows
 
-In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**. The
-default removes this installation's WSLC containers and keeps its local data.
-For a clean reinstall, select **Also delete local RokoRAG data**, review the
-listed paths, then choose **Uninstall**. This deletes the listed runtime and
-recovery disks, including the index, and the listed installation state. Original
-documents in watched folders and external backup exports stay in place.
+In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**.
+Choose **Uninstall RokoRAG** to permanently remove this instance's administrator
+accounts, settings, index, WSLC containers, and active and recovery disks.
+A subsequent installation asks you to create a new administrator. Original
+documents in watched folders and exported backups stay in place. Explicit
+unattended uninstall performs the same cleanup. If cleanup stops, resolve the
+reported problem and choose **Retry**.
 
 After the Windows application is removed, Setup requests administrator
 approval to check the machine-wide Native service. It removes the service,
 its installed binaries, managed firewall settings, and the **RokoRAG Native
-setup components** entry when the last verified consumer has gone. It preserves
-Native identity, pairing material, and private keys. If another account or
-standalone installation uses Native, or ownership cannot be verified, Setup
-explains why Native remains. If only the Native entry remains after an older
+setup components** entry when the last verified consumer has gone. This also removes installation-owned Native identity, pairing material, and private keys. If another account or
+standalone installation uses Native, Setup explains why Native remains. Setup
+checks the installed executable and the service's active controller pairings.
+Old release markers and firewall rules alone do not establish another consumer.
+If ownership cannot be verified or removal fails, Setup reports incomplete
+cleanup and offers **Retry**. If only the Native entry remains after an older
 uninstall, open the updated installer and choose **Remove remaining Native
 components** to run the same check.
 
@@ -31,8 +34,11 @@ acceptance, install two successive cleanup-capable bundles on a disposable
 Windows machine. Before upgrading, index a uniquely named file and record the
 hash of a recovery disk. After successful upgrade, cancellation, injected
 failure with rollback, reboot/resume, and repair, verify the file remains
-searchable and the recorded recovery disk matches its hash. Exercise each
-explicit uninstall choice from a fresh copy of that test installation.
+searchable and the recorded recovery disk matches its hash. Uninstall from
+Installed Apps and verify that the owned disks disappear and the volume regains
+their allocated space. Reinstall, create a new administrator, and verify the
+old credentials no longer work. Repeat using an installation upgraded from a
+previous release. Check that watched originals and exported backups remain accessible.
 
 ## Build inputs
 

@@ -40,3 +40,16 @@ foreach ($kind in [Enum]::GetValues($relation)) {
     }
 }
 Write-Output "Verified $count Windows Installer uninstall-intent cases."
+
+# Burn's package phase can succeed while the independent Native cleanup fails.
+# The final dialog and process status must reflect the remaining component.
+$outcome = $assembly.GetType('RokoRAG.Bootstrap.NativeCleanup', $true).GetMethod(
+    'Outcome', [Reflection.BindingFlags]'Static,NonPublic')
+foreach ($code in 22,23,24,26,27,28,29,30,31,32,33,34) {
+    $actual = $outcome.Invoke($null,@($code))
+    if ($actual.Item1 -eq 0 -or $actual.Item2 -notlike 'Uninstall incomplete*') {
+        throw "Native cleanup $code reported a successful or ambiguous removal."
+    }
+}
+if ($outcome.Invoke($null,@(3010)).Item1 -ne 3010) { throw 'Pending reboot reported as completed.' }
+Write-Output 'Verified incomplete cleanup and pending-reboot reporting.'

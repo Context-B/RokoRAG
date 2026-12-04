@@ -2,6 +2,9 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Threading;
 using RokoRAG.Deploy;
 using RokoRAG.Setup;
 
@@ -21,7 +24,7 @@ internal static class SetupPageAcceptance
         thread.Start();
         thread.Join();
         if (failure != null) throw new Exception("Setup page acceptance failed.", failure);
-        Console.WriteLine("Verified Windows and WSL resource labels and persistent install failures at 780 × 600.");
+        Console.WriteLine("Verified HTTPS choices, cancellation, Back and Review, resource labels, and persistent install failures.");
     }
 
     static void CheckPages(string directory, Exception readinessFailure)
@@ -39,7 +42,72 @@ internal static class SetupPageAcceptance
         const BindingFlags instance = BindingFlags.DeclaredOnly | BindingFlags.NonPublic | BindingFlags.Instance;
         void Call(string method, params object[] args) => typeof(SetupWindow).GetMethod(method, instance)!.Invoke(window, args);
         typeof(SetupWindow).GetField("draftResources", instance)!.SetValue(window, fresh);
-        typeof(SetupWindow).GetField("step", instance)!.SetValue(window, 7);
+        void Set(string field, object value) => typeof(SetupWindow).GetField(field, instance)!.SetValue(window, value);
+        void Page(int number) { Set("step", number); Call("Render"); }
+        // Exercise the WPF activation paths in an unshown wizard. Pump its
+        // dispatcher so an accepted or canceled decision finishes before assertions.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        void Activate(ButtonBase button, bool keyboard = false)
+        {
+            if (keyboard)
+                typeof(ButtonBase).GetMethod("OnAccessKey", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(button, new[] { Activator.CreateInstance(typeof(AccessKeyEventArgs),
+                        BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { "X", false, false }, null) });
+            else
+                typeof(ButtonBase).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(button, null);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        RadioButton Option(int index) => window.Fields.Children.OfType<RadioButton>().ElementAt(index);
+        void Selected(int index)
+        {
+            if (window.Fields.Children.OfType<RadioButton>().Count(radio => radio.IsChecked == true) != 1 ||
+                Option(index).IsChecked != true) throw new Exception("Unexpected HTTPS selection.");
+        }
+        Set("advanced", true);
+        Set("useGeneratedCertificate", true);
+        Set("address", "127.0.0.1");
+        Set("port", 9443);
+        Page(4);
+        Selected(0);
+        foreach (bool keyboard in new[] { false, true })
+        {
+            foreach (int index in new[] { 1, 2 })
+            {
+                Activate(Option(index), keyboard);
+                if (window.DecisionPage.Visibility != Visibility.Visible) throw new Exception($"Certificate form {index} did not open (keyboard={keyboard}): {window.Feedback.Text}");
+                Activate(window.DecisionCancel);
+                Selected(0);
+            }
+        }
+        // A validated ACME hostname normally resolves to this machine through
+        // customer DNS. Render that draft without depending on external DNS.
+        Set("address", "console.example.org");
+        Set("acmeSelection", new AcmeSettings("console.example.org", "test@example.org", "fixture-token"));
+        Page(4);
+        Selected(2);
+        Page(5);
+        Activate(window.Back);
+        Selected(2);
+        Page(6);
+        if (!window.Description.Text.Contains("Let's Encrypt for console.example.org") ||
+            !window.Description.Text.Contains("https://console.example.org:9443")) throw new Exception("Review lost the HTTPS choice.");
+        // Stand in for a successfully validated PEM; the page must keep its
+        // identity visible even after another form is opened and canceled.
+        typeof(SetupWindow).GetField("acmeSelection", instance)!.SetValue(window, null);
+        Set("suppliedCertificate", new CertificateInput("preview.pem", "key.pem", "", "", false));
+        Set("certificateSummary", "CN=preview. Expires tomorrow.");
+        Page(4);
+        Selected(1);
+        Activate(Option(2));
+        Activate(window.DecisionCancel);
+        Selected(1);
+        if (!window.Fields.Children.OfType<TextBlock>().Any(label => label.Visibility == Visibility.Visible &&
+            label.Text.Contains("preview.pem") && label.Text.Contains("CN=preview"))) throw new Exception("Certificate identity is missing.");
+        Activate(Option(0), keyboard: true);
+        Selected(0);
+        Page(6);
+        if (!window.Description.Text.Contains("Certificate: Generated on this PC")) throw new Exception("Review retained the imported certificate.");
+        Page(7);
         var layout = (FrameworkElement)window.Content;
         var area = new Size(780, 600);
         void CheckFailure(string operation, Exception error)

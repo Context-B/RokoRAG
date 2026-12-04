@@ -15,7 +15,7 @@ namespace RokoRAG.Agent.Management;
 
 [SupportedOSPlatform("windows")]
 public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
-    ILogger<RegistrationAdminService> logger, Func<object>? listEncryptionKeys = null) : BackgroundService
+    ILogger<RegistrationAdminService> logger, Func<object>? listEncryptionKeys = null, Func<object>? removeInstallationSecrets = null) : BackgroundService
 {
     private readonly SecurityIdentifier runtimeSid = WindowsIdentity.GetCurrent().User
         ?? throw new InvalidOperationException("Missing Agent runtime SID.");
@@ -133,7 +133,7 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
         if (request.Operation == "audit-status") return registrations.Audit.Status();
         if (request.Operation == "status") return registrations.Status();
         // Fixed vocabulary only: never place arbitrary command text in the audit log.
-        if (request.Operation is not ("list-encryption-keys" or "create-pairing-code" or
+        if (request.Operation is not ("remove-installation-secrets" or "list-encryption-keys" or "create-pairing-code" or
             "deregister-application" or "revoke-certificate" or "retire-issuer"))
             throw new RegistrationException(400, "INVALID_REQUEST");
         bool revocation = request.Operation is "deregister-application" or "revoke-certificate" or "retire-issuer";
@@ -148,6 +148,8 @@ public sealed class RegistrationAdminService(NativeTrustAuthority registrations,
     {
         switch (request.Operation)
         {
+            case "remove-installation-secrets":
+                return removeInstallationSecrets?.Invoke() ?? throw new RegistrationException(409, "CLEANUP_UNAVAILABLE");
             case "list-encryption-keys":
                 return new { keys = listEncryptionKeys?.Invoke() ?? throw new InvalidOperationException("Key listing is unavailable.") };
             case "create-pairing-code" when request.AgentEndpoint is not null:

@@ -16,7 +16,7 @@ using RokoRAG.Agent.Audit;
 
 bool initializeIdentityOnly = args.Contains("--initialize-identity", StringComparer.Ordinal);
 
-if (args.Any(a => a is "--create-pairing-code" or "--trust-status" or "--audit-status" or "--list-encryption-keys" or "--revoke-controller" or "--revoke-certificate" or "--retire-issuer"))
+if (args.Any(a => a is "--create-pairing-code" or "--trust-status" or "--audit-status" or "--remove-installation-secrets" or "--list-encryption-keys" or "--revoke-controller" or "--revoke-certificate" or "--retire-issuer"))
 {
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Registration export requires Windows.");
     Environment.ExitCode = await RegistrationExport.RunAsync(args);
@@ -229,6 +229,11 @@ builder.Services.AddHostedService<RegistrationAdminService>(services => {
         () => {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             return new WindowsCredentialBroker().ListEncryptionKeys();
+        }, () => {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            new WindowsCredentialBroker(registrations.InstanceId).RemoveOwnedCredentials();
+            AgentCertificateStore.RemoveStoredKeys(certificateStore.IdentityDirectory);
+            return new { removed = true };
         });
 });
 builder.Services.AddHostedService<LocalIdentityService>(services =>
@@ -249,7 +254,11 @@ builder.Services.AddSingleton<IStorageSourceRepository>(
         if (File.Exists(legacySourceState)) File.Delete(legacySourceState);
         if (File.Exists(legacySourceRecovery)) File.Delete(legacySourceRecovery);
     }));
-builder.Services.AddSingleton<IWritableCredentialBroker, WindowsCredentialBroker>();
+builder.Services.AddSingleton<IWritableCredentialBroker>(_ =>
+{
+    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+    return new WindowsCredentialBroker(registrations.InstanceId);
+});
 builder.Services.AddSingleton<ICredentialBroker>(services => services.GetRequiredService<IWritableCredentialBroker>());
 builder.Services.AddSingleton<IStorageBindingService>(services => new WindowsStorageBindingService(
     services.GetRequiredService<ICredentialBroker>()));
