@@ -23,11 +23,16 @@ its installed binaries, managed firewall settings, and the **RokoRAG Native
 setup components** entry when the last verified consumer has gone. This also removes installation-owned Native identity, pairing material, and private keys. If another account or
 standalone installation uses Native, Setup explains why Native remains. Setup
 checks the installed executable and the service's active controller pairings.
+On the last uninstall, leave the agent running so Setup can check its pairing
+and clear its credentials. Setup stops the service automatically. If it fails
+to stop within 60 seconds, Setup rechecks the service PID and executable path
+before terminating the verified process.
 Old release markers and firewall rules alone do not establish another consumer.
 If ownership cannot be verified or removal fails, Setup reports incomplete
 cleanup and offers **Retry**. If only the Native entry remains after an older
-uninstall, open the updated installer and choose **Remove remaining Native
-components** to run the same check.
+uninstall, open the updated installer. **Install RokoRAG** checks for unused
+Native components, removes verified leftovers, and continues the fresh install
+in the same window. Choose **Remove remaining Native components** for cleanup alone.
 
 Updates, repairs, and rollback do not run deployment cleanup. For release
 acceptance, install two successive cleanup-capable bundles on a disposable

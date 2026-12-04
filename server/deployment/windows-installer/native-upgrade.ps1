@@ -142,6 +142,7 @@ function Restore-NativeUpgrade($Id) {
     if ((Test-Path -LiteralPath $controller) -and [IO.File]::ReadAllText($controller) -ne (Get-ActiveController $trust)) {
         throw 'Native recovery could not verify the previous pairing.'
     }
+    if (Test-Path -LiteralPath (Join-Path $backup 'saved')) { Save-NativeReleaseReceipt }
     return $trust
 }
 
@@ -173,5 +174,6 @@ function Invoke-NativeUpgrade($Id) {
     if (!(Test-RuntimeNativeRelease $native $trusted)) { throw 'The updated Native files failed verification.' }
     $after = Start-VerifiedNative
     if ((Get-ActiveController $after) -ne $controller) { throw 'The updated Native service did not preserve its pairing.' }
+    Save-NativeReleaseReceipt
     return $after
 }

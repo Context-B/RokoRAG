@@ -36,6 +36,14 @@ function Invoke-NativeRegistration([string[]]$Arguments) {
     return ($response -join "`n")
 }
 
+# Keep release evidence with the SCM service when the original MSI is retired.
+function Save-NativeReleaseReceipt {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent'
+    if ((Get-ItemProperty -LiteralPath $key).RokoRAGProvisioner -eq 'WSLC') {
+        New-ItemProperty -LiteralPath $key -Name RokoRAGReleaseSha256 -PropertyType String -Force -Value (Get-FileHash -LiteralPath $native).Hash | Out-Null
+    }
+}
+
 function Install-NativeForSetup($Request) {
     $service = Get-ManagedNative
     if ($service) {
@@ -63,7 +71,9 @@ function Install-NativeForSetup($Request) {
                 return $status
             }
         }
-        return Start-VerifiedNative
+        $status = Start-VerifiedNative
+        Save-NativeReleaseReceipt
+        return $status
     } else {
         if (Get-Process -Name 'RokoRAG.Agent.Host' -ErrorAction SilentlyContinue) { throw 'Close the running Native application before retrying setup.' }
         if (-not $Request.account -or -not $Request.password) { throw 'Enter the password for the Windows file access account.' }
@@ -77,6 +87,7 @@ function Install-NativeForSetup($Request) {
             # Only tag services created here. Reusing an independently installed
             # service must not turn it into a WSLC-owned uninstall target.
             New-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent' -Name RokoRAGProvisioner -Value 'WSLC' -PropertyType String -Force | Out-Null
+            Save-NativeReleaseReceipt
         } finally { $secret.Dispose(); $Request.password = $null }
     }
     # Service Control Manager can report Running before the registration pipe opens.

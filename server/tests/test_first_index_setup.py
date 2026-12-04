@@ -23,14 +23,18 @@ from shared.permissions import INDEXING_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, console
 
 
 @pytest.mark.parametrize('step', ['location', 'folder'])
-def test_watched_folder_dialog_controls_load_on_both_wizard_pages(step):
-    """GIVEN either folder-creation entry point WHEN it renders THEN the dialog can bind selection and save feedback."""
-    html = wizard.templates.get_template('admin/first_index.html').render(step=step, choices={}, can_edit=True)
-    script = '/static/watched-folder-dialog.js'
-    assert html.count(script) == 1
-    for target in ('id="folder-dialog-host"', 'id="watched-folder-add-status"'):
-        assert html.count(target) == 1 and html.index(target) < html.index(script)
-
+def test_storage_wizard_opens_creation_forms(step):
+    """GIVEN empty storage WHEN onboarding reaches each storage step THEN the creation fields are available immediately."""
+    html = wizard.templates.get_template('admin/first_index.html').render(
+        step=step, choices={'source_label': 'Drive D', 'source': 'drive'} if step == 'folder' else {},
+        can_edit=True, patterns=['*.pdf'])
+    assert 'folder-dialog-host' not in html and 'storage-source-dialog-host' not in html
+    if step == 'location':
+        assert 'name="display_name"' in html and 'name="source_location"' in html
+    else:
+        assert 'name="folder_path"' in html and '/admin/folders/tree?source_id=drive' in html
+        assert '*.pdf</textarea>' in html
+    assert re.search(r'<button id="wizard-primary"[^>]*disabled\s*>', html)
 
 @pytest.mark.parametrize(('ready', 'error'), [(False, ''), (False, 'Download interrupted'), (True, '')])
 def test_download_page_navigation(ready, error):
@@ -91,7 +95,7 @@ def test_navigation_uses_primary_action_for_implicit_submit(step):
     assert navigation.count('type="submit"') == 1
     primary = navigation.index('type="submit"')
     assert navigation.index('ml-auto') < primary
-    if step in ('embedding', 'location', 'progress'):
+    if step in ('embedding', 'progress'):
         assert '>Back</button>' not in navigation
     else:
         assert navigation.index('>Back</button>') < navigation.index('ml-auto')
@@ -311,8 +315,48 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
                 conn.execute("INSERT INTO admin.settings VALUES ('docling_do_ocr','false')")
             assert client.get('/admin/folders/new').headers['location'] == wizard.URL
             visit('review')
-        visit('location', source=source)
-        visit('folder', folder=folder)
+        if cloud:
+            visit('location', source=source)
+            visit('folder', folder=folder)
+        else:
+            # New sessions must recover the IDs even if a probe fails after
+            # creation. Replaying the original POST must not create a duplicate.
+            new_source = api.storage_sources.return_value[0]
+            api.storage_sources.return_value = []
+            api.storage_capabilities.return_value = {'native': True, 'connected': True}
+            def create_location(values):
+                """Expose the newly created, disabled source to later Native queries."""
+                new_source.can_browse = False
+                api.storage_sources.return_value = [new_source]
+                return new_source
+            def activate_or_probe(identifier, action, revision):
+                """Enable the source on activation and simulate an inaccessible path on its first probe."""
+                if action == 'activate':
+                    new_source.can_browse = True
+                return {'probe_succeeded': False, 'probe_message': 'Access denied for this path'}
+            api.create_storage_source.side_effect = create_location
+            api.storage_action.side_effect = activate_or_probe
+            posted = {'revision':state.read_state()[1], 'display_name':'Files', 'source_type':'local_ntfs',
+                      'source_location':'D:\\', 'mode':'new'}
+            failed = client.post(wizard.URL, data=posted, headers={'X-CSRF-Token':'test'})
+            assert 'Access denied for this path' in failed.text and 'Retry verification' in failed.text
+            assert state.read_state()[2]['source'] == source
+            client.post(wizard.URL, data=posted, headers={'X-CSRF-Token':'test'})
+            api.storage_action.side_effect = None
+            visit('location', action='verify_saved')
+            assert api.create_storage_source.call_count == 1
+            folders.return_value.list_folders.return_value = []
+            folders.return_value.create_folder.return_value = folder_row
+            api.inspect_mount.side_effect = RuntimeError('Folder is temporarily unavailable')
+            failed = client.post(wizard.URL, data={'revision':state.read_state()[1], 'folder_path':'Reports',
+                                 'include_patterns':'*.pdf'}, headers={'X-CSRF-Token':'test'})
+            assert 'Folder is temporarily unavailable' in failed.text and state.read_state()[2]['folder'] == folder
+            api.inspect_mount.side_effect = None
+            visit('folder', action='verify_saved')
+            assert folders.return_value.create_folder.call_count == 1
+            visit('schedule', action='back')
+            assert 'Saved folder' in client.get(wizard.URL).text
+            visit('folder', action='verify_saved')
         if cloud:
             assert state.read_state()[0] == 'schedule'
             # The browser closed immediately after the schedule editor committed.

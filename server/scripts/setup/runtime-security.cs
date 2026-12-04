@@ -5,6 +5,45 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
 public static class RokoRuntimeSecurity {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+
+    // Talk directly to the verified SCM process. Running a different release's
+    // host as administrator would also load that release's dependencies.
+    public static string NativeCleanupRequest(int pid, string path, string operation) {
+        if (operation != "status" && operation != "remove-installation-secrets")
+            throw new ArgumentException("Unknown cleanup operation.");
+        using (var process = System.Diagnostics.Process.GetProcessById(pid))
+        using (var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "RokoRAG.Agent.Registration." + pid,
+            System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous,
+            System.Security.Principal.TokenImpersonationLevel.Identification)) {
+            var handle = process.Handle; // Pin the process identity across connection and reply.
+            if (!String.Equals(process.MainModule.FileName, path, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unexpected Native process path for " + path);
+            pipe.Connect(35000);
+            uint server;
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out server) || server != pid || process.HasExited)
+                throw new InvalidOperationException("Native registration pipe ownership changed.");
+            var request = Encoding.UTF8.GetBytes("{\"operation\":\"" + operation + "\"}\n");
+            pipe.Write(request, 0, request.Length);
+            // Match the registration client's deadline and one-MiB response limit.
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var buffer = new byte[4096];
+            using (var data = new System.IO.MemoryStream()) {
+                while (data.Length <= 1024 * 1024) {
+                    var read = pipe.ReadAsync(buffer, 0, buffer.Length);
+                    if (!read.Wait(Math.Max(0, 35000 - (int)timer.ElapsedMilliseconds)))
+                        throw new TimeoutException("Timed out waiting for Native " + operation);
+                    int size = read.Result;
+                    if (size == 0 || process.HasExited) break;
+                    data.Write(buffer, 0, size);
+                    if (buffer[size-1] == 10 && data.Length <= 1024 * 1024)
+                        return Encoding.UTF8.GetString(data.ToArray());
+                }
+            }
+            throw new InvalidOperationException("Incomplete Native registration response.");
+        }
+    }
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool LogonUser(string user, string domain, IntPtr password, int type, int provider, out IntPtr token);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);

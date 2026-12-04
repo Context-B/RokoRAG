@@ -16,8 +16,9 @@ from console.services.bifrost_model_service import BifrostModelService
 from console.services.embedding_profile_service import EmbeddingProfileService
 from console.services.fastembed_model_service import FastEmbedModelService
 from console.services.first_index_state import PIPELINE, StaleStep, advance, edit_state, pipeline_signature, read_state
-from console.services.indexing_service import IndexingService
-from console.services.watched_folder_service import WatchedFolderService
+from console.services.indexing_service import IndexingService, StorageSourceInput
+from console.services.file_type_service import supported_include_patterns
+from console.services.watched_folder_service import WatchedFolderService, WatchedFolderInput
 from shared.audit_operations import call as audit_call
 from shared.docling_audio import audio_enabled
 from shared.model_sources import ModelSourceStore
@@ -29,8 +30,8 @@ DEFAULT_MODEL = 'BAAI/bge-small-en-v1.5'
 TITLES = {
     'embedding': 'Where should embeddings be created?', 'provider': 'Add or choose a cloud provider',
     'model': 'Choose an embedding model', 'download': 'Download your embedding model', 'docling': 'What should Docling extract?',
-    'review': 'Confirm your indexing pipeline', 'location': 'Where are your files?',
-    'folder': 'Which folder should RokoRAG index?', 'schedule': 'Would you like to schedule future syncs?',
+    'review': 'Confirm your indexing pipeline', 'location': 'Add your first location',
+    'folder': 'Add your first watched folder', 'schedule': 'Would you like to schedule future syncs?',
     'index': 'Start your first full index', 'progress': 'Your first full index',
 }
 
@@ -69,16 +70,26 @@ def _context(step, choices):
     if step == 'location':
         return {'sources': api.storage_sources()}
     if step == 'folder':
-        return {'folders': WatchedFolderService.from_environment().list_folders(choices['source'])}
+        service = WatchedFolderService.from_environment()
+        return {'folders': service.list_folders(choices['source']), 'patterns': supported_include_patterns()}
     if step == 'progress':
         return {'job': api.get_job(choices['job'])}
     return {}
 
 
 @router.get(URL, response_class=HTMLResponse)
-def page(request: Request, error: str = ''):
+def page(request: Request, error: str = '', mode: str = ''):
     """Render the durable step or return a completed installation to the dashboard."""
+    return _render(request, error, mode, {})
+
+
+def _render(request, error, mode, draft):
+    """Render one step with non-persistent form input after validation errors."""
     step, revision, choices = read_state()
+    if draft and str(revision) == str(draft.get('revision')):
+        mode = draft.get('mode', '')
+    elif draft:
+        draft = {}
     if step == 'complete':
         return redirect(request, '/?first_index=finished' if 'indexed' in choices else '/')
     can_edit = allowed(request.state.principal, step)
@@ -90,7 +101,7 @@ def page(request: Request, error: str = ''):
             error = error or str(exc)
     return templates.TemplateResponse(request=request, name='admin/first_index.html',
         context=dict(step=step, revision=revision, choices=choices, title=TITLES[step], can_edit=can_edit,
-                     default_model=DEFAULT_MODEL, error=error, **context), headers={'Cache-Control': 'no-store'})
+                     default_model=DEFAULT_MODEL, error=error, mode=mode, draft=draft, **context), headers={'Cache-Control': 'no-store'})
 
 
 def _pipeline(step, choices, form, request, api, conn=None):
@@ -162,20 +173,24 @@ def _pipeline(step, choices, form, request, api, conn=None):
     return 'location'
 
 
-def _storage(step, choices, form, api):
+def _storage(step, choices, form, api, audit=None):
     """Verify the chosen Native resources and reserve a stable UUID before publishing a full job."""
     if step == 'location':
-        source_id = str(UUID(str(form.get('source'))))
+        source_id = str(UUID(str(form.get('source') or choices.get('source'))))
         source = next((s for s in api.storage_sources() if s.source_id == source_id and s.is_native), None)
+        if source and not source.can_browse:
+            audit_call(audit, 'storage.settings', 'activate_storage_source',
+                       lambda: api.storage_action(source_id, 'activate', source.revision))
+            source = next((s for s in api.storage_sources() if s.source_id == source_id and s.is_native), None)
         if not source or not source.can_browse:
-            raise ValueError('Enable this Native location and check its connection.')
+            raise ValueError(getattr(source, 'health_message', '') or 'Native cannot browse this location. Check its path and file access permissions.')
         result = api.storage_action(source_id, 'probe', source.revision)
         if result.get('probe_succeeded') is not True:
             raise ValueError(result.get('probe_message') or 'Native could not verify this location.')
         choices.update(source=source_id, source_label=source.display_name)
         return 'folder'
     if step == 'folder':
-        folder = WatchedFolderService.from_environment().get_folder(UUID(str(form.get('folder'))))
+        folder = WatchedFolderService.from_environment().get_folder(UUID(str(form.get('folder') or choices.get('folder'))))
         if folder.source_id != choices['source'] or not folder.is_active:
             raise ValueError('Choose an enabled watched folder in the verified location.')
         identity = api.inspect_mount(folder.source_id, folder.folder_path)
@@ -201,27 +216,77 @@ def _storage(step, choices, form, api):
     return 'progress'
 
 
+def _save_storage(step, choices, form, api, audit):
+    """Save the new Native resource or select an existing ID for a separate, retryable verification."""
+    if step == 'location':
+        if form.get('source'):
+            source = next((s for s in api.storage_sources() if s.is_native and s.source_id == form['source']), None)
+            if not source:
+                raise ValueError('Choose an available Native location.')
+        else:
+            capabilities = api.storage_capabilities()
+            if not capabilities.get('native') or not capabilities.get('connected'):
+                raise ValueError('Connect the Native Agent before adding a location.')
+            values = StorageSourceInput(display_name=str(form.get('display_name') or '').strip(),
+                                        source_type=str(form.get('source_type') or ''),
+                                        source_location=str(form.get('source_location') or '').strip(), auth_mode='service_context')
+            source = audit_call(audit, 'storage.settings', 'create_storage_source', lambda: api.create_storage_source(values))
+        if choices.get('source') != source.source_id:
+            choices.pop('folder', None)
+            choices.pop('folder_label', None)
+        choices.update(source=source.source_id, source_label=source.display_name)
+    else:
+        service = WatchedFolderService.from_environment()
+        if form.get('folder'):
+            folder = service.get_folder(UUID(form['folder']))
+            if folder.source_id != choices['source'] or not folder.is_active:
+                raise ValueError('Choose an enabled watched folder in this location.')
+        else:
+            if not form.get('folder_path'):
+                raise ValueError('Choose the location root or a folder beneath it.')
+            values = WatchedFolderInput(source_id=choices['source'], folder_path=form['folder_path'],
+                                        include_patterns=str(form.get('include_patterns') or ''),
+                                        exclude_patterns=str(form.get('exclude_patterns') or ''))
+            folder = audit_call(audit, 'storage.settings', 'create_watched_folder', lambda: service.create_folder(values))
+        choices.update(folder=str(folder.folder_id), folder_label=folder.folder_path)
+    choices['pending_verification'] = step
+
+
 def submit(request, form):
     """Serialize one answer, check the step's role, and redirect stale or duplicate submissions."""
     api = IndexingService.from_environment()
     revision = int(form['revision'])
     if read_state()[1] != revision:
         raise StaleStep('Setup has advanced. Review the current step.')
+    verify_created = False
     with edit_state(revision) as (conn, step, choices):
         if not allowed(request.state.principal, step):
             raise HTTPException(403, 'This setup step requires another administrator role.')
         if form.get('action') == 'back':
             previous = {'provider': 'embedding', 'model': 'provider' if choices['route'] == 'cloud_bifrost' else 'embedding',
-                        'download': 'model', 'docling': 'model', 'review': 'docling', 'folder': 'location', 'schedule': 'folder',
+                        'download': 'model', 'docling': 'model', 'review': 'docling', 'location': 'review', 'folder': 'location', 'schedule': 'folder',
                         'index': 'schedule'}
             if step not in previous:
                 raise ValueError('This step cannot be reopened.')
             target = previous[step]
         elif step in PIPELINE:
             target = _pipeline(step, choices, form, request, api, conn)
+        elif step in ('location', 'folder') and form.get('action') != 'verify_saved':
+            _save_storage(step, choices, form, api, request.state.audit_context)
+            # Commit the resource ID before any activation, probe or subsequent
+            # identity check. A failed verification resumes with this same ID.
+            target = step
+            verify_created = True
         else:
-            target = _storage(step, choices, form, api)
+            target = _storage(step, choices, {} if step in ('location', 'folder') else form, api, request.state.audit_context)
+            if choices.get('pending_verification') == step:
+                choices.pop('pending_verification')
         advance(conn, target, choices)
+    if verify_created:
+        with edit_state(revision + 1) as (conn, step, choices):
+            target = _storage(step, choices, {}, api, request.state.audit_context)
+            choices.pop('pending_verification', None)
+            advance(conn, target, choices)
 
 
 @router.post(URL, response_class=HTMLResponse)
@@ -233,7 +298,7 @@ async def answer(request: Request):
     except StaleStep:
         return redirect(request, URL)
     except (ValueError, RuntimeError, KeyError, OSError) as exc:
-        return await asyncio.to_thread(page, request, str(exc))
+        return await asyncio.to_thread(_render, request, str(exc), '', form)
     except psycopg.Error:
         return await asyncio.to_thread(page, request, 'Setup progress could not be saved. Refresh and retry.')
     return redirect(request, URL)

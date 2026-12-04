@@ -6,9 +6,37 @@ function Assert-UninstallAdministrator {
     }
 }
 
+# Force is reserved for explicit last-consumer cleanup after pairing and key
+# removal. Pin the process before asking SCM to stop it to avoid PID reuse.
+function Stop-LastNativeService($Service, [string]$Agent) {
+    Add-Type -AssemblyName System.ServiceProcess
+    if ($Service.PathName -ine ('"' + $Agent + '"') -or $Service.ProcessId -le 0) {
+        throw "Cannot identify the service process for $Agent."
+    }
+    $process = Get-Process -Id $Service.ProcessId -ErrorAction Stop
+    $controller = Get-Service -Name RokoRAGNativeAgent -ErrorAction Stop
+    try {
+        $null = $process.Handle
+        if ($process.MainModule.FileName -ine $Agent) { throw "Native service PID $($Service.ProcessId) does not run $Agent." }
+        if ($controller.Status -notin 'Stopped','StopPending') { $controller.Stop() }
+        try { $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
+        catch {
+            if ($_.Exception.GetBaseException() -isnot [System.ServiceProcess.TimeoutException]) { throw }
+            $current = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'"
+            if (!$process.HasExited) {
+                if ($current.ProcessId -ne $process.Id -or $current.PathName -ine $Service.PathName -or
+                    $process.MainModule.FileName -ine $Agent) { throw "Native service identity changed while stopping $Agent." }
+                $process.Kill()
+            }
+            $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15))
+        }
+        if (!$process.WaitForExit(15000)) { throw "Native process $($process.Id) still holds $Agent." }
+    } finally { $process.Dispose(); $controller.Dispose() }
+}
+
 function Uninstall-NativeApplication {
     param([string]$ProgramRoot = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG'),
-          [switch]$Confirmed)
+          [switch]$Confirmed, [switch]$StopUnresponsiveService)
     $ErrorActionPreference = 'Stop'
     Assert-UninstallAdministrator
     $ProgramRoot = [IO.Path]::GetFullPath($ProgramRoot).TrimEnd('\')
@@ -77,10 +105,14 @@ function Uninstall-NativeApplication {
     if ($service) {
         if ($service.State -ne 'Stopped') {
             Write-Host 'Stopping Native Agent...'
-            Stop-Service -Name RokoRAGNativeAgent -ErrorAction Stop
-            $controller = Get-Service -Name RokoRAGNativeAgent
-            try { $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
-            finally { $controller.Dispose() }
+            if ($StopUnresponsiveService) {
+                Stop-LastNativeService $service (Join-Path $ProgramRoot 'Native\RokoRAG.Agent.Host.exe')
+            } else {
+                Stop-Service -Name RokoRAGNativeAgent -ErrorAction Stop
+                $controller = Get-Service -Name RokoRAGNativeAgent
+                try { $controller.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60)) }
+                finally { $controller.Dispose() }
+            }
         }
         $result = Invoke-CimMethod -InputObject $service -MethodName Delete
         if ($result.ReturnValue -ne 0) { throw "Windows could not remove Native service (status $($result.ReturnValue))." }

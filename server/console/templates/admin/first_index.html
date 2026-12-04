@@ -11,25 +11,11 @@
   {% elif step == 'model' and choices.route == 'cloud_bifrost' %}
   <button type="button" hx-get="/admin/ai/models/new?source_id={{ choices.provider }}" hx-target="#model-editor" class="rounded border px-3 py-2">Add embedding model to {{ choices.provider_label }}</button>
   <div id="model-editor"></div>
-  {% elif step == 'location' %}
-  <p>Add your Windows folder or share, enable it, then choose the location to verify.</p>
-  <button type="button" hx-get="/admin/storage-sources/new" hx-target="#storage-source-dialog-host" class="rounded border px-3 py-2">Add location</button>
-  <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded border px-3 py-2">Refresh locations</button>
-  <div id="storage-source-dialog-host"></div>
-  <div id="storage-source-list" hx-get="/admin/storage-sources/list" hx-trigger="load" hx-swap="outerHTML"></div>
-  {% elif step == 'folder' %}
-  <p>Choose the folder and file types to index in <strong>{{ choices.source_label }}</strong>.</p>
-  <button type="button" hx-get="/admin/folders/new?source_id={{ choices.source }}" hx-target="#folder-dialog-host" class="rounded border px-3 py-2">Add watched folder</button>
   {% elif step == 'schedule' %}
   <p>Schedule future changes in <strong>{{ choices.folder_label }}</strong> to sync automatically. You can change this later in Indexing.</p>
   <button type="button" hx-get="/admin/indexing/folders/{{ choices.folder }}/schedule" hx-target="#schedule-dialog-host" class="rounded border px-3 py-2">Set a sync schedule</button><div id="schedule-dialog-host"></div>
   {% endif %}
-  {% if step in ['location', 'folder'] %}
-  <div id="folder-dialog-host"></div>
-  <div id="watched-folder-add-status" role="status"></div>
-  <script src="/static/watched-folder-dialog.js"></script>
-  {% endif %}
-  {% if step in ['provider','model','location','folder'] %}
+  {% if step in ['provider','model'] %}
     <span hx-get="/admin/first-index" hx-select="#wizard-controls" hx-target="#wizard-controls" hx-swap="outerHTML"
     hx-trigger="{{ 'modelsChanged' if step in ['provider','model'] else 'foldersChanged' if step == 'folder' else 'sourcesChanged' }} from:body"
     ></span>
@@ -59,7 +45,7 @@
     </fieldset>
   </form>
   {% else %}
-  <form id="wizard-answer" hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#wizard-navigation"
+  <form id="wizard-answer" {% if step in ['location','folder'] %}oninput="this.querySelector('#wizard-primary').disabled = !this.checkValidity()"{% endif %} hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#wizard-navigation"
     {% if step == 'schedule' %}hx-trigger="submit, sync-schedule-changed from:body"{% endif %} class="space-y-4">
     <input type="hidden" name="revision" value="{{ revision }}">
     {% if step == 'embedding' %}
@@ -83,10 +69,44 @@
     <dt>Embedding model</dt><dd>{{ choices.model_label }} · {{ choices.dimensions }} dimensions</dd>
     <dt>Document extraction</dt><dd>OCR {{ 'on' if choices.ocr else 'off' }}{% for key, enabled in (choices.enrichments or {}).items() %}, {{ key }} {{ 'on' if enabled else 'off' }}{% endfor %}</dd></dl>
     <p>Setup will parse a test document and embed its text using these settings.</p>
-    {% elif step == 'location' %}
-    <label>Location <select required name="source">{% for source in sources if source.is_native %}<option value="{{ source.source_id }}" {% if source.source_id == choices.source %}selected{% endif %}>{{ source.display_name }}</option>{% endfor %}</select></label>
-    {% elif step == 'folder' %}
-    <label>Watched folder <select required name="folder">{% for folder in folders if folder.is_active %}<option value="{{ folder.folder_id }}" {% if folder.folder_id == choices.folder %}selected{% endif %}>{{ folder.folder_path }}</option>{% endfor %}</select></label>
+    {% elif step in ['location', 'folder'] %}
+    {% set location = step == 'location' %}
+    {% set key = 'source' if location else 'folder' %}
+    {% set saved = choices.get(key) and mode not in ['new','existing'] %}
+    {% set items = sources|selectattr('is_native')|list if location else folders|selectattr('is_active')|list %}
+    {% set existing = mode == 'existing' and items %}
+    {% set retry = saved and choices.pending_verification == step %}
+    {% set storage_action = 'Retry verification' if retry else
+       ('Verify location' if saved else 'Enable and verify location' if existing else 'Save and verify location') if location else
+       ('Verify folder' if saved or existing else 'Add and verify folder') %}
+    {% set values = draft|default({}) %}
+    <p>{{ 'A location is the drive or Windows share containing the files you want to index.' if location else 'Choose the root or a folder beneath ' ~ choices.source_label ~ ' to index.' }}</p>
+    {% if saved %}
+    <p>Saved {{ step }}: <strong>{{ choices[key ~ '_label'] }}</strong></p>
+    <input type="hidden" name="action" value="verify_saved">
+    {% elif existing %}
+    <input type="hidden" name="mode" value="existing">
+    <label>Choose an existing {{ 'location' if location else 'watched folder' }}
+      <select required name="{{ key }}">{% for item in items %}<option value="{{ item.source_id if location else item.folder_id }}">{{ item.display_name if location else item.folder_path }}</option>{% endfor %}</select>
+    </label>
+    {% elif location %}
+    <input type="hidden" name="mode" value="new">
+    <div>
+      {% include 'admin/partials/storage_source_fields.html' %}
+    </div>
+    {% else %}
+    <input type="hidden" name="mode" value="new">
+    <div role="tree" aria-label="Folders in {{ choices.source_label }}">
+      <label><input type="radio" name="folder_path" required value="." {% if values.folder_path == '.' %}checked{% endif %}> Watch the whole location</label>
+      {% if values.folder_path and values.folder_path != '.' %}<label><input type="radio" name="folder_path" required checked value="{{ values.folder_path }}"> {{ values.folder_path }}</label>{% endif %}
+      <div hx-get="/admin/folders/tree?source_id={{ choices.source|urlencode }}" hx-trigger="load"
+           hx-target="this" hx-select="unset" hx-swap="innerHTML" hx-disabled-elt="this"></div>
+    </div>
+    <label class="block">Include patterns (one per line)<textarea class="block w-full" name="include_patterns" required>{{ values.get('include_patterns', patterns|join('\n')) }}</textarea></label>
+    <label class="block">Exclude patterns (one per line)<textarea class="block w-full" name="exclude_patterns">{{ values.get('exclude_patterns','') }}</textarea></label>
+    {% endif %}
+    {% if items and not existing %}<a class="text-blue-700 underline" href="?mode=existing">Use an existing {{ 'location' if location else 'watched folder' }}</a>{% endif %}
+    {% if existing or saved %}<a class="text-blue-700 underline" href="?mode=new">Add a different {{ 'location' if location else 'watched folder' }}</a>{% endif %}
     {% elif step == 'index' %}
     <p>Index <strong>{{ choices.source_label }} / {{ choices.folder_label }}</strong> now. Future sync schedule: {{ 'saved' if choices.scheduled else 'skipped' }}.</p>
     {% elif step == 'progress' and job %}
@@ -99,14 +119,14 @@
     <span role="status" class="htmx-indicator">{{ 'Preparing the model…' if step == 'model' else 'Verifying pipeline…' if step == 'review' else 'Working…' }}</span>
     {% if step != 'progress' or (job and job.status in ['failed','cancelled','paused','backoff']) %}
     <fieldset id="wizard-navigation" class="flex items-center gap-4">
-      {% if step in ['provider','model','docling','review','folder','schedule','index'] %}
+      {% if step in ['provider','model','docling','review','location','folder','schedule','index'] %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"back"}' class="rounded border px-4 py-2">Back</button>
       {% endif %}
       <div class="ml-auto flex items-center gap-4">
       {% if step == 'schedule' %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"skip"}' class="rounded border px-4 py-2">Skip for now</button>
       {% endif %}
-    <button class="rounded-md bg-blue-700 px-4 py-2 text-white" type="submit" {% if step == 'docling' and not options %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':'Verify location','folder':'Verify folder','schedule':'Continue with saved schedule','index':'Start full index now','progress':'Retry indexing'}.get(step,'Continue') }}</button>
+    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start full index now','progress':'Retry indexing'}.get(step,'Continue') }}</button>
       </div>
     </fieldset>
     {% endif %}

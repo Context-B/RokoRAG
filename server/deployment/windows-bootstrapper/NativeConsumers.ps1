@@ -19,52 +19,105 @@ function Get-NativeConsumerDisposition($Installer, [string]$DepartingSid, [guid]
         # Native directory. On retry, recognize a leftover packaged executable.
         if (!(Test-Path -LiteralPath (Split-Path -Parent $agent))) { return 0 }
         $client = Find-PackagedNativeClient $ProgramRoot
-        if (!$client -or !(Test-Path -LiteralPath $agent -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $agent).Hash -ne (Get-FileHash -LiteralPath $client).Hash) { return 22 }
+        if (!(Test-NativeRemovalReceipt $agent $Controller) -and
+            (!(Test-Path -LiteralPath $agent -PathType Leaf) -or
+            !$client -or (Get-FileHash -LiteralPath $agent).Hash -ne (Get-FileHash -LiteralPath $client).Hash)) {
+            $script:cleanupError = "No matching removal record or packaged executable for $agent."
+            return 22
+        }
         return 0
     }
     if ($service.Description -ne 'RokoRAG native storage and credential service' -or
-        $service.PathName -ine ('"' + $agent + '"') -or $service.State -ne 'Running') { return 22 }
-    # Historical release markers and firewall rules survive older uninstalls.
-    # Establish the binary identity and check the running service's consumers.
-    $client = Find-PackagedNativeClient $ProgramRoot
-    if (!$client -or (Get-FileHash -LiteralPath $agent).Hash -ne (Get-FileHash -LiteralPath $client).Hash) { return 22 }
-    $trust = Read-PackagedNativeTrust $client $agent
-    if ($null -eq $trust -or $trust.controllers -isnot [array]) { return 23 }
-    $paired = $false
-    foreach ($item in $trust.controllers) {
-        if ($item.active -isnot [bool]) { return 23 }
-        if ($item.active) {
-            if ($Controller -eq [guid]::Empty) { return 24 }
-            if ([guid]$item.id -ne $Controller) { return 25 }
-            $paired = $true
+        $service.PathName -ine ('"' + $agent + '"')) {
+        $script:cleanupError = "Unexpected service registration for $agent. Registered path: $($service.PathName)."
+        return 22
+    }
+    if ($service.State -in 'Stopped','Stop Pending' -and (Test-NativeRemovalReceipt $agent $Controller)) { return 0 }
+    $startedForInspection = $false
+    if ($service.State -eq 'Stopped' -and (Test-Path -LiteralPath $agent -PathType Leaf)) {
+        $registration = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent'
+        if ($registration.RokoRAGProvisioner -eq 'WSLC' -and (Test-NativeCleanupRelease (Find-PackagedNativeClient $ProgramRoot) $agent)) {
+            Start-Service -Name RokoRAGNativeAgent -ErrorAction Stop
+            $startedForInspection = $true
         }
     }
-    if (!$paired) {
-        $serviceKey = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent'
-        if ($serviceKey.RokoRAGProvisioner -ne 'WSLC') { return 24 }
+    $approved = $false
+    try {
+        if ($startedForInspection) { $service = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'" }
+        if ($service.State -ne 'Running') {
+            $script:cleanupError = "Cannot check the consumers of $agent while its service is $($service.State)."
+            return 22
+        }
+        # Historical release markers and firewall rules survive older uninstalls.
+        # Establish the binary identity and check the running service's consumers.
+        $client = Find-PackagedNativeClient $ProgramRoot
+        if (!(Test-NativeCleanupRelease $client $agent)) {
+            $script:cleanupError = "No matching package, installation checksum, or verified WSLC publisher for $agent."
+            return 22
+        }
+        try { $trust = Read-PackagedNativeTrust $service $agent }
+        catch { $script:cleanupError = "Could not read pairings from $agent. $($_.Exception.Message)"; return 23 }
+        if ($null -eq $trust -or $trust.controllers -isnot [array]) { return 23 }
+        $paired = $false
+        foreach ($item in $trust.controllers) {
+            if ($item.active -isnot [bool]) { return 23 }
+            if ($item.active) {
+                if ($Controller -eq [guid]::Empty) { return 24 }
+                if ([guid]$item.id -ne $Controller) { return 25 }
+                $paired = $true
+            }
+        }
+        if (!$paired) {
+            $serviceKey = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent'
+            if ($serviceKey.RokoRAGProvisioner -ne 'WSLC') { return 24 }
+        }
+        $approved = $true
+        return 0
+    } finally {
+        if ($startedForInspection -and !$approved) { Stop-Service -Name RokoRAGNativeAgent -ErrorAction Stop }
     }
-    return 0
 }
 
 function Find-PackagedNativeClient([string]$ProgramRoot) {
-    # Query through the MSI-installed copy. The deployed service can run
-    # under a different Windows identity and its binary is not our UAC helper.
-    Get-ChildItem -LiteralPath (Join-Path $ProgramRoot 'Setup') -Directory |
+    # Use the MSI-installed executable as package or publisher evidence.
+    $setup = Join-Path $ProgramRoot 'Setup'
+    if (![IO.Directory]::Exists($setup)) { return }
+    Get-ChildItem -LiteralPath $setup -Directory |
         Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
         Sort-Object { [version]$_.Name } -Descending |
         ForEach-Object { Join-Path $_.FullName 'native-release\native\win-x64\RokoRAG.Agent.Host.exe' } |
         Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
 
-function Read-PackagedNativeTrust([string]$Client, [string]$Agent) {
-    # The registration client authenticates a process running at its own path.
-    # Use the same MSI-protected manifest verifier and service path as setup.
-    $bundle = Split-Path (Split-Path (Split-Path $Client))
-    . (Join-Path (Split-Path $bundle) 'setup\runtime-account.ps1')
-    if (!(Test-RuntimeNativeRelease $Agent $bundle)) { return }
-    $lines = & $Agent --trust-status
-    if ($LASTEXITCODE -eq 0) { return (($lines -join "`n") | ConvertFrom-Json) }
+function Test-NativeRemovalReceipt([string]$Agent, [guid]$Controller) {
+    $receipt = Get-ItemProperty 'HKLM:\SOFTWARE\Context B\RokoRAG\NativeOwnership' -ErrorAction SilentlyContinue
+    # A retry may follow successful credential cleanup and partial file removal.
+    return ($receipt.RemovalInstance -and $receipt.RemovalHash -and $receipt.RemovalController -eq $Controller.ToString('D') -and
+        (!(Test-Path -LiteralPath $Agent) -or $receipt.RemovalHash -eq (Get-FileHash -LiteralPath $Agent).Hash))
+}
+
+function Test-NativeCleanupRelease([string]$Client, [string]$Agent) {
+    for ($path = $Agent; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+        if ((Get-Item -LiteralPath $path -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $hash = (Get-FileHash -LiteralPath $Agent).Hash
+    if ($Client -and $hash -eq (Get-FileHash -LiteralPath $Client).Hash) { return $true }
+    $key = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent'
+    if ($key.RokoRAGProvisioner -ne 'WSLC') { return $false }
+    if ($key.RokoRAGReleaseSha256) { return $key.RokoRAGReleaseSha256 -eq $hash }
+    if (!$Client) { return $false }
+    # Older installs lack a checksum receipt. Use the same publisher check as
+    # Native upgrade and communicate only with the service through its pipe.
+    $packaged = Get-AuthenticodeSignature -LiteralPath $Client
+    $installed = Get-AuthenticodeSignature -LiteralPath $Agent
+    return ($installed.Status -eq 'Valid' -and $packaged.Status -eq 'Valid' -and
+        $installed.SignerCertificate.Subject -eq $packaged.SignerCertificate.Subject)
+}
+
+function Read-PackagedNativeTrust($Service, [string]$Agent, [string]$Operation = 'status') {
+    $reply = [RokoRuntimeSecurity]::NativeCleanupRequest($Service.ProcessId, $Agent, $Operation) | ConvertFrom-Json
+    if ($reply.ok -ne $true) { throw "Native at $Agent rejected $Operation ($($reply.error))." }
+    return $reply.result
 }
 
 function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
@@ -82,7 +135,7 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
     }
     try { Start-NativeDataRemoval $root $Controller }
     catch { $script:cleanupError = $_.Exception.Message; return 35 }
-    try { Uninstall-NativeApplication -ProgramRoot $root -Confirmed | Out-Null }
+    try { Uninstall-NativeApplication -ProgramRoot $root -Confirmed -StopUnresponsiveService | Out-Null }
     catch { $script:cleanupError = $_.Exception.Message; return 27 }
     # Verify runtime removal before retiring the MSI that supplies the recovery client.
     if (Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'") { return 30 }
@@ -116,14 +169,23 @@ function Start-NativeDataRemoval([string]$Root, [guid]$Controller) {
             return
         }
         $agent = Join-Path $Root 'Native\RokoRAG.Agent.Host.exe'
-        $trust = Read-PackagedNativeTrust (Find-PackagedNativeClient $Root) $agent
+        if ($service.State -in 'Stopped','Stop Pending' -and (Test-NativeRemovalReceipt $agent $Controller)) { return }
+        $client = Find-PackagedNativeClient $Root
+        if ($service.PathName -ine ('"' + $agent + '"') -or !(Test-NativeCleanupRelease $client $agent)) {
+            throw "Native service ownership changed at $agent."
+        }
+        $trust = Read-PackagedNativeTrust $service $agent
+        if ($trust.controllers -isnot [array] -or @($trust.controllers | Where-Object {
+            $_.active -isnot [bool] -or ($_.active -and [guid]$_.id -ne $Controller)
+        }).Count) { throw "Native pairing changed at $agent." }
         $instance = [guid]$trust.instance_id
         if ($instance -eq [guid]::Empty) { throw 'Missing Native instance identifier.' }
-        $reply = & $agent --remove-installation-secrets
-        if ($LASTEXITCODE -ne 0 -or (($reply -join "`n") | ConvertFrom-Json).removed -ne $true) {
+        $reply = Read-PackagedNativeTrust $service $agent 'remove-installation-secrets'
+        if ($reply.removed -ne $true) {
             throw 'The runtime account could not remove its installation secrets.'
         }
         $key.SetValue('RemovalController', $Controller.ToString('D'))
+        $key.SetValue('RemovalHash', (Get-FileHash -LiteralPath $agent).Hash)
         $key.SetValue('RemovalInstance', $instance.ToString('D'))
     } finally { $key.Dispose() }
 }
@@ -149,9 +211,11 @@ function Complete-NativeDataRemoval([string]$Root, [guid]$Controller) {
     }
     try {
         $targets = @($data, $recovery | Where-Object { Test-Path -LiteralPath $_ })
-        $targets += @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'Native-backup-*' | Where-Object {
-            $_.Name -cmatch '^Native-backup-[0-9a-f]{32}$' -and [IO.File]::Exists((Join-Path $_.FullName 'RokoRAG.Agent.Host.exe'))
-        } | Select-Object -ExpandProperty FullName)
+        if (Test-Path -LiteralPath $Root) {
+            $targets += @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'Native-backup-*' | Where-Object {
+                $_.Name -cmatch '^Native-backup-[0-9a-f]{32}$' -and [IO.File]::Exists((Join-Path $_.FullName 'RokoRAG.Agent.Host.exe'))
+            } | Select-Object -ExpandProperty FullName)
+        }
         if ($targets.Count) {
             if (!$key -or !$key.GetValue('RemovalInstance') -or $key.GetValue('RemovalController') -ne $Controller.ToString('D')) {
                 throw "Cannot verify Native data ownership at $data."

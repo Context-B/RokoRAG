@@ -13,6 +13,7 @@ $script:failCandidate = $false
 function Get-ManagedNative { return @{ StartName = '.\file-reader' } }
 function Assert-NativeUpdateReady($Service) { return 'test-account' }
 function Stop-ManagedNative {}
+function Save-NativeReleaseReceipt { $script:recordedRelease = Get-Content -LiteralPath $native }
 function Set-RuntimeDirectoryAccess($Path, $Sid) {
     if ($Sid -ne 'test-account') { throw 'Update changed the service account.' }
 }
@@ -42,7 +43,7 @@ try {
     # controller and a copy of the previous service state.
     $success = [guid]::NewGuid()
     $result = Invoke-NativeUpgrade $success
-    if ((Get-Content -LiteralPath $native) -ne 'new' -or (Get-ActiveController $result) -ne $controller) {
+    if ($recordedRelease -ne 'new' -or (Get-Content -LiteralPath $native) -ne 'new' -or (Get-ActiveController $result) -ne $controller) {
         throw 'Native did not switch releases with its existing controller.'
     }
     $savedKey = Join-Path (Get-RecoveryPath $success) 'data/key-record'
@@ -56,7 +57,7 @@ try {
     if ((Get-Content -LiteralPath $native) -ne 'new') { throw 'Discarded candidate before verifying the snapshot.' }
     Set-Content -LiteralPath $savedKey -Value 'existing key record'
     $null = Restore-NativeUpgrade $success
-    if ((Get-Content -LiteralPath $native) -ne 'old' -or (Get-Content -LiteralPath $key) -ne 'existing key record') {
+    if ($recordedRelease -ne 'old' -or (Get-Content -LiteralPath $native) -ne 'old' -or (Get-Content -LiteralPath $key) -ne 'existing key record') {
         throw 'Recovery did not restore the original executable and durable state.'
     }
 

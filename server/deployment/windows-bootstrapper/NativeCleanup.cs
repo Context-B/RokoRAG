@@ -24,6 +24,17 @@ internal static class NativeCleanup
     internal static bool PackagePresent() =>
         MsiEnumRelatedProducts("{705130C3-394C-4F44-A3E3-027B6A4A322B}", 0, 0, new StringBuilder(39)) == 0;
 
+    // Discovery only. The elevated helper verifies ownership before deletion.
+    internal static bool RemnantsPresent()
+    {
+        using var service = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\RokoRAGNativeAgent");
+        using var receipt = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Context B\RokoRAG\NativeOwnership");
+        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG");
+        return PackagePresent() || service != null || receipt != null || Directory.Exists(Path.Combine(root, "Native")) ||
+            Directory.Exists(Path.Combine(root, "Native-Recovery")) ||
+            Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RokoRAG", "WinAgent"));
+    }
+
     // Different users' standalone bundles must not race a last-consumer check
     // with registration of the incoming per-user MSI. Related children share
     // the outer Burn operation and never take this lock.
@@ -115,7 +126,9 @@ internal static class NativeCleanup
             "');$stream=[IO.Compression.GzipStream]::new([IO.MemoryStream]::new($bytes),[IO.Compression.CompressionMode]::Decompress);" +
             "& ([ScriptBlock]::Create([IO.StreamReader]::new($stream).ReadToEnd()));exit $LASTEXITCODE";
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
+            // The loader contains only fixed PowerShell and a base64 literal.
+            // Encoding it a second time can exceed CreateProcess's 32K limit.
+            "-NoProfile -NonInteractive -Command \"" + script + "\"")
         { UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory, Verb = admin ? "open" : "runas", WindowStyle = ProcessWindowStyle.Hidden };
         try
         {
@@ -141,12 +154,12 @@ internal static class NativeCleanup
         0 => (0, "The Native service and setup components have been removed. Installation-owned Native identity and keys were removed."),
         3010 => (3010, "Restart Windows to finish removing the Native setup components."),
         20 => (0, "Native was kept because another Windows installation of RokoRAG is present."),
-        22 => (1603, "Uninstall incomplete. Check that RokoRAGNativeAgent is running from the installed Native directory and matches the packaged executable."),
+        22 => (1603, "Uninstall incomplete. Windows could not verify ownership or state of the installed Native service."),
         23 => (1603, "Uninstall incomplete. Native remains because the service could not confirm its active pairings."),
         24 => (1603, "Uninstall incomplete. Native remains because its pairing or provisioning record could not establish ownership by this deployment."),
         25 => (0, "Native was kept because the service is paired to a different deployment."),
         26 => (1603, "Uninstall incomplete. Native remains because Windows Installer could not verify the Native package identity."),
-        27 => (1603, "Uninstall incomplete. Windows could not remove the managed Native runtime. Close running Native programs and retry."),
+        27 => (1603, "Uninstall incomplete. Windows could not stop or remove the managed Native runtime."),
         28 => (1603, "Uninstall incomplete. The Native setup MSI is still registered."),
         30 => (1603, "Uninstall incomplete. The RokoRAGNativeAgent service remains."),
         31 => (1603, "Uninstall incomplete. The installed Native binaries remain."),

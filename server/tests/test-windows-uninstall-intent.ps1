@@ -6,6 +6,7 @@ $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path $Bootstrapper).Path)
 $type = $assembly.GetType('RokoRAG.Bootstrap.Bootstrapper', $true)
 $guard = $type.GetMethod('CanClean', [Reflection.BindingFlags]'Static,NonPublic')
 $orphan = $type.GetMethod('CanOfferNativeRecovery', [Reflection.BindingFlags]'Static,NonPublic')
+$freshInstall = $type.GetMethod('CanRecoverBeforeInstall', [Reflection.BindingFlags]'Static,NonPublic')
 $relation, $resume, $action = $guard.GetParameters()[1..3].ParameterType
 $count = 0
 foreach ($kind in [Enum]::GetValues($relation)) {
@@ -17,6 +18,15 @@ foreach ($kind in [Enum]::GetValues($relation)) {
                 if ($orphan.Invoke($null,$argsForRecovery) -ne ($fresh -and !$registered)) { throw 'Unexpected Native recovery action.' }
                 $argsForRecovery[4] = $true
                 if ($orphan.Invoke($null,$argsForRecovery)) { throw 'Passthrough launched Native recovery.' }
+                $inputs = @($false,$false,$registered,$kind,$continuation,$false,$launch,[Enum]::Parse($action,'Install'))
+                if ($freshInstall.Invoke($null,$inputs) -ne ($fresh -and !$registered)) { throw 'Unexpected install cleanup.' }
+                foreach ($index in 0,1,5) {
+                    $inputs[$index] = $true
+                    if ($freshInstall.Invoke($null,$inputs)) { throw 'Related, resumed, or passthrough install cleaned Native.' }
+                    $inputs[$index] = $false
+                }
+                $inputs[7] = [Enum]::Parse($action,'Repair')
+                if ($freshInstall.Invoke($null,$inputs)) { throw 'Repair cleaned Native.' }
             }
         }
         foreach ($case in @(

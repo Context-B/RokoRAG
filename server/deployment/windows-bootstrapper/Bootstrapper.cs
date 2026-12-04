@@ -24,6 +24,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
     bool registered, ownsStop, finished, operationStarted, showingResult;
     bool desktopRuntimeReady, aspNetRuntimeReady, foundRelatedBundle;
     bool explicitUninstall, deletingLocalData;
+    bool planningAfterNativeRecovery;
     Guid? nativeAfterApply;
     Mutex? nativeMaintenance;
     FileStream? maintenanceLock, startupLock;
@@ -142,15 +143,22 @@ internal sealed class Bootstrapper : BootstrapperApplication
     protected override void OnDetectComplete(DetectCompleteEventArgs args) => Post(() =>
     {
         if (args.Status < 0) { Finish(args.Status, "Windows could not check the installed RokoRAG packages."); return; }
+        if (planningAfterNativeRecovery)
+        {
+            // The previous detection may still report the removed MSI present.
+            // Keep the maintenance mutex through this fresh detect and plan.
+            Begin(LaunchAction.Install);
+            return;
+        }
         if (action == LaunchAction.Help)
         {
             Finish(0, "Run RokoRAG Setup to install. Use /repair or /uninstall for maintenance, and /quiet to run without prompts.");
             return;
         }
         if (!foundRelatedBundle && CanOfferNativeRecovery(Interactive, registered, command.Relation, command.Resume, command.Passthrough, action) &&
-            !File.Exists(MaintenanceStop.Launcher) && NativeCleanup.PackagePresent())
+            !HasSetupToResume() && NativeCleanup.RemnantsPresent())
         {
-            window.SetWizardActions("The Native setup components remain on this PC. Setup can check whether another installation still needs them.",
+            window.SetWizardActions("Native components remain on this PC. Install RokoRAG will request Windows administrator approval to remove unused components before installing. Native components used by another installation are kept.",
                 ("Close", () => Finish(0)), ("Remove remaining Native components", RemoveOrphanNative),
                 ("Install RokoRAG", () =>
                 {
@@ -207,6 +215,15 @@ internal sealed class Bootstrapper : BootstrapperApplication
         bool passthrough, LaunchAction action) => interactive && !registered && relation == RelationType.None &&
         !passthrough && resume is (ResumeType.None or ResumeType.Arp) && action is (LaunchAction.Install or LaunchAction.Modify);
 
+    internal static bool CanRecoverBeforeInstall(bool relatedBundle, bool hasSetupToResume, bool registered,
+        RelationType relation, ResumeType resume, bool passthrough, LaunchAction original, LaunchAction requested) =>
+        requested == LaunchAction.Install && !relatedBundle && !hasSetupToResume &&
+        CanOfferNativeRecovery(true, registered, relation, resume, passthrough, original);
+
+    static bool HasSetupToResume() => File.Exists(MaintenanceStop.Launcher) || MaintenanceStop.Running() || MaintenanceStop.Pending ||
+        new[] { "ready", "deployment.json", "resume.json", "active-release.json", "update.json", "settings-rollback.json" }
+            .Any(name => File.Exists(Path.Combine(MaintenanceStop.Root, name)));
+
     async void RemoveOrphanNative()
     {
         operationStarted = true;
@@ -249,7 +266,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
             { Finish(1602); return; }
             if (!Related && action is LaunchAction.Install or LaunchAction.Uninstall or LaunchAction.Repair)
             {
-                if (!command.Passthrough) nativeMaintenance = NativeCleanup.Acquire();
+                if (!command.Passthrough) nativeMaintenance ??= NativeCleanup.Acquire();
                 if (action == LaunchAction.Install)
                 {
                     WindowsHost.Check();
@@ -279,6 +296,25 @@ internal sealed class Bootstrapper : BootstrapperApplication
                             throw new IOException("Free space or attach a local data drive. " + string.Join(" ", drives.Select(d =>
                                 $"{d.Name} has {d.AvailableFreeSpace / 1e9:N2} GB free and needs {Required(d) / 1e9:N2} GB.")));
                     }
+                    if (!planningAfterNativeRecovery && CanRecoverBeforeInstall(foundRelatedBundle, HasSetupToResume(), registered,
+                        command.Relation, command.Resume, command.Passthrough, command.Action, requested) && NativeCleanup.RemnantsPresent())
+                    {
+                        while (true)
+                        {
+                            window.SetStatus("Checking Native ownership and removing unused components before installation. Windows may request administrator approval.", working: true);
+                            window.Update();
+                            var cleanup = await Task.Run(() => NativeCleanup.Run(NativeCleanup.OrphanController(), Interactive));
+                            engine.Log(LogLevel.Standard, cleanup.Message);
+                            if (cleanup.Code == 0) break;
+                            if (cleanup.Code == 3010 || !Interactive || !await Confirm(cleanup.Message, "Retry"))
+                            { Finish(cleanup.Code, cleanup.Message); return; }
+                        }
+                        planningAfterNativeRecovery = true;
+                        window.SetStatus("Checking Windows packages before installing RokoRAG…", working: true);
+                        engine.Detect(window.Handle);
+                        return;
+                    }
+                    planningAfterNativeRecovery = false;
                 }
                 if (explicitUninstall && HasDeploymentFiles()) Directory.CreateDirectory(MaintenanceStop.Root);
                 if (Directory.Exists(MaintenanceStop.Root))

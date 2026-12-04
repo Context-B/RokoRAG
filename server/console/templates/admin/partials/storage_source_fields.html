@@ -1,0 +1,22 @@
+      <label class="block text-sm font-medium text-slate-700">Location type
+        <select name="source_type" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+          {% for key, label in [('local_ntfs', 'Local NTFS folder'), ('smb', 'SMB / Windows share'), ('mapped_drive', 'Mapped network drive')] %}
+          <option value="{{ key }}" {% if values.source_type == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+
+      <label class="block text-sm font-medium text-slate-700">Display name
+        <input name="display_name" value="{{ values.display_name }}" required placeholder="Finance documents" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+      </label>
+
+      <label class="block text-sm font-medium text-slate-700">Location path
+        <input name="source_location" value="{{ values.source_location }}" required placeholder="C:\Documents or \\server\share" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm">
+        <span class="mt-1 block text-xs text-slate-500">For an entire drive, enter <code>D:</code> or <code>D:\</code>. For a share, use <code>\\server\share</code>.</span>
+      </label>
+
+      <input type="hidden" name="auth_mode" value="service_context">
+      <div class="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+        Access uses the Native Agent's Windows account. Mapped drives must exist in that account's session; use a UNC share path for services. NFS and stored-credential access are not implemented by this provider.
+      </div>
