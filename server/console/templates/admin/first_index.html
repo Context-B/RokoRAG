@@ -15,16 +15,19 @@
   <p>Add your Windows folder or share, enable it, then choose the location to verify.</p>
   <button type="button" hx-get="/admin/storage-sources/new" hx-target="#storage-source-dialog-host" class="rounded border px-3 py-2">Add location</button>
   <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded border px-3 py-2">Refresh locations</button>
-  <div id="storage-source-dialog-host"></div><div id="folder-dialog-host"></div>
+  <div id="storage-source-dialog-host"></div>
   <div id="storage-source-list" hx-get="/admin/storage-sources/list" hx-trigger="load" hx-swap="outerHTML"></div>
   {% elif step == 'folder' %}
   <p>Choose the folder and file types to index in <strong>{{ choices.source_label }}</strong>.</p>
   <button type="button" hx-get="/admin/folders/new?source_id={{ choices.source }}" hx-target="#folder-dialog-host" class="rounded border px-3 py-2">Add watched folder</button>
-  <div id="folder-dialog-host"></div><div id="watched-folder-add-status" role="status"></div>
-  <script src="/static/watched-folder-dialog.js"></script>
   {% elif step == 'schedule' %}
   <p>Schedule future changes in <strong>{{ choices.folder_label }}</strong> to sync automatically. You can change this later in Indexing.</p>
   <button type="button" hx-get="/admin/indexing/folders/{{ choices.folder }}/schedule" hx-target="#schedule-dialog-host" class="rounded border px-3 py-2">Set a sync schedule</button><div id="schedule-dialog-host"></div>
+  {% endif %}
+  {% if step in ['location', 'folder'] %}
+  <div id="folder-dialog-host"></div>
+  <div id="watched-folder-add-status" role="status"></div>
+  <script src="/static/watched-folder-dialog.js"></script>
   {% endif %}
   {% if step in ['provider','model','location','folder'] %}
     <span hx-get="/admin/first-index" hx-select="#wizard-controls" hx-target="#wizard-controls" hx-swap="outerHTML"

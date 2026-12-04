@@ -22,6 +22,16 @@ from console.services.oidc_auth_service import Principal
 from shared.permissions import INDEXING_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, console_access_allowed
 
 
+@pytest.mark.parametrize('step', ['location', 'folder'])
+def test_watched_folder_dialog_controls_load_on_both_wizard_pages(step):
+    """GIVEN either folder-creation entry point WHEN it renders THEN the dialog can bind selection and save feedback."""
+    html = wizard.templates.get_template('admin/first_index.html').render(step=step, choices={}, can_edit=True)
+    script = '/static/watched-folder-dialog.js'
+    assert html.count(script) == 1
+    for target in ('id="folder-dialog-host"', 'id="watched-folder-add-status"'):
+        assert html.count(target) == 1 and html.index(target) < html.index(script)
+
+
 @pytest.mark.parametrize(('ready', 'error'), [(False, ''), (False, 'Download interrupted'), (True, '')])
 def test_download_page_navigation(ready, error):
     """GIVEN a pending, failed or ready model WHEN setup renders THEN only a ready model enables Continue."""
