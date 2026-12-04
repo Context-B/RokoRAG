@@ -1226,7 +1226,7 @@ def new_watched_folder(request: Request, source_id: str = "") -> HTMLResponse:
         values=WatchedFolderInput(
             source_id=selected.source_id if selected else "",
             folder_path="",
-            include_patterns="*",
+            include_patterns="\n".join(supported_include_patterns()),
         ),
     )
 

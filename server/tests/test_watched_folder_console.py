@@ -1,3 +1,8 @@
+"""Exercise watched-folder Console forms, scope rules, and template rendering.
+
+Pytest and unittest discover the test cases. They read local templates and
+parser configuration and substitute fixtures for external services.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -289,6 +294,21 @@ class WatchedFolderTemplateTests(unittest.TestCase):
                 for pattern in ('*.wav', '*.mp3', '*.m4a', '*.aac', '*.ogg', '*.flac'):
                     self.assertEqual(pattern in html, enabled == 'true', pattern)
                 self.assertIn('*.pdf', html)
+
+    def test_new_folder_starts_with_the_supported_patterns(self):
+        """GIVEN either audio setting WHEN Add watched folder opens THEN it pre-fills the supported globs one per line."""
+        from fastapi import Request
+        from console.main import new_watched_folder
+
+        request = Request({'type': 'http', 'headers': []})
+        guidance = {'selected_source': SimpleNamespace(source_id='drive', display_name='Drive D')}
+        for enabled in ('false', 'true'):
+            with self.subTest(enabled=enabled), patch.dict('os.environ', ROKORAG_AUDIO_ENABLED=enabled), \
+                    patch('console.main.watched_folder_guidance', return_value=guidance):
+                html = new_watched_folder(request, 'drive').body.decode()
+                patterns = '\n'.join(supported_include_patterns())
+                self.assertIn(f'required>{patterns}</textarea>', html)
+                self.assertIn(f'data-patterns="{patterns}"', html)
 
     def test_supported_types_button_contains_patterns_without_submitting(self):
         """
