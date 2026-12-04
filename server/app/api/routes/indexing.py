@@ -44,10 +44,13 @@ class DoclingEnrichmentChoice(BaseModel):
 
 
 class DoclingParsingChoice(BaseModel):
+    """A pipeline update can omit audio to retain an existing preference."""
+
     model_config = ConfigDict(extra="forbid")
     ocr_enabled: StrictBool
     timeout_seconds: StrictInt = Field(ge=30, le=3600)
     choices: DoclingEnrichmentChoice | None = None
+    audio_enabled: StrictBool | None = None
 
 
 @router.post('/docling/verify-pipeline')
@@ -70,10 +73,11 @@ def get_docling_parsing_options():
 
 @router.put('/docling/parsing-options')
 def set_docling_parsing_options(choice: DoclingParsingChoice):
+    """Persist permitted preferences together and return the effective settings."""
     try:
         service = DoclingParsingSettings()
         service.save(choice.ocr_enabled, choice.choices.model_dump() if choice.choices is not None else None,
-                     choice.timeout_seconds)
+                     choice.timeout_seconds, choice.audio_enabled)
         return service.get()
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

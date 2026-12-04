@@ -25,7 +25,7 @@ def pipeline_signature(conn):
             (SELECT d.revision FROM ai.model_deployments d JOIN ai.embedding_profiles p
                 ON d.id::text=p.bifrost_model_id WHERE p.is_active AND p.is_default),
             (SELECT jsonb_object_agg(setting_key, setting_value) FROM admin.settings
-                WHERE setting_key IN ('docling_do_ocr','docling_timeout_seconds',
+                WHERE setting_key IN ('docling_do_ocr','docling_timeout_seconds','docling_transcribe_audio',
                                       'docling_enrichment_code','docling_enrichment_formula')))
     """).fetchone()[0]
 

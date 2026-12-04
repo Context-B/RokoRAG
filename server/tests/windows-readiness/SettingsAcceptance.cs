@@ -14,10 +14,21 @@ internal static class SettingsAcceptance
             ["runtime"] = "wsl-containers", ["version"] = 2, ["stack"] = "test",
             ["observability"] = false, ["native_agent"] = true, ["insecure_local_development"] = false,
             ["settings"] = new JsonObject(),
-            ["wsl_containers"] = new JsonObject { ["memory_mb"] = 4096, ["cpu_count"] = 2, ["storage_path"] = directory },
+            ["wsl_containers"] = new JsonObject { ["memory_mb"] = DeploymentProfile.MinimumMonitoringMemory, ["cpu_count"] = 2, ["storage_path"] = directory },
             ["ingress"] = new JsonObject { ["hostname"] = "console.test", ["mode"] = "generated",
                 ["revision"] = Guid.NewGuid().ToString("N"), ["version"] = 1 }
         };
+        var upgrade = DeploymentProfile.Parse(document.ToJsonString()).Document;
+        upgrade["settings"]!["DOCLING_AUDIO_ENABLED"] = "false";
+        DeploymentProfile.EnableUpdateServices(upgrade);
+        foreach (string device in new[] { "", "GPU-" + Guid.NewGuid() })
+        {
+            upgrade["settings"]!["DOCLING_GPU_UUID"] = device;
+            var parsed = DeploymentProfile.Parse(upgrade.ToJsonString());
+            if ((string?)parsed.Document["settings"]!["DOCLING_AUDIO_ENABLED"] != "true" ||
+                parsed.GpuFor("docling-audio") != device)
+                throw new Exception("Upgrade did not provision audio on the selected Docling device.");
+        }
         string original = document.ToJsonString();
         Exception? uiFailure = null;
         var thread = new Thread(() =>
@@ -29,12 +40,12 @@ internal static class SettingsAcceptance
                 var controls = ((StackPanel)window.Fields.Children[0]).Children;
                 var inputs = controls.OfType<TextBox>().ToArray();
                 var choices = controls.OfType<ComboBox>().ToArray();
-                if (window.Heading.Text != "Change RokoRAG settings" || inputs[0].Text != "4096" ||
+                if (window.Heading.Text != "Change RokoRAG settings" || inputs[0].Text != DeploymentProfile.MinimumMonitoringMemory.ToString() ||
                     inputs[1].Text != "2" || window.Next.IsEnabled || !window.Description.Text.Contains(directory))
                     throw new Exception("The editor did not open with the saved resources.");
                 inputs[0].Text = "";
                 if (window.Next.IsEnabled) throw new Exception("Invalid memory enabled Save.");
-                inputs[0].Text = "4096";
+                inputs[0].Text = DeploymentProfile.MinimumMonitoringMemory.ToString();
                 inputs[1].Text = "";
                 if (!window.Next.IsEnabled) throw new Exception("Selecting WSL default did not enable Save.");
                 inputs[1].Text = "2";

@@ -153,7 +153,8 @@ class ResourceSelectionTests(unittest.TestCase):
         with patch.dict('os.environ', {'ROKORAG_AUDIO_ENABLED': 'false'}):
             with self.assertRaisesRegex(ValueError, 'Audio transcription is disabled'):
                 DoclingApiClient._service_url('audio')
-        with patch.dict('os.environ', {'ROKORAG_AUDIO_ENABLED': 'true', 'ROKORAG_AUDIO_URL': 'http://audio:5001'}):
+        with patch('app.dataservices.docling_api_client.audio_enabled', return_value=True), \
+                patch.dict('os.environ', {'ROKORAG_AUDIO_URL': 'http://audio:5001'}):
             self.assertEqual(DoclingApiClient._service_url('audio'), 'http://audio:5001')
         with patch('shared.docling_models.status', return_value={'state': 'downloading'}):
             with self.assertRaisesRegex(ParserBusy, 'downloading'):

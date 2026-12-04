@@ -140,6 +140,13 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         commands.Wsl("run", "--rm", "-u", "0", "-v", $"{Name("models")}:/var/lib/rokorag/models",
             "--entrypoint", "/app/.venv/bin/python", (string)services["rokorag"]!["image"]!,
             "-c", "from shared.docling_models import prepare; prepare('rapidocr-latin')");
+        if (services.ContainsKey("docling-audio"))
+        {
+            activity?.Invoke("Preparing Whisper tiny for audio transcription");
+            commands.Wsl("run", "--rm", "-u", "0", "-v", $"{Name("models")}:/var/lib/rokorag/models",
+                "--entrypoint", "/app/.venv/bin/python", (string)services["rokorag"]!["image"]!,
+                "-c", "from shared.docling_models import prepare; prepare('whisper-tiny')");
+        }
         foreach (string service in ServiceOrder.Where(services.ContainsKey))
         {
             if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
@@ -348,7 +355,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     }
 
     static readonly string[] ServiceOrder = {"keeper","one-time-clickhouse-user-scripts","clickhouse",
-            "one-time-signoz-schema-migrator","signoz","otel-collector","native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","bifrost",
+            "one-time-signoz-schema-migrator","signoz","otel-collector","native-gateway","rabbitmq","traefik","keycloak","fastembed","docling","docling-audio","bifrost",
             "oauth2-proxy","signoz-authz","native-configuration-worker","keycloak-audit-worker",
             "rokorag","mcp-direct","mcp-claude","mcp-tunnel-manager","console","docling-model-worker","indexing-worker","scan-worker"};
 

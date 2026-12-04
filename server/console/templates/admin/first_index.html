@@ -63,11 +63,12 @@
     {% elif step == 'docling' and options %}
     <label class="block"><input name="ocr" type="checkbox" {% if choices.get('ocr',options.ocr_enabled) %}checked{% endif %}> Read scanned text and images with OCR</label>
     {% for name in ['code','formula'] %}<label class="block"><input type="checkbox" name="{{ name }}" {% if not options.gpu_available %}disabled{% endif %} {% if (choices.get('enrichments') or options.choices)[name] %}checked{% endif %}> Extract {{ name }} (requires a GPU)</label>{% endfor %}
-    <p>Audio transcription is {{ 'available' if audio else 'disabled on this installation' }}.</p>
+    <label class="block"><input name="audio_enabled" type="checkbox" {% if not options.audio_available %}disabled{% elif choices.get('audio',options.audio_enabled) %}checked{% endif %}> Transcribe audio files</label>
+    {% if not options.audio_available %}<p>Audio transcription support is not installed.</p>{% endif %}
     {% elif step == 'review' %}
     <dl><dt>Embedding location</dt><dd>{{ choices.provider_label if choices.route == 'cloud_bifrost' else 'On this machine' }}</dd>
     <dt>Embedding model</dt><dd>{{ choices.model_label }} · {{ choices.dimensions }} dimensions</dd>
-    <dt>Document extraction</dt><dd>OCR {{ 'on' if choices.ocr else 'off' }}{% for key, enabled in (choices.enrichments or {}).items() %}, {{ key }} {{ 'on' if enabled else 'off' }}{% endfor %}</dd></dl>
+    <dt>Document extraction</dt><dd>OCR {{ 'on' if choices.ocr else 'off' }}, audio transcription {{ 'on' if choices.audio else 'off' }}{% for key, enabled in (choices.enrichments or {}).items() %}, {{ key }} {{ 'on' if enabled else 'off' }}{% endfor %}</dd></dl>
     <p>Setup will parse a test document and embed its text using these settings.</p>
     {% elif step in ['location', 'folder'] %}
     {% set location = step == 'location' %}

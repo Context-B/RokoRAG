@@ -1,3 +1,8 @@
+"""Send files to the Docling service selected by format and stream extracted chunks.
+
+DoclingApiClient reads pipeline settings, performs HTTP requests, and spools
+responses to temporary storage while producing chunks for indexing workers.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -46,7 +51,7 @@ class DoclingApiClient:
     def _service_url(source_format):
         if source_format == 'audio':
             if not audio_enabled():
-                raise ValueError('Audio transcription is disabled. Enable audio processing in setup.')
+                raise ValueError('Audio transcription is disabled. Enable transcription in Pipeline config when audio support is installed.')
             return os.environ.get('ROKORAG_AUDIO_URL', 'http://docling-audio:5001')
         return settings.docling_url
 

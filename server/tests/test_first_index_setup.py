@@ -182,7 +182,7 @@ def onboarding_database():
         assert conn.info.dbname.startswith('rokorag_pipeline_test_')
         conn.execute('CREATE SCHEMA indexing; CREATE SCHEMA crawl; CREATE SCHEMA ai; CREATE SCHEMA admin; '
                      'CREATE TABLE crawl.folders(id uuid); CREATE TABLE ai.embedding_profiles(is_active bool,is_default bool,bifrost_model_id text); '
-                     'CREATE TABLE admin.settings(setting_key text, setting_value text); CREATE TABLE ai.model_deployments(id uuid,revision int); '
+                     'CREATE TABLE admin.settings(setting_key text PRIMARY KEY, setting_value text, updated_at timestamptz); CREATE TABLE ai.model_deployments(id uuid,revision int); '
                      'CREATE TABLE indexing.sync_schedules(folder_id uuid, updated_at timestamptz); '
                      'CREATE TABLE indexing.bulk_index_jobs(id uuid, folder_id uuid, mode text, status text, indexed_count int)')
         migration = Path('deployment/sql/migrations/indexing/040_first_index_setup.sql').read_text().split('-- migrate:down')[0]
@@ -198,6 +198,30 @@ def fresh_install(onboarding_database, monkeypatch):
         conn.execute("DELETE FROM indexing.bulk_index_jobs; DELETE FROM indexing.sync_schedules; DELETE FROM admin.settings; "
                      "UPDATE indexing.first_index_setup SET step='embedding',revision=0,choices='{}'")
     return onboarding_database
+
+
+@pytest.mark.postgres
+def test_transcription_preference_survives_console_sessions(fresh_install, monkeypatch):
+    """GIVEN CPU audio support WHEN the preference changes THEN workers and folder forms share the durable choice."""
+    from app.services.docling_parsing_settings import DoclingParsingSettings
+    from console.services.file_type_service import supported_include_patterns
+    from shared.docling_audio import audio_enabled
+
+    monkeypatch.setenv('ROKORAG_AUDIO_ENABLED', 'true')
+    monkeypatch.setenv('ROKORAG_AUDIO_DEFAULT', 'false')
+    monkeypatch.delenv('ROKORAG_PARSING_GPU_UUID', raising=False)
+    service = DoclingParsingSettings(fresh_install)
+    assert not audio_enabled() and '*.wav' not in supported_include_patterns()
+    service.save(True, None, 300, True)
+    assert audio_enabled() and '*.wav' in supported_include_patterns()
+    service.save(True, None, 300)
+    assert DoclingParsingSettings(fresh_install).get()['audio_enabled']
+    service.save(True, None, 300, False)
+    monkeypatch.delenv('ROKORAG_AUDIO_DEFAULT')
+    assert not audio_enabled()
+    with psycopg.connect(fresh_install) as conn:
+        conn.execute("DELETE FROM admin.settings WHERE setting_key='docling_transcribe_audio'")
+    assert audio_enabled()  # Existing Linux installation with transcription enabled before upgrade.
 
 
 @pytest.mark.postgres
@@ -244,7 +268,7 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
     route = 'cloud_bifrost' if cloud else 'local_fastembed'
     model_id = str(uuid4()) if cloud else wizard.DEFAULT_MODEL
     api = Mock()
-    api.docling_parsing_options.return_value = dict(ocr_enabled=True, choices={}, gpu_available=False, timeout_seconds=300)
+    api.docling_parsing_options.return_value = dict(ocr_enabled=True, choices={}, gpu_available=False, timeout_seconds=300, audio_available=True, audio_enabled=False)
     api.verify_pipeline.return_value = dict(route=route, model=model_id, dimensions=384)
     api.storage_sources.return_value = [SimpleNamespace(source_id=source, display_name='Files', is_native=True,
                                                         can_browse=True, revision=1)]

@@ -37,7 +37,8 @@ class ParsingOptionsTests(unittest.TestCase):
         with patch('app.services.docling_parsing_settings.psycopg.connect', return_value=connection) as connect, \
              patch('app.services.docling_parsing_settings.DoclingEnrichmentSettings.gpu_available', return_value=True), \
              patch('app.services.docling_parsing_settings.settings', docling_do_ocr=True, docling_timeout_seconds=300):
-            self.assertEqual(service.get(), {'ocr_enabled': True, 'timeout_seconds': 300,
+            self.assertEqual(service.get(), {'audio_enabled': False, 'audio_available': False,
+                                             'ocr_enabled': True, 'timeout_seconds': 300,
                                              'choices': OFF, 'gpu_available': True})
             service.save(False, {**OFF, 'code': True}, 600)
         self.assertEqual(connect.call_count, 2)  # one read and one transaction for all writes
@@ -81,7 +82,7 @@ class ParsingOptionsTests(unittest.TestCase):
             self.assertEqual(client.get('/indexing/docling/parsing-options').json()['ocr_enabled'], True)
             self.assertEqual(client.put('/indexing/docling/parsing-options', json={
                 'ocr_enabled': False, 'timeout_seconds': 600, 'choices': OFF}).status_code, 200)
-            service.save.assert_called_once_with(False, OFF, 600)
+            service.save.assert_called_once_with(False, OFF, 600, None)
             self.assertEqual(client.put('/indexing/docling/parsing-options', json={
                 'ocr_enabled': 'false', 'timeout_seconds': 600, 'choices': OFF}).status_code, 422)
             self.assertEqual(client.put('/indexing/docling/parsing-options', json={
@@ -100,7 +101,7 @@ class ParsingOptionsTests(unittest.TestCase):
           assigned device.
         """
         service = MagicMock()
-        service.docling_parsing_options.return_value = {'ocr_enabled': True, 'timeout_seconds': 300,
+        service.docling_parsing_options.return_value = {'audio_available': True, 'audio_enabled': False, 'ocr_enabled': True, 'timeout_seconds': 300,
                                                         'choices': OFF, 'gpu_available': True}
         identity = MagicMock()
         identity.get_state.return_value = SimpleNamespace(setup_required=False, identity_mode='local')
@@ -115,28 +116,28 @@ class ParsingOptionsTests(unittest.TestCase):
             self.assertIn('name="ocr_enabled"', form.text)
             self.assertIn('hx-get="/admin/ai/parsing/model-status" hx-trigger="load, every 5s" hx-target="this"', form.text)
             self.assertIn('name="ocr_enabled" class="mt-1" data-saved-checked="true" checked', form.text)
-            self.assertEqual(form.text.count('<input type="checkbox"'), 3)
+            self.assertEqual(form.text.count('<input type="checkbox"'), 4)
             self.assertIn('name="timeout_seconds" min="30" max="3600"', form.text)
             self.assertIn('value="300" data-saved-value="300"', form.text)
             self.assertNotIn('Chart extraction', form.text)
             self.assertEqual(form.text.count('Save parsing options'), 1)
             self.assertIn('button type="submit" disabled', form.text)
 
-            def save_options(ocr_enabled, choices, timeout_seconds):
+            def save_options(ocr_enabled, choices, timeout_seconds, audio_enabled):
                 service.docling_parsing_options.return_value = {
-                    'ocr_enabled': ocr_enabled, 'timeout_seconds': timeout_seconds,
+                    'audio_available': True, 'audio_enabled': audio_enabled, 'ocr_enabled': ocr_enabled, 'timeout_seconds': timeout_seconds,
                     'choices': choices, 'gpu_available': True}
 
             service.save_docling_parsing_options.side_effect = save_options
             saved = client.post('/admin/ai/parsing/options', data={
-                'ocr_enabled': 'on', 'timeout_seconds': '600', 'code': 'on'})
-            service.save_docling_parsing_options.assert_called_once_with(True, {**OFF, 'code': True}, 600)
+                'ocr_enabled': 'on', 'timeout_seconds': '600', 'code': 'on', 'audio_enabled': 'on'})
+            service.save_docling_parsing_options.assert_called_once_with(True, {**OFF, 'code': True}, 600, True)
             self.assertIn('name="code" class="mt-1" data-saved-checked="true" checked', saved.text)
             self.assertIn('button type="submit" disabled', saved.text)
             self.assertIn('value="600" data-saved-value="600"', saved.text)
             service.docling_parsing_options.return_value['gpu_available'] = False
             client.post('/admin/ai/parsing/options', data={'timeout_seconds': '300'})
-            service.save_docling_parsing_options.assert_called_with(False, None, 300)
+            service.save_docling_parsing_options.assert_called_with(False, None, 300, False)
             rejected = client.post('/admin/ai/parsing/options', data={
                 'timeout_seconds': '300', 'chart_extraction': 'on'})
             self.assertIn('Invalid parsing option', rejected.text)

@@ -16,7 +16,13 @@ picture-classification settings are ignored, and existing indexed text is not re
 
 ## Audio transcription
 
-Audio is a separate optional service. To enable or disable it on an existing Linux
+Windows Setup installs the audio service and prepares Whisper tiny on both CPU and GPU installations.
+In the first-index wizard or **Pipeline config → Document parsing**, select **Transcribe audio files**
+when you want to index speech. New installations start with transcription unchecked. When enabling it
+for an existing watched folder, make sure its include patterns match your audio files. Turning it off
+skips audio on subsequent indexing and preserves existing transcripts.
+
+To install or remove the audio service on an existing Linux
 installation, rerun `sudo ./setup.sh` from the release folder. At **Enable Docling
 audio transcription?**, enter **y** to enable it or **n** to disable it. Press
 **Enter** to keep the saved choice. New installations default to disabled.

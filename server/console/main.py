@@ -930,8 +930,10 @@ def docling_model_status(request: Request):
 
 def docling_options_response(request: Request, *, message: str = '', error: str = '') -> HTMLResponse:
     ocr_enabled, choices, timeout_seconds, gpu_available = None, None, None, False
+    audio_available = audio_enabled = False
     try:
         result = indexing_service().docling_parsing_options()
+        audio_available, audio_enabled = result['audio_available'], result['audio_enabled']
         ocr_enabled, choices, timeout_seconds, gpu_available = (
             result['ocr_enabled'], result['choices'], result['timeout_seconds'], result['gpu_available'])
         if type(ocr_enabled) is not bool or type(gpu_available) is not bool or \
@@ -945,7 +947,7 @@ def docling_options_response(request: Request, *, message: str = '', error: str 
     return templates.TemplateResponse(
         request=request, name='admin/partials/docling_options.html',
         context={'ocr_enabled': ocr_enabled, 'choices': choices, 'timeout_seconds': timeout_seconds,
-                 'gpu_available': gpu_available,
+                 'gpu_available': gpu_available, 'audio_enabled': audio_enabled, 'audio_available': audio_available,
                  'message': message, 'error': error})
 
 
@@ -957,7 +959,7 @@ def docling_options_config(request: Request) -> HTMLResponse:
 @app.post('/admin/ai/parsing/options', response_class=HTMLResponse)
 async def save_docling_options_config(request: Request) -> HTMLResponse:
     form = await request.form()
-    if any(name not in {'ocr_enabled', 'timeout_seconds', *_ENRICHMENT_NAMES} for name in form):
+    if any(name not in {'ocr_enabled', 'audio_enabled', 'timeout_seconds', *_ENRICHMENT_NAMES} for name in form):
         return docling_options_response(request, error='Invalid parsing option.')
     if any(value != 'on' for name, value in form.items() if name != 'timeout_seconds'):
         return docling_options_response(request, error='Invalid parsing option value.')
@@ -975,7 +977,8 @@ async def save_docling_options_config(request: Request) -> HTMLResponse:
             raise IndexingServiceError('RokoRAG returned invalid Docling parsing options.')
         choices = ({name: form.get(name) == 'on' for name in _ENRICHMENT_NAMES}
                    if gpu_available else None)
-        audit_call(request.state.audit_context, 'configuration.change', 'save_docling_options_config', lambda: indexing_service().save_docling_parsing_options(ocr_enabled, choices, timeout_seconds))
+        audio = form.get('audio_enabled') == 'on' if current['audio_available'] else None
+        audit_call(request.state.audit_context, 'configuration.change', 'save_docling_options_config', lambda: indexing_service().save_docling_parsing_options(ocr_enabled, choices, timeout_seconds, audio))
     except (IndexingServiceError, KeyError) as exc:
         return docling_options_response(request, error=str(exc))
     return docling_options_response(request, message='Parsing options saved. New parsing uses these choices.')

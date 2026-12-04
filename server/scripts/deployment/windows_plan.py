@@ -33,6 +33,8 @@ def normalize_profile(config, path):
     config.update(version=1, images={}, secrets={}, _backup_staging_ready=False)
     config['ingress'] = validate(config['ingress'])
     config['settings'] = settings_for(config)
+    # Windows profiles predating audio support also start with transcription switched off.
+    config['settings']['DOCLING_AUDIO_DEFAULT'] = 'false'
     config['settings']['STACK_NAME'] = config['stack']
     ops.validate_profile_settings(config, path)
     return config

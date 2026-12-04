@@ -17,7 +17,7 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
     public int HttpsPort => (int?)Document["ingress"]?["port"] ?? 443;
     internal string? GpuFor(string service) => service switch
     {
-        "docling" => (string?)Document["settings"]?["DOCLING_GPU_UUID"],
+        "docling" or "docling-audio" => (string?)Document["settings"]?["DOCLING_GPU_UUID"],
         "fastembed" => (string?)Document["settings"]?["FASTEMBED_GPU_UUID"],
         _ => null
     };
@@ -52,9 +52,8 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var settings = profile["settings"]!.AsObject();
         if (!(bool)profile["native_agent"]! || (bool)profile["insecure_local_development"]! ||
             (string?)profile["ingress"]?["mode"] is not ("generated" or "manual" or "acme") ||
-            profile["backup_storage"] is not null ||
-            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true")
-            throw new InvalidDataException("Select supported HTTPS settings and Native. Audio and Linux backup storage are unsupported in this deployment path.");
+            profile["backup_storage"] is not null)
+            throw new InvalidDataException("Select supported HTTPS settings and Native. Linux backup storage is unsupported in this deployment path.");
         if (profile["ingress"] is JsonObject ingress && (string?)ingress["mode"] == "acme")
         {
             if ((string?)ingress["challenge"] != "cloudflare" || (bool?)ingress["staging"] == true)
@@ -131,7 +130,8 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var settings = profile["settings"]!.AsObject();
         settings["STACK_NAME"] = name;
         settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
-        foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED", "DOCLING_AUDIO_ENABLED" }) settings[key] = "false";
+        foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED" }) settings[key] = "false";
+        settings["DOCLING_AUDIO_ENABLED"] = "true";
         EnableChatClientServices(settings);
         foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] ??= "";
         string normalized = Commands.Run(PackageLayout.Python(source),
@@ -149,6 +149,7 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
     internal static void EnableUpdateServices(JsonObject document)
     {
         document["observability"] = true;
+        document["settings"]!["DOCLING_AUDIO_ENABLED"] = "true";
         var wsl = document["wsl_containers"]!;
         wsl["memory_mb"] = Math.Max((uint?)wsl["memory_mb"] ?? 8192, MinimumMonitoringMemory);
         EnableChatClientServices(document["settings"]!.AsObject());

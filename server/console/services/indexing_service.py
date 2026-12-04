@@ -467,8 +467,11 @@ class IndexingService:
 
     def save_docling_parsing_options(self, ocr_enabled: bool,
                                      choices: dict[str, bool] | None,
-                                     timeout_seconds: int) -> dict[str, object]:
+                                     timeout_seconds: int, audio_enabled: bool | None = None) -> dict[str, object]:
+        """Save parsing preferences through the API, preserving omitted optional choices."""
         payload: dict[str, object] = {'ocr_enabled': ocr_enabled, 'timeout_seconds': timeout_seconds}
+        if audio_enabled is not None:
+            payload['audio_enabled'] = audio_enabled
         if choices is not None:
             payload['choices'] = choices
         return self._request('/indexing/docling/parsing-options', 'Docling parsing options', 'PUT', payload)

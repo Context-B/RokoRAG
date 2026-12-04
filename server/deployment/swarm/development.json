@@ -16,6 +16,7 @@
     "CONSOLE_HOST_PORT": "18010",
     "CONSOLE_PUBLIC_URL": "http://localhost:18010",
     "DOCLING_GPU_UUID": "",
+    "DOCLING_AUDIO_DEFAULT": "false",
     "DOCLING_HOST_PORT": "5001",
     "EMBEDDING_CONCURRENCY": "2",
     "FASTEMBED_GPU_UUID": "",

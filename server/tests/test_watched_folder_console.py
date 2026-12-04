@@ -289,7 +289,7 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         """
         template = self.environment.get_template('admin/partials/supported_file_patterns.html')
         for enabled in ('false', 'true'):
-            with self.subTest(enabled=enabled), patch.dict('os.environ', ROKORAG_AUDIO_ENABLED=enabled):
+            with self.subTest(enabled=enabled), patch('console.services.file_type_service.audio_enabled', return_value=enabled == 'true'):
                 html = template.render()
                 for pattern in ('*.wav', '*.mp3', '*.m4a', '*.aac', '*.ogg', '*.flac'):
                     self.assertEqual(pattern in html, enabled == 'true', pattern)
@@ -303,7 +303,7 @@ class WatchedFolderTemplateTests(unittest.TestCase):
         request = Request({'type': 'http', 'headers': []})
         guidance = {'selected_source': SimpleNamespace(source_id='drive', display_name='Drive D')}
         for enabled in ('false', 'true'):
-            with self.subTest(enabled=enabled), patch.dict('os.environ', ROKORAG_AUDIO_ENABLED=enabled), \
+            with self.subTest(enabled=enabled), patch('console.services.file_type_service.audio_enabled', return_value=enabled == 'true'), \
                     patch('console.main.watched_folder_guidance', return_value=guidance):
                 html = new_watched_folder(request, 'drive').body.decode()
                 patterns = '\n'.join(supported_include_patterns())

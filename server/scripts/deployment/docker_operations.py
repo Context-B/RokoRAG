@@ -502,6 +502,8 @@ def render(config: dict, *, defer_native_credentials: bool = False, release_root
         if name in {'console', 'rokorag', 'indexing-worker', 'scan-worker', 'docling-model-worker'}:
             env['ROKORAG_PARSING_GPU_UUID'] = parsing_gpu
         if name in {'console', 'rokorag', 'indexing-worker', 'scan-worker'}:
+            # Older Linux profiles explicitly enabled transcription by installing the audio service.
+            env['ROKORAG_AUDIO_DEFAULT'] = config['settings'].get('DOCLING_AUDIO_DEFAULT', 'true')
             env['ROKORAG_AUDIO_ENABLED'] = config['settings'].get('DOCLING_AUDIO_ENABLED', 'false')
         if name in {'rokorag', 'indexing-worker', 'scan-worker'}:
             env['ROKORAG_AUDIO_URL'] = 'http://docling-audio:5001'

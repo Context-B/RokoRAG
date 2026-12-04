@@ -440,6 +440,22 @@ class RetryLimitTests(unittest.TestCase):
                 self.assertEqual(chunks.call_count, attempts + 1)
                 jobs.record_message_result.assert_called_once_with(event, result)
 
+    def test_disabled_audio_preserves_the_existing_document(self):
+        """GIVEN a matching audio file WHEN transcription is off THEN indexing skips it and keeps its transcript."""
+        event = {'message_id': str(uuid4()), 'file_path': '/test/speech.WAV', 'operation': 'update'}
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(runner.psycopg, 'connect'))
+            jobs = stack.enter_context(patch.object(runner, 'BulkIndexJobService')).return_value
+            jobs.get_message_result.return_value = None
+            stack.enter_context(patch.object(runner, 'ActivityProgress'))
+            persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
+            stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+            stack.enter_context(patch.object(runner, 'audio_enabled', return_value=False))
+            result = runner.run_file(event, threading.Event())
+        self.assertEqual((result['status'], result['reason']), ('skipped', 'audio_disabled'))
+        persistence.begin_embedding_generation.assert_not_called()
+        persistence.delete_document.assert_not_called()
+
     def test_exhausted_parser_failure_records_result_without_batch(self):
         """
         GIVEN the RabbitMQ pipeline case configured with event and budget.

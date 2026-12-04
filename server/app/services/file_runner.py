@@ -1,10 +1,15 @@
+"""Run one file event through parsing and embedding, preserving durable retry state.
+
+run_file reads the source, contacts the configured providers and records results
+in PostgreSQL. Broker deliveries remain pending while recoverable work is retried.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
-"""Process one file with bounded embedding batches; the broker retains unfinished work."""
 from __future__ import annotations
 
 import os
+from shared.docling_audio import AUDIO_EXTENSIONS, audio_enabled
 from shared.embedding_defaults import default_embedding_batch_size
 import logging
 import random
@@ -277,6 +282,8 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 check()
                 persistence.delete_document(event['file_path'])
                 result = {'status': 'deleted'}
+            elif normalized['file_path'].lower().endswith(tuple(AUDIO_EXTENSIONS)) and not retry(audio_enabled):
+                result = {'status': 'skipped', 'reason': 'audio_disabled'}
             else:
                 file_type = retry(lambda: _resolve_file_type(normalized))
                 if not file_type['supported']:

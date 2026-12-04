@@ -192,8 +192,9 @@ If the code expires, see
 **Checkpoint:** "RokoRAG Linux setup complete. Native access, application
 services, Native certificate renewal timer, and Console URL verified."
 
-On later runs, enter **y** at the Docling audio prompt to enable transcription,
-**n** to disable it, or press **Enter** to keep your saved choice.
+On later Linux setup runs, enter **y** at the Docling audio prompt to install the transcription service,
+**n** to omit it, or press **Enter** to keep your saved choice. Select **Transcribe audio files**
+in the Console to use the installed service.
 Setup also shows your other saved choices and asks before changing them, for
 example **Change HTTPS/SSL settings? [y/N]**. If the Native connection check fails
 then, it offers: **1. Verify connection / retry**, **2. Change Native

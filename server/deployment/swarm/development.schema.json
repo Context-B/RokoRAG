@@ -502,6 +502,10 @@
         "ROKORAG_WINDOWS_AUTH_KEY": {
           "type": "string", "description": "Absolute Windows path to its PEM private key; restrict access to the Native service account."
         },
+        "DOCLING_AUDIO_DEFAULT": {
+          "type": "string", "enum": ["true", "false"],
+          "description": "Initial transcription preference before an administrator saves Pipeline config."
+        },
         "DOCLING_AUDIO_ENABLED": {
           "type": "string",
           "enum": [

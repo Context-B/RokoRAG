@@ -20,7 +20,6 @@ from console.services.indexing_service import IndexingService, StorageSourceInpu
 from console.services.file_type_service import supported_include_patterns
 from console.services.watched_folder_service import WatchedFolderService, WatchedFolderInput
 from shared.audit_operations import call as audit_call
-from shared.docling_audio import audio_enabled
 from shared.model_sources import ModelSourceStore
 
 router = APIRouter()
@@ -66,7 +65,7 @@ def _context(step, choices):
             return {'models': FastEmbedModelService.from_environment().list_models()}
         return {'models': _models(choices['provider'])}
     if step == 'docling':
-        return {'options': api.docling_parsing_options(), 'audio': audio_enabled()}
+        return {'options': api.docling_parsing_options()}
     if step == 'location':
         return {'sources': api.storage_sources()}
     if step == 'folder':
@@ -151,6 +150,7 @@ def _pipeline(step, choices, form, request, api, conn=None):
         return 'docling'
     if step == 'docling':
         options = api.docling_parsing_options()
+        choices['audio'] = form.get('audio_enabled') == 'on' if options['audio_available'] else None
         choices['ocr'] = form.get('ocr') == 'on'
         choices['enrichments'] = ({key: form.get(key) == 'on' for key in ('code', 'formula')}
                                   if options['gpu_available'] else None)
@@ -164,7 +164,7 @@ def _pipeline(step, choices, form, request, api, conn=None):
             raise ValueError('The selected embedding model is unavailable. Go back and choose another.')
         change('apply_embedding_config', lambda: profiles.set_cloud_selection(model, choices['dimensions']))
     options = api.docling_parsing_options()
-    api.save_docling_parsing_options(choices['ocr'], choices['enrichments'], options['timeout_seconds'])
+    api.save_docling_parsing_options(choices['ocr'], choices['enrichments'], options['timeout_seconds'], choices.get('audio'))
     signature = pipeline_signature(conn)
     checked = api.verify_pipeline()
     if signature != pipeline_signature(conn) or any(checked[key] != choices[key] for key in ('route', 'model', 'dimensions')):
