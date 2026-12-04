@@ -902,18 +902,25 @@ public partial class SetupWindow : Window
         do
         {
             var status = SetupInstallation.CurrentStatus();
-            Feedback.Text = status.Stage switch
-            {
-                "pairing" => "Connecting RokoRAG to Native…", "images" => "Getting the RokoRAG application. This can take several minutes…",
-                "database" => "Preparing the encrypted database…", "migration" => "Migrating the encrypted database…",
-                "administrator" => "Verifying the Console administrator…",
-                "services" => "Starting and checking application services…", "verifying" => "Checking the Console address…", _ => "Starting RokoRAG…"
-            };
             if (status.Stage == "failed") throw new InvalidOperationException(status.Error);
             if (status.Stage == "ready") return;
+            ShowDeploymentProgress(status);
             await Task.Delay(700);
         } while (DateTime.UtcNow < deadline);
         throw new TimeoutException("RokoRAG is still starting. Reopen Windows Setup to check its status.");
+    }
+
+    void ShowDeploymentProgress(SetupInstallation.Status status)
+    {
+        var stage = status.Stage switch
+        {
+            "pairing" => "Connecting RokoRAG to Native…", "images" => "Getting the RokoRAG application. This can take several minutes…",
+            "database" => "Preparing the encrypted database…", "migration" => "Migrating the encrypted database…",
+            "administrator" => "Verifying the Console administrator…",
+            "services" => "Starting and checking application services…", "verifying" => "Checking the Console address…", _ => "Starting RokoRAG…"
+        };
+        var message = string.IsNullOrWhiteSpace(status.Activity) ? stage : $"{stage}\n{status.Activity}";
+        if (Feedback.Text != message) Feedback.Text = message;
     }
 
     async Task ApproveCertificateTrust(string? path)

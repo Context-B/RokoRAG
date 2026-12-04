@@ -152,7 +152,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 if ((string?)previous?["State"]?["Status"] == "exited" && (int?)previous["State"]?["ExitCode"] != 0)
                     RemoveOwned(name, previous);
                 Start(service, services[service]!, name, true);
-                Wait(name, true);
+                Wait(name, service, true);
                 continue;
             }
             RunService(service);
@@ -340,7 +340,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             if (previous != null && (string?)previous["State"]?["Status"] == "exited" &&
                 (int?)previous["State"]?["ExitCode"] != 0) RemoveOwned(name, previous);
             Start("one-time-db-migrate", job, name, true);
-            Wait(name, true);
+            Wait(name, "database migration", true);
             VerifyDatabase();
             ledger["migration"] = migration;
             Save();
@@ -425,7 +425,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             activity?.Invoke($"Starting {label}");
             Start(service, replicaSpec, name, false, i);
             activity?.Invoke($"Waiting for {label} to become ready");
-            Wait(name, false, DirectHealthCommand(spec));
+            Wait(name, label, false, DirectHealthCommand(spec));
         }
     }
 
@@ -538,8 +538,9 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             ? test.Skip(1).Select(arg => (string)arg!).ToArray()
             : null;
 
-    void Wait(string name, bool job, string[]? directCheck = null) =>
-        WaitForContainer(profile, commands, name, job, directCheck);
+    void Wait(string name, string label, bool job, string[]? directCheck = null) =>
+        WaitForContainer(profile, commands, name, job, directCheck, activity == null ? null : checkedAt =>
+            activity($"Waiting for {label} to {(job ? "finish" : "become ready")}. Last checked at {checkedAt:T}."));
 
     internal void RefreshMonitoringLogs()
     {
@@ -570,7 +571,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     }
 
     internal static void WaitForContainer(DeploymentProfile profile, Commands commands, string name,
-        bool job, string[]? directCheck)
+        bool job, string[]? directCheck, Action<DateTimeOffset>? reportPendingCheck = null)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         JsonNode? info = null;
@@ -619,6 +620,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                     }
                     return;
                 }
+                // Only a completed inspection is evidence that readiness is still being checked.
+                reportPendingCheck?.Invoke(DateTimeOffset.Now);
                 Thread.Sleep(1000);
             } while (elapsed.Elapsed < TimeSpan.FromMinutes(5));
             reason = "The container did not become ready before the five-minute deadline.";

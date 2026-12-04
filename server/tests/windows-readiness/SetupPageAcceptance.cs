@@ -108,6 +108,16 @@ internal static class SetupPageAcceptance
         Page(6);
         if (!window.Description.Text.Contains("Certificate: Generated on this PC")) throw new Exception("Review retained the imported certificate.");
         Page(7);
+        var waiting = new SetupInstallation.Status("services", Activity: "Waiting for Docling to become ready. Last checked at 10:03:12.");
+        Call("ShowDeploymentProgress", waiting);
+        string expected = "Starting and checking application services…\n" + waiting.Activity;
+        if (window.Feedback.Text != expected) throw new Exception("The current service check is missing below the stage.");
+        Call("ShowDeploymentProgress", waiting);
+        if (window.Feedback.Text != expected) throw new Exception("Polling changed the last reported check.");
+        Call("ShowDeploymentProgress", waiting with { Activity = "Starting Keycloak" });
+        if (!window.Feedback.Text.EndsWith("\nStarting Keycloak")) throw new Exception("The latest service action is missing.");
+        Call("ShowDeploymentProgress", new SetupInstallation.Status("verifying"));
+        if (window.Feedback.Text != "Checking the Console address…") throw new Exception("The previous service action survived a stage change.");
         var layout = (FrameworkElement)window.Content;
         var area = new Size(780, 600);
         void CheckFailure(string operation, Exception error)
