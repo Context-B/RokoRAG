@@ -58,6 +58,8 @@ def _context(step, choices):
     api = IndexingService.from_environment()
     if step == 'provider':
         return {'providers': ModelSourceStore().list_sources()}
+    if step == 'download':
+        return {'model_ready': FastEmbedModelService.from_environment().get_model(choices['model']).downloaded}
     if step == 'model':
         if choices['route'] == 'local_fastembed':
             return {'models': FastEmbedModelService.from_environment().list_models()}
@@ -111,9 +113,15 @@ def _pipeline(step, choices, form, request, api, conn=None):
     if step == 'download':
         service = FastEmbedModelService.from_environment()
         model = service.get_model(choices['model'])
-        if not model.downloaded:
-            change('download_embedding_model', lambda: service.download_model(model.model_name))
-        return 'docling'
+        if form.get('action') == 'download':
+            if not model.downloaded:
+                model = change('download_embedding_model', lambda: service.download_model(model.model_name))
+                if not model.downloaded:
+                    raise ValueError('The download did not finish. Retry the download.')
+            return 'download'
+        if form.get('action') == 'continue' and model.downloaded:
+            return 'docling'
+        raise ValueError('Download the selected model before continuing.')
     if step == 'model':
         name = str(form.get('model') or '')
         if choices['route'] == 'local_fastembed':

@@ -32,8 +32,31 @@
     ></span>
   {% endif %}
   <div id="wizard-controls">
-  <form id="wizard-answer" hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="find button"
-    {% if step == 'download' and not error %}hx-trigger="load, submit"{% endif %}
+  {% if step == 'download' %}
+  <p>{{ choices.model_label }}</p>
+  {% if model_ready %}
+  <p role="status">Download complete</p>
+  {% else %}
+  <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML"
+        hx-disabled-elt="#download-navigation, #download-action" {% if not error %}hx-trigger="load, submit"{% endif %}>
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <input type="hidden" name="action" value="download">
+    <fieldset id="download-action">
+      {% if error %}<button type="submit" class="rounded border px-4 py-2">Retry download</button>{% endif %}
+      <progress aria-label="Downloading the selected embedding model" class="htmx-indicator"></progress>
+    </fieldset>
+  </form>
+  {% endif %}
+  <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#download-navigation">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <fieldset id="download-navigation" class="flex items-center justify-between">
+      <button type="submit" name="action" value="back" class="rounded border px-4 py-2">Back</button>
+      <button type="submit" name="action" value="continue" {% if not model_ready %}disabled{% endif %}
+              class="rounded-md px-4 py-2 {{ 'bg-blue-700 text-white' if model_ready else 'bg-slate-200 text-slate-600' }}">Continue</button>
+    </fieldset>
+  </form>
+  {% else %}
+  <form id="wizard-answer" hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#wizard-navigation"
     {% if step == 'schedule' %}hx-trigger="submit, sync-schedule-changed from:body"{% endif %} class="space-y-4">
     <input type="hidden" name="revision" value="{{ revision }}">
     {% if step == 'embedding' %}
@@ -48,8 +71,6 @@
     {% elif step == 'model' %}
     <label>Embedding model for {{ choices.provider_label }} <select name="model" required>{% for model in models %}<option value="{{ model.model_id }}" {% if model.model_id|string == choices.model %}selected{% endif %}>{{ model.model_name }}</option>{% endfor %}</select></label>
     <label class="block">Vector dimensions, if the provider did not report them <input name="dimensions" type="number" min="1" value="{{ choices.get('dimensions','') }}"></label>
-    {% elif step == 'download' %}<p>Preparing {{ choices.model_label }} on this machine. Setup reuses cached files if you return later.</p>
-    <progress class="htmx-indicator" aria-label="Downloading the selected embedding model"></progress>
     {% elif step == 'docling' and options %}
     <label class="block"><input name="ocr" type="checkbox" {% if choices.get('ocr',options.ocr_enabled) %}checked{% endif %}> Read scanned text and images with OCR</label>
     {% for name in ['code','formula'] %}<label class="block"><input type="checkbox" name="{{ name }}" {% if not options.gpu_available %}disabled{% endif %} {% if (choices.get('enrichments') or options.choices)[name] %}checked{% endif %}> Extract {{ name }} (requires a GPU)</label>{% endfor %}
@@ -72,13 +93,23 @@
     <div hx-get="/admin/first-index" hx-trigger="every 5s" hx-select="#wizard-controls" hx-target="#wizard-controls" hx-swap="outerHTML"></div>
     {% endif %}
     {% endif %}
-    {% if step != 'progress' or (job and job.status in ['failed','cancelled','paused','backoff']) %}
-    <button class="rounded-md bg-blue-700 px-4 py-2 text-white" type="submit" {% if step == 'docling' and not options %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':'Verify location','folder':'Verify folder','schedule':'Continue with saved schedule','index':'Start full index now','progress':'Retry indexing'}.get(step,'Continue') }}</button>
-    {% endif %}
-    {% if step == 'schedule' %}<button type="submit" name="action" value="skip" class="rounded border px-4 py-2">Skip for now</button>{% endif %}
-    {% if step in ['provider','model','download','docling','review','folder','schedule','index'] %}<button type="submit" formnovalidate name="action" value="back" class="rounded border px-4 py-2">Back</button>{% endif %}
     <span role="status" class="htmx-indicator">{{ 'Preparing the model…' if step == 'model' else 'Verifying pipeline…' if step == 'review' else 'Working…' }}</span>
-  </form></div>
+    {% if step != 'progress' or (job and job.status in ['failed','cancelled','paused','backoff']) %}
+    <fieldset id="wizard-navigation" class="flex items-center gap-4">
+      {% if step in ['provider','model','docling','review','folder','schedule','index'] %}
+      <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"back"}' class="rounded border px-4 py-2">Back</button>
+      {% endif %}
+      <div class="ml-auto flex items-center gap-4">
+      {% if step == 'schedule' %}
+      <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"skip"}' class="rounded border px-4 py-2">Skip for now</button>
+      {% endif %}
+    <button class="rounded-md bg-blue-700 px-4 py-2 text-white" type="submit" {% if step == 'docling' and not options %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':'Verify location','folder':'Verify folder','schedule':'Continue with saved schedule','index':'Start full index now','progress':'Retry indexing'}.get(step,'Continue') }}</button>
+      </div>
+    </fieldset>
+    {% endif %}
+  </form>
+  {% endif %}
+  </div>
   {% endif %}
 </section>
 {% endblock %}

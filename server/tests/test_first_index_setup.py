@@ -5,6 +5,7 @@ outcomes. The database test uses a dedicated empty PostgreSQL database when
 PIPELINE_TEST_DATABASE_URL is set; all other cases run without network access.
 """
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -19,6 +20,22 @@ from console import first_index as wizard
 from console.services import first_index_state as state
 from console.services.oidc_auth_service import Principal
 from shared.permissions import INDEXING_ADMIN_ROLE, PIPELINE_ADMIN_ROLE, console_access_allowed
+
+
+@pytest.mark.parametrize(('ready', 'error'), [(False, ''), (False, 'Download interrupted'), (True, '')])
+def test_download_page_navigation(ready, error):
+    """GIVEN a pending, failed or ready model WHEN setup renders THEN only a ready model enables Continue."""
+    html = wizard.templates.get_template('admin/first_index.html').render(
+        step='download', revision=1, choices={'model_label': wizard.DEFAULT_MODEL},
+        can_edit=True, model_ready=ready, error=error)
+    button = re.search(r'<button[^>]*value="continue"[^>]*>', html)
+    assert button and ('disabled' in button.group()) == (not ready)
+    assert html.index('value="back"') < button.start()
+    if not ready:
+        assert html.index('<progress') < html.index('value="back"')
+    assert ('hx-trigger="load, submit"' in html) == (not ready and not error)
+    assert ('Retry download' in html) == bool(error)
+    assert ('Download complete' in html) == ready
 
 
 @pytest.mark.parametrize('cloud', [False, True])
@@ -43,9 +60,33 @@ def test_model_branch_prepares_a_reviewable_selection(cloud):
         step = wizard._pipeline(step, choices, {'model':name}, req, None)
         if not cloud:
             assert step == 'download' and choices['model'] == name
-            step = wizard._pipeline(step, choices, {}, req, None)
+            with pytest.raises(ValueError, match='before continuing'):
+                wizard._pipeline(step, choices, {'action': 'continue'}, req, None)
+            local.return_value.download_model.return_value = SimpleNamespace(downloaded=True)
+            assert wizard._pipeline(step, choices, {'action': 'download'}, req, None) == 'download'
+            local.return_value.get_model.return_value.downloaded = True
+            step = wizard._pipeline(step, choices, {'action': 'continue'}, req, None)
         assert step == 'docling'
         assert choices['dimensions'] == 384 and choices['model'] == name
+
+
+@pytest.mark.parametrize('step', ['embedding', 'provider', 'model', 'docling', 'review',
+                                  'location', 'folder', 'schedule', 'index', 'progress'])
+def test_navigation_uses_primary_action_for_implicit_submit(step):
+    """GIVEN a wizard page WHEN navigating its actions THEN tab order follows layout and Enter submits the primary answer."""
+    choices = {'route': 'cloud_bifrost', 'enrichments': {}}
+    html = wizard.templates.get_template('admin/first_index.html').render(
+        step=step, revision=1, choices=choices, can_edit=True, job={'status': 'failed'})
+    navigation = html.split('<fieldset id="wizard-navigation"', 1)[1].split('</fieldset>', 1)[0]
+    assert navigation.count('type="submit"') == 1
+    primary = navigation.index('type="submit"')
+    assert navigation.index('ml-auto') < primary
+    if step in ('embedding', 'location', 'progress'):
+        assert '>Back</button>' not in navigation
+    else:
+        assert navigation.index('>Back</button>') < navigation.index('ml-auto')
+    if step == 'schedule':
+        assert navigation.index('ml-auto') < navigation.index('>Skip for now</button>') < primary
 
 
 @pytest.mark.parametrize('bad_stage', ['parser', 'embedding', None])
@@ -239,11 +280,14 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
         visit('model', model=model_id)
         if not cloud:
             local.return_value.download_model.side_effect = RuntimeError('Model download interrupted')
-            failed = client.post(wizard.URL, data={'revision':state.read_state()[1]}, headers={'X-CSRF-Token':'test'})
+            failed = client.post(wizard.URL, data={'revision':state.read_state()[1], 'action':'download'}, headers={'X-CSRF-Token':'test'})
             assert 'Model download interrupted' in failed.text
             assert state.read_state()[0] == 'download' and state.read_state()[2]['model'] == model_id
             local.return_value.download_model.side_effect = None
-            visit('download')
+            local.return_value.download_model.return_value = SimpleNamespace(downloaded=True)
+            visit('download', action='download')
+            local_model.downloaded = True
+            visit('download', action='continue')
         visit('docling', ocr='on')
         if cloud:
             api.verify_pipeline.side_effect = RuntimeError('Embedding provider rejected the request')
