@@ -12,6 +12,7 @@
     </BootstrapperApplication>
     <Variable Name="RokoSetupDllSha256" Type="string" Value="$(var.SetupDllSha256)" />
     <Variable Name="RokoAppBytes" Type="numeric" Value="$(var.AppBytes)" />
+    <Variable Name="RokoInstallSid" Type="string" Value="unset" />
     <Variable Name="RokoMachineBytes" Type="numeric" Value="$(var.MachineBytes)" />
     <Variable Name="RokoCacheBytes" Type="numeric" Value="$(var.CacheBytes)" />
     <Variable Name="RokoArchiveBytes" Type="numeric" Value="$(var.ArchiveBytes)" />
@@ -30,7 +31,9 @@
                            Hash="$(var.AspNetHash)" Size="$(var.AspNetSize)" />
       </ExePackage>
       <!-- Native serves the PC, including any compatible installation in another profile. -->
-      <MsiPackage SourceFile="$(var.Output)\Native.msi" Vital="yes" Permanent="yes" />
+      <MsiPackage SourceFile="$(var.Output)\Native.msi" Vital="yes" Permanent="yes">
+        <MsiProperty Name="ROKOINSTALLSID" Value="[RokoInstallSid]" />
+      </MsiPackage>
       <MsiPackage SourceFile="$(var.Output)\Application.msi" Vital="yes" />
     </Chain>
   </Bundle>

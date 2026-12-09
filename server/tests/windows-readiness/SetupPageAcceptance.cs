@@ -41,9 +41,30 @@ internal static class SetupPageAcceptance
         var window = new SetupWindow(false);
         const BindingFlags instance = BindingFlags.DeclaredOnly | BindingFlags.NonPublic | BindingFlags.Instance;
         void Call(string method, params object[] args) => typeof(SetupWindow).GetMethod(method, instance)!.Invoke(window, args);
+        Call("ShowDeploymentProgress", new SetupInstallation.Status("images", Activity:
+            "Pulling percona-distribution-postgresql image (2 of 4) · 0:12 elapsed\nlayer A: Downloading\nlayer B: Extracting"));
+        if (!window.Feedback.Text.Contains("(2 of 4)") || !window.Feedback.Text.Contains("0:12 elapsed") ||
+            window.PullLayers.Visibility != Visibility.Visible || !window.PullLayers.Text.EndsWith("layer B: Extracting"))
+            throw new Exception("Setup did not display the pull heading and rolling layer output.");
+        Call("ShowDeploymentProgress", new SetupInstallation.Status("database"));
+        if (window.PullLayers.Visibility != Visibility.Collapsed)
+            throw new Exception("Stale layer output remained visible after the image stage.");
         typeof(SetupWindow).GetField("draftResources", instance)!.SetValue(window, fresh);
         void Set(string field, object value) => typeof(SetupWindow).GetField(field, instance)!.SetValue(window, value);
         void Page(int number) { Set("step", number); Call("Render"); }
+        void CheckUninstall()
+        {
+            if (window.WizardPage.Visibility != Visibility.Visible || window.Uninstall.Visibility != Visibility.Visible ||
+                !window.Uninstall.IsEnabled) throw new Exception("The setup page lost its Uninstall action.");
+        }
+        Page(0);
+        CheckUninstall();
+        Set("busy", true);
+        Page(7);
+        CheckUninstall();
+        Set("busy", false);
+        Page(8);
+        CheckUninstall();
         // Exercise the WPF activation paths in an unshown wizard. Pump its
         // dispatcher so an accepted or canceled decision finishes before assertions.
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -126,6 +147,7 @@ internal static class SetupPageAcceptance
             if (window.Heading.Text != "Install" || window.Feedback.Text.Length != 0 ||
                 window.Fields.Children.OfType<Button>().Any()) throw new Exception("Retry retained the previous failure.");
             Call("ShowInstallFailure", operation, error);
+            CheckUninstall();
             layout.Measure(area);
             layout.Arrange(new Rect(area));
             layout.UpdateLayout();

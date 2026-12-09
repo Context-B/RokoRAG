@@ -120,12 +120,18 @@ function Read-PackagedNativeTrust($Service, [string]$Agent, [string]$Operation =
     return $reply.result
 }
 
-function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
+function Remove-LastNative([string]$DepartingSid, [guid]$Controller, [switch]$Purge) {
     $ErrorActionPreference = 'Stop'
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $root = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG'
-    $reason = Get-NativeConsumerDisposition $installer $DepartingSid $Controller $root
-    if ($reason) { return $reason }
+    if ($Purge) {
+        $agent = Join-Path $root 'Native\RokoRAG.Agent.Host.exe'
+        $service = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'"
+        if ($service -and $service.PathName -ine ('"' + $agent + '"')) { return 22 }
+    } else {
+        $reason = Get-NativeConsumerDisposition $installer $DepartingSid $Controller $root
+        if ($reason) { return $reason }
+    }
     # Enumerate by the stable MSI family, including the orphaned 0.2.50 product.
     # Keep the MSI permanent in Burn; its related-uninstall path runs on updates.
     $codes = @($installer.RelatedProducts('{705130C3-394C-4F44-A3E3-027B6A4A322B}'))
@@ -133,8 +139,14 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
         if (@($installer.ProductsEx($code, '', 4)).Count -ne 1 -or
             $installer.ProductInfo($code,'InstalledProductName') -ne 'RokoRAG Native setup components') { return 26 }
     }
-    try { Start-NativeDataRemoval $root $Controller }
-    catch { $script:cleanupError = $_.Exception.Message; return 35 }
+    $credentialError = $null
+    try { Start-NativeDataRemoval $root $Controller -Purge:$Purge }
+    catch {
+        if (!$Purge) { $script:cleanupError = $_.Exception.Message; return 35 }
+        # Earlier agents lacked the secret-removal RPC. Retire their files,
+        # machine keys and installer-created runtime account directly below.
+        $credentialError = "Could not verify Credential Manager cleanup for '$($service.StartName)': $($_.Exception.Message)"
+    }
     try { Uninstall-NativeApplication -ProgramRoot $root -Confirmed -StopUnresponsiveService | Out-Null }
     catch { $script:cleanupError = $_.Exception.Message; return 27 }
     # Verify runtime removal before retiring the MSI that supplies the recovery client.
@@ -142,7 +154,7 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
     if (Test-Path -LiteralPath (Join-Path $root 'Native')) { return 31 }
     if (Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq 'RokoRAG installer - Native') { return 32 }
     if (Get-ScheduledTask | Where-Object TaskName -eq 'RokoRAG Native WSL Firewall') { return 33 }
-    try { Complete-NativeDataRemoval $root $Controller }
+    try { Complete-NativeDataRemoval $root $Controller -Purge:$Purge }
     catch { $script:cleanupError = $_.Exception.Message; return 36 }
     $result = 0
     foreach ($code in $codes) {
@@ -152,12 +164,13 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller) {
         elseif ($process.ExitCode -notin 0,1605) { return 28 }
     }
     if ($result -eq 0 -and @($installer.RelatedProducts('{705130C3-394C-4F44-A3E3-027B6A4A322B}')).Count) { return 28 }
+    if ($credentialError) { $script:cleanupError = $credentialError; return 37 }
     return $result
 }
 
 # Keep the verified instance in an administrator-owned record across service
 # removal. A failed file deletion must not require recreating the old service.
-function Start-NativeDataRemoval([string]$Root, [guid]$Controller) {
+function Start-NativeDataRemoval([string]$Root, [guid]$Controller, [switch]$Purge) {
     $record = 'SOFTWARE\Context B\RokoRAG\NativeOwnership'
     $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($record)
     try {
@@ -174,10 +187,14 @@ function Start-NativeDataRemoval([string]$Root, [guid]$Controller) {
         if ($service.PathName -ine ('"' + $agent + '"') -or !(Test-NativeCleanupRelease $client $agent)) {
             throw "Native service ownership changed at $agent."
         }
+        if ($Purge -and $service.State -eq 'Stopped') {
+            Start-Service -Name RokoRAGNativeAgent -ErrorAction Stop
+            $service = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'"
+        }
         $trust = Read-PackagedNativeTrust $service $agent
-        if ($trust.controllers -isnot [array] -or @($trust.controllers | Where-Object {
+        if (!$Purge -and ($trust.controllers -isnot [array] -or @($trust.controllers | Where-Object {
             $_.active -isnot [bool] -or ($_.active -and [guid]$_.id -ne $Controller)
-        }).Count) { throw "Native pairing changed at $agent." }
+        }).Count)) { throw "Native pairing changed at $agent." }
         $instance = [guid]$trust.instance_id
         if ($instance -eq [guid]::Empty) { throw 'Missing Native instance identifier.' }
         $reply = Read-PackagedNativeTrust $service $agent 'remove-installation-secrets'
@@ -190,7 +207,7 @@ function Start-NativeDataRemoval([string]$Root, [guid]$Controller) {
     } finally { $key.Dispose() }
 }
 
-function Complete-NativeDataRemoval([string]$Root, [guid]$Controller) {
+function Complete-NativeDataRemoval([string]$Root, [guid]$Controller, [switch]$Purge) {
     $record = 'SOFTWARE\Context B\RokoRAG\NativeOwnership'
     $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($record, $true)
     $data = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'RokoRAG\WinAgent'
@@ -217,16 +234,17 @@ function Complete-NativeDataRemoval([string]$Root, [guid]$Controller) {
             } | Select-Object -ExpandProperty FullName)
         }
         if ($targets.Count) {
-            if (!$key -or !$key.GetValue('RemovalInstance') -or $key.GetValue('RemovalController') -ne $Controller.ToString('D')) {
+            if (!$Purge -and (!$key -or !$key.GetValue('RemovalInstance') -or $key.GetValue('RemovalController') -ne $Controller.ToString('D'))) {
                 throw "Cannot verify Native data ownership at $data."
             }
-            $instance = [guid]$key.GetValue('RemovalInstance')
+            if (!$Purge) { $instance = [guid]$key.GetValue('RemovalInstance') }
             foreach ($path in $targets) { Visit-Tree $path $false }
             $ownedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             foreach ($path in $targets) {
                 foreach ($file in Get-ChildItem -LiteralPath $path -Recurse -File -Filter 'native-trust-v2.json') {
                     $trust = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json
-                    if ([guid]$trust.instance -ne $instance) { throw "Foreign Native identity at $($file.FullName)." }
+                    if ($Purge) { $instance = [guid]$trust.instance }
+                    elseif ([guid]$trust.instance -ne $instance) { throw "Foreign Native identity at $($file.FullName)." }
                     $names = @($trust.root_key, $trust.serving_key) + @($trust.issuers | ForEach-Object key)
                     foreach ($name in $names) {
                         if (!$name -or !$name.StartsWith("RokoRAG.CA.$($instance.ToString('N')).", [StringComparison]::Ordinal)) {

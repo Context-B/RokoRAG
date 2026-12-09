@@ -23,6 +23,8 @@
         </TextBlock>
         <StackPanel x:Name="Fields"/>
         <TextBlock x:Name="Feedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,8"/>
+        <TextBox x:Name="PullLayers" AutomationProperties.Name="Image layer progress" Visibility="Collapsed"
+                 IsReadOnly="True" TextWrapping="Wrap" MaxLines="6" VerticalScrollBarVisibility="Auto"/>
       </StackPanel>
     </ScrollViewer>
     <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
@@ -31,7 +33,10 @@
         <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <TextBlock x:Name="SaveNotice" Grid.ColumnSpan="3" HorizontalAlignment="Right" TextWrapping="Wrap" Visibility="Collapsed" Margin="4"/>
-      <Button x:Name="Cancel" Grid.Row="1" Grid.Column="0" Content="_Close" Click="CloseClick" MinWidth="91" HorizontalAlignment="Left" Margin="4"/>
+      <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal">
+        <Button x:Name="Cancel" Content="_Close" Click="CloseClick" MinWidth="91" Margin="4"/>
+        <Button x:Name="Uninstall" Content="_Uninstall RokoRAG…" Click="UninstallClick" Padding="8,0" Margin="4"/>
+      </StackPanel>
       <Button x:Name="Back" Grid.Row="1" Grid.Column="1" Content="_Back" Click="BackClick" MinWidth="91" Margin="4"/>
       <Button x:Name="Next" Grid.Row="1" Grid.Column="2" Content="_Next" Click="NextClick" MinWidth="105" Margin="4" IsDefault="True"/>
     </Grid>

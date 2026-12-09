@@ -63,3 +63,59 @@ foreach ($code in 22,23,24,26,27,28,29,30,31,32,33,34) {
 }
 if ($outcome.Invoke($null,@(3010)).Item1 -ne 3010) { throw 'Pending reboot reported as completed.' }
 Write-Output 'Verified incomplete cleanup and pending-reboot reporting.'
+
+# A sparse, deliberately invalid VHDX models an installation larger than the volume.
+# Uninstall must unlink it without asking WSLC to mount or enumerate its contents.
+$purge = $assembly.GetType('RokoRAG.Bootstrap.DeploymentPurge',$true).GetMethod('Files',[Reflection.BindingFlags]'Static,NonPublic')
+$fixture = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()))).FullName
+try {
+    $vendor = Join-Path $fixture 'RokoRAG'
+    $state = [IO.Directory]::CreateDirectory((Join-Path $vendor 'deployments\rokorag')).FullName
+    $root = [IO.Directory]::CreateDirectory((Join-Path $vendor 'setup')).FullName
+    $diskDir = [IO.Directory]::CreateDirectory((Join-Path $fixture 'custom\rokorag')).FullName
+    $record = Join-Path $state 'storage.txt'
+    [IO.File]::WriteAllText($record,$diskDir)
+    [IO.File]::WriteAllText((Join-Path $root 'update.json'),'interrupted')
+    $disk = Join-Path $diskDir 'storage.vhdx'
+    [IO.File]::WriteAllText($disk,'invalid disk')
+    & fsutil sparse setflag $disk | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create sparse disk fixture.' }
+    $stream = [IO.File]::OpenWrite($disk)
+    try { $stream.SetLength(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($disk))).AvailableFreeSpace + 1GB) } finally { $stream.Dispose() }
+    $id = [guid]::NewGuid().ToString('N')
+    $snapshot = [IO.Directory]::CreateDirectory((Join-Path $root "recovery\$id\state")).FullName
+    [IO.File]::WriteAllText((Join-Path $snapshot 'storage.txt'),$diskDir)
+    $recovery = [IO.Directory]::CreateDirectory((Join-Path $fixture "custom\.rokorag-recovery-$id")).FullName
+    $locked = Join-Path $recovery 'storage.vhdx'
+    [IO.File]::WriteAllText($locked,'locked')
+    $exports = [IO.Directory]::CreateDirectory((Join-Path $state 'backup-exports')).FullName
+    $export = Join-Path $exports 'export.age'
+    [IO.File]::WriteAllText($export,'backup')
+    $original = Join-Path $fixture 'custom\original.txt'
+    [IO.File]::WriteAllText($original,'original')
+    $lease = [IO.File]::OpenRead($locked)
+    try {
+        try { $purge.Invoke($null,@([string]$vendor,$false)); throw 'Expected a sharing violation.' }
+        catch { if ($_.Exception.ToString() -notlike "*$locked*") { throw } }
+        if ((Test-Path $disk) -or !(Test-Path $record)) { throw 'Partial purge failed to reclaim space or lost retry state.' }
+    } finally { $lease.Dispose() }
+    $purge.Invoke($null,@([string]$vendor,$false))
+    if ((Test-Path $locked) -or (Test-Path $record) -or !(Test-Path $export)) { throw 'Retry failed.' }
+    $purge.Invoke($null,@([string]$vendor,$true))
+    if ((Test-Path $export) -or !(Test-Path $original)) { throw 'Backup selection affected the wrong files.' }
+    $missing = 68..90 | ForEach-Object { [char]$_ + ':\' } |
+        Where-Object { ![IO.DriveInfo]::new($_).IsReady } | Select-Object -First 1
+    if ($missing) {
+        [void][IO.Directory]::CreateDirectory($state)
+        $offlineDisk = [IO.Path]::Combine($missing,'rokorag')
+        [IO.File]::WriteAllText($record,$offlineDisk)
+        try { $purge.Invoke($null,@([string]$vendor,$false)); throw 'Offline storage reported as removed.' }
+        catch { if (!$_.Exception.ToString().Contains($offlineDisk)) { throw } }
+        if (!(Test-Path $record)) { throw 'Offline drive lost its retry record.' }
+    }
+} finally {
+    $resolved = (Resolve-Path -LiteralPath $fixture).Path
+    if ([IO.Path]::GetDirectoryName($resolved) -ne [IO.Path]::GetTempPath().TrimEnd('\')) { throw "Unexpected fixture location: $resolved" }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}
+Write-Output 'Verified low-space purge, interrupted update, missing launcher, locked-disk retry and both backup choices.'

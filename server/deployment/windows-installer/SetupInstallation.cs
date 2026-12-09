@@ -334,6 +334,11 @@ internal static class SetupInstallation
             Set("stopped");
             return 0;
         }
+        catch (OperationCanceledException) when (stop.WaitOne(0))
+        {
+            Set("stopped");
+            return 0;
+        }
         catch (Exception error)
         {
             if (error is DatabaseIdentityFailure or AcmeFailure)

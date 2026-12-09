@@ -10,29 +10,22 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 ## Uninstall from Windows
 
 In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**.
-Choose **Uninstall RokoRAG** to permanently remove this instance's administrator
-accounts, settings, index, WSLC containers, and active and recovery disks.
-A subsequent installation asks you to create a new administrator. Original
-documents in watched folders and exported backups stay in place. Explicit
-unattended uninstall performs the same cleanup. If cleanup stops, resolve the
-reported problem and choose **Retry**.
+For an older or interrupted installation, open the latest setup bundle and
+choose **Uninstall**, or run `RokoRAG-Setup.exe /uninstall` as the Windows
+account that installed RokoRAG. The latest bundle supplies the cleanup code.
 
-After the Windows application is removed, Setup requests administrator
-approval to check the machine-wide Native service. It removes the service,
-its installed binaries, managed firewall settings, and the **RokoRAG Native
-setup components** entry when the last verified consumer has gone. This also removes installation-owned Native identity, pairing material, and private keys. If another account or
-standalone installation uses Native, Setup explains why Native remains. Setup
-checks the installed executable and the service's active controller pairings.
-On the last uninstall, leave the agent running so Setup can check its pairing
-and clear its credentials. Setup stops the service automatically. If it fails
-to stop within 60 seconds, Setup rechecks the service PID and executable path
-before terminating the verified process.
-Old release markers and firewall rules alone do not establish another consumer.
-If ownership cannot be verified or removal fails, Setup reports incomplete
-cleanup and offers **Retry**. If only the Native entry remains after an older
-uninstall, open the updated installer. **Install RokoRAG** checks for unused
-Native components, removes verified leftovers, and continues the fresh install
-in the same window. Choose **Remove remaining Native components** for cleanup alone.
+Confirming removal stops RokoRAG and deletes its active and recovery WSLC disks
+before Windows plans package removal. This frees their allocated space without
+mounting them or staging an update. The purge removes the accounts, index,
+settings, installed releases, and the machine-wide Native service. Windows
+requests administrator approval for machine components. Setup reports files
+it could not remove. Reconnect an offline storage drive or close any process
+holding a reported file and run the same bundle again.
+
+Original documents in watched folders stay in place. Setup asks about exported
+backups and defaults to keeping them. If you choose deletion, it also lets you
+select external backup packages. Unattended uninstall keeps exported backups.
+Run setup under the owning Windows account to maintain the installation.
 
 Updates, repairs, and rollback do not run deployment cleanup. For release
 acceptance, install two successive cleanup-capable bundles on a disposable

@@ -2,6 +2,7 @@
   <Package Name="RokoRAG Native setup components" Manufacturer="Context B" Version="$(var.Version)"
            UpgradeCode="705130C3-394C-4F44-A3E3-027B6A4A322B" Scope="perMachine" Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer RokoRAG Native setup is installed." />
+    <Property Id="ROKOINSTALLSID" Secure="yes" />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="NativeVendor" Name="RokoRAG">
@@ -12,6 +13,10 @@
       </Directory>
     </StandardDirectory>
     <Feature Id="Machine">
+      <Component Id="MachineInstallationOwner" Directory="MachineSetup" Guid="70DAA517-913E-44BD-860E-A50E0349B4D3">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Context B\RokoRAG\Installer" Name="AccountSid"
+                       Value="[ROKOINSTALLSID]" Type="string" KeyPath="yes" />
+      </Component>
       <Files Directory="MachineBuild" Include="$(var.Stage)\**" />
     </Feature>
   </Package>

@@ -93,7 +93,7 @@ internal static class NativeCleanup
         return reader.ReadToEnd();
     }
 
-    internal static (int Code, string Message) Run(Guid controller, bool interactive)
+    internal static (int Code, string Message) Run(Guid controller, bool interactive, bool purge = false)
     {
         using var user = WindowsIdentity.GetCurrent();
         bool admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
@@ -108,7 +108,7 @@ internal static class NativeCleanup
         string script = "$ErrorActionPreference='Stop'\n$env:PSModulePath = Join-Path $PSHOME Modules\n" +
             "Add-Type -TypeDefinition @'\n" + Resource("RuntimeSecurity.cs") + "\n'@\n" +
             Resource("NativeUninstall.ps1") + "\n" + Resource("NativeConsumers.ps1") +
-            $"\ntry {{ $result=Remove-LastNative '{user.User!.Value}' '{controller:D}' }} catch {{ $cleanupError=$_.Exception.Message; $result=29 }}\n" +
+            $"\ntry {{ $result=Remove-LastNative '{user.User!.Value}' '{controller:D}' -Purge:${(purge ? "true" : "false")} }} catch {{ $cleanupError=$_.Exception.Message; $result=29 }}\n" +
             "if ($cleanupError) { try { " +
             $"$p=[IO.Pipes.NamedPipeClientStream]::new('.', '{channel}', [IO.Pipes.PipeDirection]::Out," +
             "[IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification);" +
@@ -153,7 +153,7 @@ internal static class NativeCleanup
     {
         0 => (0, "The Native service and setup components have been removed. Installation-owned Native identity and keys were removed."),
         3010 => (3010, "Restart Windows to finish removing the Native setup components."),
-        20 => (0, "Native was kept because another Windows installation of RokoRAG is present."),
+        20 => (1603, "RokoRAG is already installed. Sign in to the owning Windows account to maintain or uninstall it."),
         22 => (1603, "Uninstall incomplete. Windows could not verify ownership or state of the installed Native service."),
         23 => (1603, "Uninstall incomplete. Native remains because the service could not confirm its active pairings."),
         24 => (1603, "Uninstall incomplete. Native remains because its pairing or provisioning record could not establish ownership by this deployment."),
@@ -168,6 +168,7 @@ internal static class NativeCleanup
         34 => (1603, "Uninstall incomplete. Another Windows profile contains RokoRAG setup files without a verified application registration. Check that installation before retrying."),
         35 => (1603, "Uninstall incomplete. The Native service could not verify removal of its runtime-account credentials and private keys. Update Native if it predates secret removal, then retry."),
         36 => (1603, "Uninstall incomplete. Check Native ownership and access under ProgramData\\RokoRAG\\WinAgent and Program Files\\RokoRAG\\Native-Recovery before retrying."),
+        37 => (1603, "The Native service and packages were removed. Windows could not verify removal of credentials under the former service account."),
         _ => (1603, "Uninstall incomplete. Windows could not verify the machine-wide installation records.")
     };
 }

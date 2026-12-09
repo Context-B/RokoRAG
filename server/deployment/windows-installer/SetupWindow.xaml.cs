@@ -252,6 +252,7 @@ public partial class SetupWindow : Window
 
     void Render()
     {
+        ShowPullLayers("");
         primaryAction = null;
         Rail.Text = string.Join('\n', steps.Select((name, index) => $"{(step == index ? "›" : index < step ? "✓" : "·")} {name}"));
         Heading.Text = steps[step];
@@ -715,6 +716,41 @@ public partial class SetupWindow : Window
     }
     void CloseClick(object sender, RoutedEventArgs e) { if (!busy) Close(); }
 
+    async void UninstallClick(object sender, RoutedEventArgs e)
+    {
+        Uninstall.IsEnabled = false;
+        try
+        {
+            // The cached Burn bundle owns confirmation, worker shutdown and MSI removal.
+            // Keep this page alive so cancelling the bundle returns to the current step.
+            var launch = launchingBundle ?? Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Context B\RokoRAG\Diagnostics", "LastBundleLaunch", null) as string;
+            var record = launch == null ? null : JsonNode.Parse(launch);
+            string? bundle = null;
+            if (Guid.TryParse((string?)record?["ProviderKey"], out var id))
+                bundle = Microsoft.Win32.Registry.GetValue(
+                    $@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{id:B}",
+                    "BundleCachePath", null) as string;
+            if (!File.Exists(bundle))
+            {
+                var select = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Locate RokoRAG Setup to uninstall", Filter = "RokoRAG Setup (*.exe)|*.exe",
+                    FileName = "RokoRAG-Setup.exe"
+                };
+                if (select.ShowDialog(this) != true) return;
+                bundle = select.FileName;
+            }
+            using var process = Process.Start(new ProcessStartInfo(bundle, "/uninstall") { UseShellExecute = false })
+                ?? throw new IOException("Could not open RokoRAG uninstall.");
+            await process.WaitForExitAsync();
+            if (process.ExitCode is not (0 or 1602 or 3010))
+                Feedback.Text = $"RokoRAG uninstall exited with code {process.ExitCode}.";
+        }
+        catch (Exception error) { Feedback.Text = error.Message; }
+        finally { Uninstall.IsEnabled = true; }
+    }
+
     async void NextClick(object sender, RoutedEventArgs e)
     {
         if (busy) return;
@@ -879,6 +915,7 @@ public partial class SetupWindow : Window
 
     void ShowInstallFailure(string operation, Exception error)
     {
+        ShowPullLayers("");
         installError = error;
         lastFailure = $"{operation} failed. {error.Message}";
         Heading.Text = "Installation failed";
@@ -896,18 +933,21 @@ public partial class SetupWindow : Window
                 $"{Heading.Text}. {error.Message}", "Installation");
     }
 
-    async Task WaitForDeployment()
+    Task WaitForDeployment() =>
+        MonitorDeployment(SetupInstallation.CurrentStatus, ShowDeploymentProgress, Task.Delay);
+
+    // The worker owns readiness decisions while the wizard observes its progress.
+    internal static async Task MonitorDeployment(Func<SetupInstallation.Status> read,
+        Action<SetupInstallation.Status> report, Func<int, Task> delay)
     {
-        var deadline = DateTime.UtcNow.AddMinutes(45);
-        do
+        while (true)
         {
-            var status = SetupInstallation.CurrentStatus();
+            var status = read();
             if (status.Stage == "failed") throw new InvalidOperationException(status.Error);
             if (status.Stage == "ready") return;
-            ShowDeploymentProgress(status);
-            await Task.Delay(700);
-        } while (DateTime.UtcNow < deadline);
-        throw new TimeoutException("RokoRAG is still starting. Reopen Windows Setup to check its status.");
+            report(status);
+            await delay(700);
+        }
     }
 
     void ShowDeploymentProgress(SetupInstallation.Status status)
@@ -919,8 +959,24 @@ public partial class SetupWindow : Window
             "administrator" => "Verifying the Console administrator…",
             "services" => "Starting and checking application services…", "verifying" => "Checking the Console address…", _ => "Starting RokoRAG…"
         };
-        var message = string.IsNullOrWhiteSpace(status.Activity) ? stage : $"{stage}\n{status.Activity}";
+        string activity = ShowPullLayers(status.Activity ?? "");
+        var message = activity.Length == 0 ? stage : $"{stage}\n{activity}";
         if (Feedback.Text != message) Feedback.Text = message;
+    }
+
+    string ShowPullLayers(string message)
+    {
+        // The activity channel is also consumed by older wizards as plain text.
+        // The first line stays visible while the layer window follows new output.
+        int split = message.StartsWith("Pulling ", StringComparison.Ordinal) ? message.IndexOf('\n') : -1;
+        string layers = split < 0 ? "" : message[(split + 1)..];
+        PullLayers.Visibility = layers.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (PullLayers.Text != layers)
+        {
+            PullLayers.Text = layers;
+            PullLayers.ScrollToEnd();
+        }
+        return split < 0 ? message : message[..split];
     }
 
     async Task ApproveCertificateTrust(string? path)
@@ -1782,9 +1838,12 @@ public partial class SetupWindow : Window
         Back.IsEnabled = Cancel.IsEnabled = Next.IsEnabled = false;
         var progress = new Progress<string>(message =>
         {
-            if (!timer.IsEnabled || detail.Text == message) return;
-            detail.Text = message;
-            detail.ToolTip = message;
+            if (!timer.IsEnabled) return;
+            string heading = ShowPullLayers(message);
+            elapsed.Visibility = heading.StartsWith("Pulling ", StringComparison.Ordinal) ? Visibility.Collapsed : Visibility.Visible;
+            if (detail.Text == heading) return;
+            detail.Text = heading;
+            detail.ToolTip = heading;
             clock.Restart();
             ShowElapsed();
         });

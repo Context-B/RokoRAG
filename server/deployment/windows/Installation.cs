@@ -107,14 +107,19 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
             try { return Helper(action, JsonSerializer.Serialize(new { username = inputs.Username, email = inputs.Email, password = inputs.Password, instance_name = inputs.InstanceName, restoring = inputs.RestoringBackup })); }
             finally { inputs.ClearPassword(); }
         }
-        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration, inputs?.RestoringBackup == true);
+        var runtime = new Runtime(profile, session, commands, prepared, State, RuntimeHelper, maintenancePort, activity, inputs?.ReviewedMigration, inputs?.RestoringBackup == true, stop);
         try
         {
             runtime.RemoveDisabledClaudeServices();
             progress?.Invoke("images");
-            Acquire(commands, prepared, manifest, activity);
+            Acquire(commands, prepared, manifest, activity, stop: stop);
             runtime.CheckAccelerators(activity);
-            runtime.Apply(progress);
+            if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
+            runtime.Apply(stage =>
+            {
+                if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
+                progress?.Invoke(stage);
+            });
             runtime.RefreshMonitoringLogs();
             progress?.Invoke("ready");
             if (publish != null)
@@ -287,16 +292,16 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
 
     static string ImageName(string reference) => reference.Split('@')[0].Split('/')[^1].Split(':')[0];
 
-    static void PullRegistryImage(Commands commands, string reference)
+    static void PullRegistryImage(Commands commands, string reference, string heading, Action<string>? activity)
     {
         // The CLI returns registry/TLS errors on stderr. The SDK can collapse
         // the same pull failure into an uninformative COM exception.
-        try { commands.Wsl("image", "pull", "--quiet", reference); }
+        try { commands.Pull(reference, heading, activity); }
         catch (InvalidOperationException error) { throw new ImagePreflightException(reference, error); }
     }
 
     void Acquire(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity,
-        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null)
+        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null, WaitHandle? stop = null)
     {
         var archive = manifest["imageArchive"];
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
@@ -327,6 +332,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         var verified = new Dictionary<string, string>();
         foreach (string reference in selected)
         {
+            if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             activity?.Invoke($"Checking cached {ImageName(reference)} image");
             string? id = ImageId(reference);
             if (id != null) installed[reference] = id;
@@ -381,12 +387,13 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         }
         for (int i = 0; i < selected.Length; i++)
         {
+            if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             string reference = selected[i];
             if (verified.ContainsKey(reference)) continue;
             if (archive == null || !bundled.Contains(reference))
             {
-                activity?.Invoke($"Pulling {ImageName(reference)} image ({i + 1} of {selected.Length})");
-                PullRegistryImage(commands, reference);
+                string heading = $"Pulling {ImageName(reference)} image ({i + 1} of {selected.Length})";
+                PullRegistryImage(commands, reference, heading, activity);
             }
             verified[reference] = ImageId(reference) ?? throw new InvalidDataException($"Release image {reference} is missing.");
         }

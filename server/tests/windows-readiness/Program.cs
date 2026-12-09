@@ -13,6 +13,69 @@ var commands = new Commands(name);
 var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
 try
 {
+    if (args is ["--deployment-wait"])
+    {
+        const string reason = "Keycloak did not become ready.";
+        foreach (string outcome in new[] { "ready", "failed" })
+        {
+            // Simulate a slow install and a subsequent service check past the former wizard deadline.
+            var elapsed = TimeSpan.Zero;
+            string? lastActivity = null;
+            SetupInstallation.Status Read() => elapsed < TimeSpan.FromMinutes(46)
+                ? new("images") : elapsed < TimeSpan.FromMinutes(47)
+                ? new("services", Activity: "Checking Keycloak") : new(outcome, Error: outcome == "failed" ? reason : null);
+            try
+            {
+                await SetupWindow.MonitorDeployment(Read, status => lastActivity = status.Activity, milliseconds =>
+                {
+                    elapsed += TimeSpan.FromMilliseconds(milliseconds);
+                    return Task.CompletedTask;
+                });
+                if (outcome == "failed") throw new Exception("Worker failure was reported as success.");
+            }
+            catch (InvalidOperationException error) when (outcome == "failed" && error.Message == reason) { }
+            if (lastActivity != "Checking Keycloak") throw new Exception("Progress stopped before the worker finished.");
+        }
+        Console.WriteLine("Verified progress, success, and worker failure beyond 45 minutes.");
+        return;
+    }
+    if (args is ["--pull-progress"])
+    {
+        var acknowledged = Path.Combine(directory.FullName, "acknowledged-child");
+        List<string> updates = [];
+        // The child cannot finish until the consumer acknowledges both streams.
+        // A buffered runner therefore fails the fixture's own deadline.
+        string script = "[Console]::Out.Write(\"layer A`r\"); [Console]::Error.WriteLine('layer B'); " +
+            "$limit=[DateTime]::UtcNow.AddSeconds(12); while (!(Test-Path -LiteralPath '" + acknowledged.Replace("'", "''") +
+            "') -and [DateTime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }; [Console]::Error.WriteLine('registry failure'); exit 8";
+        try
+        {
+            Commands.RunPull("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], "Pulling test image", update =>
+            {
+                updates.Add(update);
+                if (update.Contains("layer A") && update.Contains("layer B") && !update.Contains("registry failure"))
+                    File.WriteAllText(acknowledged, "");
+            });
+            throw new Exception("A failed registry pull reported success.");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("registry failure") && error.Message.Contains("(8)")) { }
+        if (!File.Exists(acknowledged) || updates.Any(update => !update.Contains("elapsed")))
+            throw new Exception("Live pull activity did not reach the caller during the pause.");
+        Console.WriteLine("Verified live layer output, elapsed time and registry errors.");
+        return;
+    }
+    if (args is ["--live-image-pull", var image])
+    {
+        using var sandbox = new Session(settings);
+        sandbox.Start();
+        try
+        {
+            commands.Pull(image, "Pulling test image", Console.WriteLine);
+            commands.Pull(image, "Checking cached test image", Console.WriteLine);
+        }
+        finally { commands.Wsl("system", "session", "terminate"); }
+        return;
+    }
     if (args is ["--setup-pages"])
     {
         SetupPageAcceptance.Run(directory.FullName, new IOException("Fixture service did not become ready."));

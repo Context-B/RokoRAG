@@ -7,7 +7,7 @@ namespace RokoRAG.Deploy;
 
 internal sealed class Runtime(DeploymentProfile profile, Session session, Commands commands,
     JsonObject stack, string stateDirectory, Func<string, string?, string> helper, int? maintenancePort = null,
-    Action<string>? activity = null, MigrationConflict? recovery = null, bool restoringBackup = false)
+    Action<string>? activity = null, MigrationConflict? recovery = null, bool restoringBackup = false, WaitHandle? stop = null)
 {
     readonly string owner = profile.Name;
     readonly JsonObject services = stack["services"]!.AsObject();
@@ -149,6 +149,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         }
         foreach (string service in ServiceOrder.Where(services.ContainsKey))
         {
+            if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
             if (restoringBackup && service is "indexing-worker" or "scan-worker") continue;
             if (service is "one-time-clickhouse-user-scripts" or "one-time-signoz-schema-migrator")
@@ -547,7 +548,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     void Wait(string name, string label, bool job, string[]? directCheck = null) =>
         WaitForContainer(profile, commands, name, job, directCheck, activity == null ? null : checkedAt =>
-            activity($"Waiting for {label} to {(job ? "finish" : "become ready")}. Last checked at {checkedAt:T}."));
+            activity($"Waiting for {label} to {(job ? "finish" : "become ready")}. Last checked at {checkedAt:T}."), stop);
 
     internal void RefreshMonitoringLogs()
     {
@@ -578,7 +579,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     }
 
     internal static void WaitForContainer(DeploymentProfile profile, Commands commands, string name,
-        bool job, string[]? directCheck, Action<DateTimeOffset>? reportPendingCheck = null)
+        bool job, string[]? directCheck, Action<DateTimeOffset>? reportPendingCheck = null, WaitHandle? stop = null)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         JsonNode? info = null;
@@ -587,6 +588,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         {
             WaitForReady();
         }
+        catch (OperationCanceledException) when (stop?.WaitOne(0) == true) { throw; }
         catch (Exception error)
         {
             ReadinessFailure failure;
@@ -629,7 +631,9 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 }
                 // Only a completed inspection is evidence that readiness is still being checked.
                 reportPendingCheck?.Invoke(DateTimeOffset.Now);
-                Thread.Sleep(1000);
+                // Let an in-flight one-time migration finish before shutting down its database.
+                if (job || stop == null) Thread.Sleep(1000);
+                else if (stop.WaitOne(1000)) throw new OperationCanceledException();
             } while (elapsed.Elapsed < TimeSpan.FromMinutes(5));
             reason = "The container did not become ready before the five-minute deadline.";
             throw new TimeoutException(reason);

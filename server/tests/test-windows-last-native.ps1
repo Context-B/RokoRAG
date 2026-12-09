@@ -97,6 +97,19 @@ foreach ($case in @(
 }
 Write-Output 'Verified last-consumer and orphan cleanup, shared installations, and retention on uncertain ownership.'
 
+# Historical agents may lack the credential-removal RPC. The service and MSI
+# must still go, with an explicit diagnostic about the former service account.
+$scenario = 'secret failure'
+$events.Clear()
+if ((Remove-LastNative $sid $owner -Purge) -ne 37 -or ($events -join ',') -ne 'service,msi') {
+    throw 'Legacy credential failure blocked purge or was reported as verified.'
+}
+$scenario = 'different pairing'
+$events.Clear()
+if ((Remove-LastNative $sid $owner -Purge) -ne 0 -or ($events -join ',') -ne 'service,msi') {
+    throw 'A stale pairing blocked explicit machine removal.'
+}
+
 # Exercise the actual stop routine with pinned-process and SCM stand-ins. A
 # service PID changing during its stop deadline must never redirect the kill.
 . (Join-Path $PSScriptRoot '../scripts/setup/uninstall-native.ps1')

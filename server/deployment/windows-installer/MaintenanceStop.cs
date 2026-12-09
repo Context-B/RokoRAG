@@ -81,7 +81,9 @@ internal static class MaintenanceStop
         return true;
     }
 
-    internal static void Stop()
+    internal static void Stop() => Stop(false);
+
+    internal static void Stop(bool uninstall)
     {
         if (EventWaitHandle.TryOpenExisting(EventName, out var handle))
             using (handle) handle.Set();
@@ -91,13 +93,20 @@ internal static class MaintenanceStop
         if (Running()) throw new TimeoutException("RokoRAG is still stopping. Retry setup after it stops.");
 
         var wslc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
+        if (uninstall && !File.Exists(wslc)) return;
         using var sessions = Process.Start(new ProcessStartInfo(wslc, "system session list")
         { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;
         var output = sessions.StandardOutput.ReadToEndAsync();
         if (!sessions.WaitForExit(15000) || sessions.ExitCode != 0)
             throw new IOException("Setup could not verify that the RokoRAG WSL session stopped.");
         if (System.Text.RegularExpressions.Regex.IsMatch(output.GetAwaiter().GetResult(), @"(?m)^[ \t]*\d+[ \t]+\d+[ \t]+rokorag[ \t\r]*$"))
-            throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
+        {
+            if (!uninstall) throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
+            using var stop = Process.Start(new ProcessStartInfo(wslc, "--session rokorag system session terminate")
+                { UseShellExecute = false, CreateNoWindow = true })!;
+            if (!stop.WaitForExit(15000) || stop.ExitCode != 0)
+                throw new IOException("Could not terminate the RokoRAG WSLC session.");
+        }
     }
 
     // Restore through the staged launcher's normal start path, including its
