@@ -29,10 +29,11 @@ Run setup under the owning Windows account to maintain the installation.
 
 Updates, repairs, and rollback do not run deployment cleanup. For release
 acceptance, install two successive cleanup-capable bundles on a disposable
-Windows machine. Before upgrading, index a uniquely named file and record the
-hash of a recovery disk. After successful upgrade, cancellation, injected
-failure with rollback, reboot/resume, and repair, verify the file remains
-searchable and the recorded recovery disk matches its hash. Uninstall from
+Windows machine. Before upgrading, sign in as an existing administrator and
+index a uniquely named file. Verify sign-in and search after a successful
+upgrade, after a failure following migration, and after interrupting and
+resuming rollback. Check the affected service volumes and confirm that the
+upgrade created no recovery VHDX. Uninstall from
 Installed Apps and verify that the owned disks disappear and the volume regains
 their allocated space. Reinstall, create a new administrator, and verify the
 old credentials no longer work. Repeat using an installation upgraded from a
@@ -148,10 +149,13 @@ the packages, review recovery space and downtime. Choose **Back** to
 return to the version summary or **Install update** to begin. If the PC
 restarts during the update, reopen Setup and choose **Resume update**. The review
 shows peak additional space on each drive for release staging, missing images,
-the temporary import archive, and one rollback snapshot. Setup measures the
-disk again after image import. The 10 GiB allowance for future index growth is
-advisory during upgrades. Rollback copies the stopped snapshot directly over
-the failed deployment. Setup retains the snapshot until the release is ready.
+the temporary import archive, and recovery of the installed data. Before migration,
+Setup stops writers and archives the encrypted PostgreSQL volume and the other
+installation-owned persistent volumes under the private Setup recovery directory.
+It also saves the deployment profile and state. Rollback restores those archives
+into the existing volumes and starts the previous release. Keep the recovery files
+until Setup finishes. An unfinished operation started by an older installer must
+be completed with that installer.
 Machine-wide
 Native recovery files remain under `%ProgramFiles%\RokoRAG\Native-Recovery`.
 Keep them on the workstation while qualifying the update.
@@ -199,7 +203,7 @@ before marking the installer ready for customer evaluation.
 
 ### Investigating a startup failure
 
-If an earlier install migrated PostgreSQL and stopped before the Console became ready, reopen Setup with the saved storage and profile. Matching migration settings use the ordinary retry path. When the migration fingerprint changes, Setup shows the database volume and offers **Create recovery copy and continue**. Setup checks ownership and disk space, copies and verifies the stopped WSL disk, deployment state and profile, then starts the candidate in maintenance mode. After a failed startup it restores the incomplete installation. Copy diagnostics includes the migration fingerprints and the last incomplete candidate’s status.
+If an earlier install migrated PostgreSQL and stopped before the Console became ready, reopen Setup with the saved storage and profile. Matching migration settings use the ordinary retry path. When the migration fingerprint changes, Setup shows the database volume and offers **Create recovery copy and continue**. Setup checks ownership and disk space, archives and verifies the stopped persistent volumes, deployment state and profile, then starts the candidate in maintenance mode. After a failed startup it restores the incomplete installation. Copy diagnostics includes the migration fingerprints and the last incomplete candidate’s status.
 
 An interrupted recovery appears when Setup reopens. Select **Resume update** to finish publication or restore the snapshot. Developers can exercise the guard and an offline database rollback using `dotnet run --project server/tests/windows-readiness -r win-x64 -- --incomplete-recovery`.
 
@@ -215,7 +219,7 @@ In RokoRAG Setup, select **Restore from backup** on the welcome page or under **
 
 On a replacement PC, choose storage and configure Windows file access and HTTPS through Setup. Setup initializes the local installation, verifies a rollback copy, and recovers the database with its original application credentials. Sign in to the recovered Console with an administrator account from the backup. New Windows exports contain encrypted application credentials for this purpose. Older exports require the original installation. A restore onto an existing installation checks its identity and asks for confirmation before replacing the database.
 
-Keep enough local disk space for the private verification volume, a verified rollback copy of the stopped WSL disk and installation state, and the restored database. Setup reports storage failures before replacement. Reopen Setup and select **Resume recovery** after an interruption.
+Keep enough local disk space for the private verification volume, verified archives of the stopped persistent volumes and installation state, and the restored database. Setup reports storage failures before replacement. Reopen Setup and select **Resume recovery** after an interruption.
 
 Setup checks the restored Windows folders through Native and reports paths that need attention. Fix drive mappings or permissions and re-enable affected watches in the Console. **Sync now** queues reachable active watches. **Later** resumes normal processing and schedules. Paused watches keep their reservations.
 

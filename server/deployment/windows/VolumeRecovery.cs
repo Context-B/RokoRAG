@@ -1,0 +1,102 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.WSL.Containers;
+
+namespace RokoRAG.Deploy;
+
+// Cold physical backups retain PostgreSQL encryption and filesystem metadata.
+// Restoring into the existing volumes preserves the identities in runtime.json.
+internal sealed partial class Installation
+{
+    internal sealed record SavedVolume(string Name, string Created, string Archive);
+
+    internal void WithRecoverySession(Action<Commands, string> action)
+    {
+        string image = (string)Plan()["services"]!["postgres"]!["image"]!;
+        var settings = new SessionSettings(profile.Name, Path.Combine(profile.Storage, profile.Name))
+        { MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
+        if (profile.Cpus is uint count) settings.CpuCount = count;
+        using var session = new Session(settings);
+        session.Start();
+        var commands = new Commands(profile.Name);
+        try { action(commands, image); }
+        finally { commands.Wsl("system", "session", "terminate"); }
+    }
+
+    static Dictionary<string, string> OwnedVolumes(Commands commands, string owner)
+    {
+        var result = new Dictionary<string, string>();
+        string names = commands.Wsl("volume", "list", "-q", "--filter", $"label=rokorag.installation={owner}");
+        foreach (string name in names.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (name == owner + "-volatile-keys") continue;
+            var info = JsonNode.Parse(commands.Wsl("volume", "inspect", name))![0]!;
+            if ((string?)info["Labels"]?["rokorag.installation"] != owner)
+                throw new InvalidDataException($"Volume {name} changed ownership during recovery.");
+            result.Add(name, (string?)info["CreatedAt"] ?? throw new IOException($"Missing volume identity for {name}."));
+        }
+        return result;
+    }
+
+    internal long RecoveryBytes() => RecoveryBytes(new Commands(profile.Name), (string)Plan()["services"]!["postgres"]!["image"]!);
+
+    internal long RecoveryBytes(Commands commands, string image)
+    {
+        long bytes = 0;
+        foreach (string name in OwnedVolumes(commands, profile.Name).Keys)
+        {
+            // Include tar headers, padding, and two end blocks; du alone misses small files.
+            string usage = commands.Wsl("run", "--rm", "--network", "none", "-u", "0", "-v", name + ":/rokorag-recovery-data:ro",
+                "--entrypoint", "/bin/sh", image, "-ec", "du -sb /rokorag-recovery-data && du --inodes -s /rokorag-recovery-data");
+            var sizes = usage.Split('\n').Select(line => long.Parse(line.Split('\t')[0])).ToArray();
+            bytes = checked(bytes + sizes[0] + sizes[1] * 1024 + 10240);
+        }
+        return bytes;
+    }
+
+    internal static void TransferVolumes(Commands commands, string owner, string image, string directory, bool restore,
+        JsonNode? ledger = null)
+    {
+        string index = Path.Combine(directory, "volumes.json");
+        var volumes = OwnedVolumes(commands, owner);
+        var entries = restore
+            ? JsonSerializer.Deserialize<SavedVolume[]>(File.ReadAllText(index)) ?? throw new InvalidDataException("Missing volume inventory.")
+            : volumes.Select((pair, i) => new SavedVolume(pair.Key, pair.Value, $"{i}.tar")).ToArray();
+        if (ledger?["database"] is JsonNode database && !entries.Any(entry =>
+            entry.Name == (string?)database && entry.Created == (string?)ledger["databaseCreated"]))
+            throw new DatabaseIdentityFailure();
+        foreach (var entry in entries)
+            if (!volumes.TryGetValue(entry.Name, out string? created) || created != entry.Created ||
+                Path.GetFileName(entry.Archive) != entry.Archive || !entry.Archive.EndsWith(".tar", StringComparison.Ordinal))
+                throw new InvalidDataException($"Recovery volume identity changed: {entry.Name}.");
+        // Check all writers before modifying any volume, including after a power loss.
+        foreach (string name in volumes.Keys)
+            if (commands.Wsl("container", "list", "-q", "--filter", "volume=" + name).Length != 0)
+                throw new InvalidOperationException($"Stop containers using {name} before recovery.");
+        foreach (var entry in entries)
+        {
+            string script = restore
+                ? "find /rokorag-recovery-data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar --numeric-owner --xattrs --acls -xpf \"$1\" -C /rokorag-recovery-data"
+                : "tar --sparse --numeric-owner --xattrs --acls -cpf \"$1\" -C /rokorag-recovery-data . && tar --numeric-owner --xattrs --acls -df \"$1\" -C /rokorag-recovery-data";
+            commands.Wsl("run", "--rm", "--network", "none", "-u", "0", "-v", entry.Name + (restore ? ":/rokorag-recovery-data" : ":/rokorag-recovery-data:ro"),
+                "-v", directory + (restore ? ":/rokorag-recovery-archives:ro" : ":/rokorag-recovery-archives"), "--entrypoint", "/bin/sh", image,
+                "-ec", script, "volume-recovery", "/rokorag-recovery-archives/" + entry.Archive);
+        }
+        if (!restore) Write(index, JsonSerializer.Serialize(entries));
+        else foreach (string extra in volumes.Keys.Except(entries.Select(entry => entry.Name)))
+        {
+            // A stopped service introduced by the failed release can still hold
+            // this volume. Release only stopped containers owned by this app.
+            string attached = commands.Wsl("container", "list", "--all", "-q", "--filter", "volume=" + extra);
+            foreach (string id in attached.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                var info = JsonNode.Parse(commands.Wsl("container", "inspect", id))![0]!;
+                if ((string?)info["Config"]?["Labels"]?["rokorag.installation"] != owner ||
+                    (bool?)info["State"]?["Running"] != false)
+                    throw new InvalidDataException($"Cannot release recovery volume {extra} from {id}.");
+                commands.Wsl("container", "remove", id);
+            }
+            commands.Wsl("volume", "rm", extra);
+        }
+    }
+}

@@ -89,7 +89,7 @@ public partial class SetupWindow : Window
                 return;
             }
             updateReview = null;
-            if (control || editingInstalledSettings || !MaintenanceStop.Pending || UpgradeCoordinator.Pending != null || AdvancedConfiguration.Pending) return;
+            if (control || editingInstalledSettings || !MaintenanceStop.Pending || UpgradeCoordinator.HasJournal || AdvancedConfiguration.Pending) return;
             args.Cancel = true;
             Back.IsEnabled = Next.IsEnabled = Cancel.IsEnabled = false;
             if (await RestoreInstallerStop()) await Dispatcher.InvokeAsync(Close);

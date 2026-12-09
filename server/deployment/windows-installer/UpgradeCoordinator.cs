@@ -12,16 +12,29 @@ internal static partial class UpgradeCoordinator
 {
     internal sealed record Transaction(Guid Id, SetupRelease? Previous, SetupRelease Target, string Phase, string? Failure = null,
         MigrationConflict? ReviewedMigration = null, bool BackupRestore = false, bool RestartOnRollback = true,
-        bool HasSnapshotInventory = false)
+        int RecoveryFormat = 1)
     {
         internal string To => Target.Id;
     }
 
     static string Journal => Path.Combine(SetupInstallation.Root, "update.json");
-    internal static Transaction? Pending => File.Exists(Journal)
-        ? JsonSerializer.Deserialize<Transaction>(File.ReadAllText(Journal)) ?? throw new InvalidDataException("The update record is invalid.")
-        : null;
+    internal static bool HasJournal => File.Exists(Journal);
+    internal static Transaction? Pending
+    {
+        get
+        {
+            if (!File.Exists(Journal)) return null;
+            return ReadTransaction(File.ReadAllText(Journal));
+        }
+    }
 
+    internal static Transaction ReadTransaction(string json)
+    {
+        var record = JsonNode.Parse(json);
+        if ((int?)record?["RecoveryFormat"] != 1)
+            throw new InvalidDataException("Finish the pending maintenance operation with the setup version that started it.");
+        return record.Deserialize<Transaction>() ?? throw new InvalidDataException("The update record is invalid.");
+    }
     internal static (SetupRelease Previous, SetupRelease Target) CheckRelease()
     {
         var previous = SetupRelease.Active
@@ -42,13 +55,14 @@ internal static partial class UpgradeCoordinator
     internal sealed record DriveBudget(string Drive, long Available, long Staging, long Temporary, long Images, long Pulls, long Snapshot)
     {
         // Release staging persists. The filtered archive has been removed by the time
-        // the stopped (potentially enlarged) VHDX is copied for rollback.
+        // the stopped volumes are archived for rollback.
         internal long Peak => checked(Staging + Images + Math.Max(Temporary, Pulls + Snapshot));
         internal string Report => $"{Drive}  {Available / 1e9:N2} GB free, {Peak / 1e9:N2} GB peak during " +
             (Temporary > Pulls + Snapshot ? "image import" : "rollback preparation") +
             $"\nRelease staging {Staging / 1e9:N2} GB · temporary import {Temporary / 1e9:N2} GB · " +
-            $"estimated image growth {(Images + Pulls) / 1e9:N2} GB · rollback snapshot {Snapshot / 1e9:N2} GB" +
-            (Peak > Available ? $"\nFree another {Math.Ceiling((Peak - Available) / 1e7) / 100:N2} GB." : "");
+            $"estimated image growth {(Images + Pulls) / 1e9:N2} GB · volume and configuration backups {Snapshot / 1e9:N2} GB" +
+            (Peak > Available ? $"\nFree another {Math.Ceiling((Peak - Available) / 1e7) / 100:N2} GB."
+                : $"\nRemaining at estimated peak: {(Available - Peak) / 1e9:N2} GB.");
     }
 
     static (Installation Installation, string Storage) Storage()
@@ -65,10 +79,10 @@ internal static partial class UpgradeCoordinator
 
     static long TreeSize(string path) => RecoveryFiles.Files(new DirectoryInfo(path)).Sum(file => file.Length);
 
-    static DriveBudget[] Budget(string state, string storage, long staging, long temporary, long growth, long pulls, long candidate = 0)
+    static DriveBudget[] Budget(string state, string storage, long staging, long temporary, long growth, long pulls, long candidate = 0, long volumeBytes = 0)
     {
         return PlanDrives(Path.GetPathRoot(state)!, Path.GetPathRoot(storage)!,
-            checked(TreeSize(state) + new FileInfo(SetupInstallation.ProfilePath).Length), TreeSize(storage),
+            checked(TreeSize(state) + new FileInfo(SetupInstallation.ProfilePath).Length), volumeBytes,
             staging, temporary, growth, pulls, root =>
             {
                 var drive = new DriveInfo(root);
@@ -85,7 +99,7 @@ internal static partial class UpgradeCoordinator
         {
             bool data = root.Equals(dataDrive, StringComparison.OrdinalIgnoreCase);
             bool setup = root.Equals(stateDrive, StringComparison.OrdinalIgnoreCase);
-            long snapshot = checked((setup ? stateBytes : 0) + (data ? dataBytes + growth + pulls : 0));
+            long snapshot = setup ? checked(stateBytes + dataBytes) : 0;
             return new DriveBudget(root, available(root), setup ? staging : 0, data ? temporary : 0,
                 data ? growth : 0, data ? pulls + candidate : 0, snapshot);
         }).ToArray();
@@ -112,6 +126,7 @@ internal static partial class UpgradeCoordinator
         var incoming = SetupRelease.Incoming;
         string source = Directory.Exists(incoming.DirectoryPath) ? incoming.Payload : SetupInstallation.Source;
         var media = incoming.ArchiveFile(source);
+        var installed = SetupInstallation.Open(CheckRelease().Previous.Payload);
         long staging = InstallationSpace.StagingRequirement(incoming, media?.Length ?? 0);
         var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
         resources?.Apply(profile.Document);
@@ -125,7 +140,7 @@ internal static partial class UpgradeCoordinator
             if (offline) SetupInstallation.CheckSessionName();
             DriveBudget[] drives = [];
             new Installation(DeploymentProfile.Read(preview), preview, source, source).CheckUpgradeImages(null, offline,
-                (temporary, growth, pulls) => drives = Budget(installation.State, storage, staging, temporary, growth, pulls),
+                (temporary, growth, pulls) => drives = Budget(installation.State, storage, staging, temporary, growth, pulls, volumeBytes: installed.RecoveryBytes()),
                 estimateOnly: true, media: media?.FullName);
             return drives;
         }
@@ -169,6 +184,9 @@ internal static partial class UpgradeCoordinator
         }
         Check(EstimateUpdate(resources));
         previous.Verify();
+        var priorInstallation = SetupInstallation.Open(previous.Payload);
+        using (offline ? MaintenanceStop.StartLock() : null)
+            priorInstallation.CheckUpgradeImages(progress, offline);
         progress.Report("Staging and verifying the incoming release files…");
         incoming.Stage();
         var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
@@ -195,9 +213,7 @@ internal static partial class UpgradeCoordinator
             }
             finally { File.Delete(preview); }
         }
-        // The release and its images are now on disk. Recalculate recovery
-        // space against the enlarged VHDX without reserving the images twice.
-        Check(Budget(installation.State, storage, 0, 0, 0, 0));
+
         using var machine = requestApproval("update the Native file service");
         machine.Run(new { operation = "native-upgrade-check", controller });
         Transaction update;
@@ -214,11 +230,12 @@ internal static partial class UpgradeCoordinator
         try
         {
             if (installerStopped) MaintenanceStop.Clear();
+            if (!offline) DrainForUpdate(progress, (string)priorInstallation.Plan()["services"]!["console"]!["image"]!);
             progress.Report("Stopping the current release and taking a verified recovery copy…");
             StopRuntime();
             var snapshot = TakeSnapshot(update, installation.State, storage);
 
-            update = Save(update with { Phase = "native", HasSnapshotInventory = true });
+            update = Save(update with { Phase = "native" });
             progress.Report("Updating and verifying the Windows Native service…");
             machine.Run(new { operation = "native-upgrade", id = update.Id, controller });
             update = Save(update with { Phase = "candidate" });
@@ -249,24 +266,42 @@ internal static partial class UpgradeCoordinator
         }
     }
 
-    static (string State, string Storage, string Profile) ApplicationSnapshot(Transaction update, string storage)
+    static (string State, string Volumes, string Profile) ApplicationSnapshot(Transaction update)
     {
         string directory = Path.Combine(SetupInstallation.Root, "recovery", update.Id.ToString("N"));
-        string disk = Path.Combine(Path.GetDirectoryName(storage)!, ".rokorag-recovery-" + update.Id.ToString("N"));
-        return (Path.Combine(directory, "state"), disk, Path.Combine(directory, "deployment.json"));
+        return (Path.Combine(directory, "state"), Path.Combine(directory, "volumes"), Path.Combine(directory, "deployment.json"));
     }
 
-    static (string State, string Storage, string Profile) TakeSnapshot(Transaction update, string state, string storage)
+    static (string State, string Volumes, string Profile) TakeSnapshot(Transaction update, string state, string storage)
     {
-        var snapshot = ApplicationSnapshot(update, storage);
+        var snapshot = ApplicationSnapshot(update);
         CheckSpace(state, storage, 0, 0);
         var hashes = new Dictionary<string, string>();
+        Installation.EnsurePrivateState(Path.GetDirectoryName(snapshot.Profile)!);
         RecoveryFiles.CopyTree(state, snapshot.State, (file, hash) =>
             hashes.Add("state/" + Path.GetRelativePath(snapshot.State, file), hash));
-        RecoveryFiles.CopyTree(storage, snapshot.Storage, (file, hash) =>
-            hashes.Add("storage/" + Path.GetRelativePath(snapshot.Storage, file), hash));
+        Installation.EnsurePrivateState(snapshot.Volumes);
+        var deployment = SetupInstallation.Open((update.Previous ?? update.Target).Payload);
+        deployment.WithRecoverySession((commands, image) =>
+        {
+            Require(PlanDrives(Path.GetPathRoot(state)!, Path.GetPathRoot(storage)!, 0, deployment.RecoveryBytes(commands, image),
+                0, 0, 0, 0, root => new DriveInfo(root).AvailableFreeSpace));
+            string ledger = Path.Combine(snapshot.State, "runtime.json");
+            var identity = File.Exists(ledger) ? JsonNode.Parse(File.ReadAllText(ledger)) : null;
+            if (update.Previous != null && identity?["database"] == null)
+                throw new DatabaseIdentityFailure();
+            Installation.TransferVolumes(commands, SetupInstallation.Name, image, snapshot.Volumes, restore: false,
+                ledger: identity);
+        });
+        foreach (var file in RecoveryFiles.Files(new DirectoryInfo(snapshot.Volumes)))
+            hashes.Add("storage/" + Path.GetRelativePath(snapshot.Volumes, file.FullName), Hash(file.FullName));
         CopyVerified(SetupInstallation.ProfilePath, snapshot.Profile);
         hashes.Add("profile", Hash(snapshot.Profile));
+        if (update.ReviewedMigration != null)
+        {
+            CopyVerified(SetupInstallation.StatePath, snapshot.Profile + ".status");
+            hashes.Add("status", Hash(snapshot.Profile + ".status"));
+        }
         Installation.Write(snapshot.Profile + ".inventory", JsonSerializer.Serialize(hashes));
         return snapshot;
     }
@@ -277,14 +312,13 @@ internal static partial class UpgradeCoordinator
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
     }
 
-    // Check both trees before discarding either candidate. Older journals
-    // predate the inventory and were published after copy verification.
-    internal static void VerifySnapshot(Transaction transaction, (string State, string Storage, string Profile) snapshot)
+    // Validate every saved file before changing any live volume or credentials.
+    internal static void VerifySnapshot((string State, string Volumes, string Profile) snapshot)
     {
-        if (!File.Exists(Path.Combine(snapshot.Storage, "storage.vhdx")) ||
+        if (!File.Exists(Path.Combine(snapshot.Volumes, "volumes.json")) ||
             !File.Exists(Path.Combine(snapshot.State, "storage.txt")))
-            throw new InvalidDataException("The rollback snapshot is incomplete.");
-        if (!transaction.HasSnapshotInventory) return;
+            throw new InvalidDataException("The volume or configuration backup is incomplete.");
+
         var hashes = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(snapshot.Profile + ".inventory"))
             ?? throw new InvalidDataException("The rollback file inventory is missing.");
         void Verify(string name, string path)
@@ -293,10 +327,11 @@ internal static partial class UpgradeCoordinator
                 throw new InvalidDataException($"Rollback snapshot verification failed for {name}.");
         }
         Verify("profile", snapshot.Profile);
-        foreach (var (prefix, path) in new[] { ("storage/", snapshot.Storage), ("state/", snapshot.State) })
+        if (hashes.ContainsKey("status")) Verify("status", snapshot.Profile + ".status");
+        foreach (var (prefix, path) in new[] { ("storage/", snapshot.Volumes), ("state/", snapshot.State) })
             foreach (var file in RecoveryFiles.Files(new DirectoryInfo(path)))
                 Verify(prefix + Path.GetRelativePath(path, file.FullName), file.FullName);
-        if (hashes.Count != 0) throw new InvalidDataException("Files are missing from the rollback snapshot.");
+        if (hashes.Count != 0) throw new InvalidDataException("Files are missing from the volume and configuration backups.");
     }
 
     static void CopyVerified(string from, string to)
@@ -307,6 +342,32 @@ internal static partial class UpgradeCoordinator
         if (!System.Security.Cryptography.SHA256.HashData(original).AsSpan()
             .SequenceEqual(System.Security.Cryptography.SHA256.HashData(copied)))
             throw new IOException($"Recovery copy failed verification for {Path.GetFileName(from)}.");
+    }
+
+    static void RestoreSnapshot(Transaction update, Action? restoreNative = null)
+    {
+        var snapshot = ApplicationSnapshot(update);
+        VerifySnapshot(snapshot);
+        var profile = DeploymentProfile.Read(snapshot.Profile);
+        string storage = Path.Combine(profile.Storage, profile.Name);
+        if (!string.Equals(File.ReadAllText(Path.Combine(snapshot.State, "storage.txt")), storage, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The saved rollback storage does not match the recovery profile.");
+        if (update.ReviewedMigration is { } review)
+            CheckIdentity(review, JsonNode.Parse(File.ReadAllText(Path.Combine(snapshot.State, "runtime.json")))!.AsObject());
+        var release = update.Previous ?? update.Target;
+        var installation = new Installation(profile, snapshot.Profile, release.Payload, release.Payload);
+        restoreNative?.Invoke();
+        installation.WithRecoverySession((commands, image) =>
+            Installation.TransferVolumes(commands, profile.Name, image, snapshot.Volumes, restore: true));
+        RestoreConfiguration(snapshot.State, snapshot.Profile, installation.State, SetupInstallation.ProfilePath,
+            update.ReviewedMigration == null ? null : SetupInstallation.StatePath);
+    }
+
+    internal static void RestoreConfiguration(string stateCopy, string profileCopy, string state, string profile, string? status)
+    {
+        RecoveryFiles.RestoreTree(stateCopy, state);
+        Installation.Write(profile, File.ReadAllText(profileCopy));
+        if (status != null) Installation.Write(status, File.ReadAllText(profileCopy + ".status"));
     }
 
     static void Recover(Transaction update, MachineBroker? machine, IProgress<string> progress)
@@ -339,18 +400,7 @@ internal static partial class UpgradeCoordinator
                 // previous coordinator exited from acquiring the WSL storage.
                 update = Save(update with { Phase = "restoring" });
                 StopRuntime();
-                string profileCopy = Path.Combine(SetupInstallation.Root, "recovery", update.Id.ToString("N"), "deployment.json");
-                var profile = DeploymentProfile.Read(profileCopy);
-                var installation = new Installation(profile, profileCopy, update.Previous!.Payload, update.Previous.Payload);
-                string storage = Path.Combine(profile.Storage, profile.Name);
-                var snapshot = ApplicationSnapshot(update, storage);
-                VerifySnapshot(update, snapshot);
-                if (!string.Equals(File.ReadAllText(Path.Combine(snapshot.State, "storage.txt")), storage, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The saved rollback storage does not match the recovery profile.");
-                machine!.Run(new { operation = "native-restore", id = update.Id });
-                RecoveryFiles.RestoreTree(snapshot.Storage, storage);
-                RecoveryFiles.RestoreTree(snapshot.State, installation.State);
-                Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(snapshot.Profile));
+                RestoreSnapshot(update, () => machine!.Run(new { operation = "native-restore", id = update.Id }));
             }
             else StopRuntime();
             update = Save(update with { Phase = "restored" });
@@ -368,11 +418,9 @@ internal static partial class UpgradeCoordinator
     static void FinishUpgrade(Transaction update)
     {
         if (update.Phase != "cleanup") Save(update with { Phase = "cleanup" });
-        var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
-        var snapshot = ApplicationSnapshot(update, Path.Combine(profile.Storage, profile.Name));
-        foreach (var path in new[] { snapshot.Storage, Path.GetDirectoryName(snapshot.Profile)! })
+        string path = Path.GetDirectoryName(ApplicationSnapshot(update).Profile)!;
+        if (Directory.Exists(path))
         {
-            if (!Directory.Exists(path)) continue;
             _ = RecoveryFiles.Files(new DirectoryInfo(path)).Count();
             Directory.Delete(path, recursive: true);
         }
@@ -391,8 +439,40 @@ internal static partial class UpgradeCoordinator
         // A graceful stop drains PostgreSQL and releases the WSL VHDX.
         var deadline = DateTime.UtcNow.AddMinutes(5);
         while (SetupInstallation.IsRunning() && DateTime.UtcNow < deadline) Thread.Sleep(500);
-        if (SetupInstallation.IsRunning()) throw new TimeoutException("The WSL deployment did not stop. Its storage was not copied.");
+        if (SetupInstallation.IsRunning()) throw new TimeoutException("The WSL deployment is still running. Recovery requires its writers to stop.");
         SetupInstallation.CheckSessionName();
+    }
+
+    static void DrainForUpdate(IProgress<string> progress, string consoleImage)
+    {
+        string owner = SetupInstallation.Name;
+        var engine = new Commands(owner);
+        progress.Report("Closing ingress and waiting for in-flight jobs to finish…");
+        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude", "mcp-direct", "traefik" })
+        {
+            string name = owner + "-" + service;
+            var container = engine.Inspect("container", name);
+            if (container == null) continue;
+            var labels = container["Config"]?["Labels"];
+            if ((string?)labels?["rokorag.installation"] != owner || (string?)labels?["rokorag.service"] != service)
+                throw new InvalidDataException($"Cannot verify ownership of {name} before maintenance.");
+            if ((bool?)container["State"]?["Running"] == true)
+                engine.Wsl("container", "stop", name);
+        }
+        // Unacknowledged deliveries still belong to active consumers. Queued
+        // messages stay in the stopped broker and remain in its persistent volume.
+        while (true)
+        {
+            var result = engine.Wsl("exec", owner + "-rabbitmq", "rabbitmqctl", "-q", "list_queues",
+                "--formatter", "json", "name", "messages_unacknowledged");
+            var queues = JsonNode.Parse(result)!.AsArray();
+            long inFlight = queues.Where(queue => ((string)queue!["name"]!).StartsWith("rokorag.", StringComparison.Ordinal))
+                .Sum(queue => (long)queue!["messages_unacknowledged"]!);
+            if (inFlight == 0 && Installation.ExportIdle(engine, owner, consoleImage)) return;
+            progress.Report(inFlight > 0 ? $"Waiting for {inFlight} in-flight queue deliveries. Last checked at {DateTime.Now:T}."
+                : $"Waiting for backup or delivery to finish. Last checked at {DateTime.Now:T}.");
+            Thread.Sleep(TimeSpan.FromSeconds(2));
+        }
     }
 
     internal static void WaitFor(string expected, IProgress<string>? progress = null)

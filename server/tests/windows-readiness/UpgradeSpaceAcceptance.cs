@@ -9,13 +9,19 @@ internal static class UpgradeSpaceAcceptance
     internal static void Run(string directory)
     {
         const long gb = 1_000_000_000;
+        try
+        {
+            UpgradeCoordinator.ReadTransaction("""{"Phase":"candidate","HasSnapshotInventory":true}""");
+            throw new Exception("Setup accepted an unfinished disk-copy transaction.");
+        }
+        catch (InvalidDataException error) when (error.Message.Contains("setup version that started it")) { }
         var local = UpgradeCoordinator.PlanDrives(@"C:\", @"c:\", gb, 18 * gb, 11 * gb, 9 * gb, gb, 0,
             _ => 39_580_000_000).Single();
-        if (local.Peak != 32 * gb || local.Peak > local.Available)
+        if (local.Peak != 31 * gb || local.Peak > local.Available)
             throw new Exception("A single-drive upgrade counted recovery or temporary import space twice.");
         var split = UpgradeCoordinator.PlanDrives(@"C:\", @"D:\", gb, 18 * gb, 11 * gb, 9 * gb, gb, 0,
             root => root == @"C:\" ? 12 * gb : 20 * gb);
-        if (split.Length != 2 || split[0].Peak != 12 * gb || split[1].Peak != 20 * gb)
+        if (split.Length != 2 || split[0].Peak != 30 * gb || split[1].Peak != 10 * gb)
             throw new Exception("An upgrade charged space to the wrong volume.");
         var staged = UpgradeCoordinator.PlanDrives(@"C:\", @"C:\", gb, 18 * gb, 0, 0, 0, 0, _ => 19 * gb).Single();
         if (staged.Peak != staged.Snapshot)
@@ -48,19 +54,17 @@ internal static class UpgradeSpaceAcceptance
         // starts replacing any live files.
         string state = Directory.CreateDirectory(Path.Combine(directory, "state-snapshot")).FullName;
         string profile = Path.Combine(directory, "deployment.json");
-        File.Move(Path.Combine(source, "disk"), Path.Combine(source, "storage.vhdx"));
+        File.Move(Path.Combine(source, "disk"), Path.Combine(source, "volumes.json"));
         File.WriteAllText(Path.Combine(state, "storage.txt"), target);
         File.WriteAllText(profile, "{}");
         var inventory = new Dictionary<string, string>();
         foreach (var (name, path) in new[] { ("profile", profile), ("state/storage.txt", Path.Combine(state, "storage.txt")),
-                     ("storage/storage.vhdx", Path.Combine(source, "storage.vhdx")) })
+                     ("storage/volumes.json", Path.Combine(source, "volumes.json")) })
             inventory[name] = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
         File.WriteAllText(profile + ".inventory", JsonSerializer.Serialize(inventory));
-        var transaction = new UpgradeCoordinator.Transaction(Guid.NewGuid(), null, new("test", "1.0", "test"),
-            "restoring", HasSnapshotInventory: true);
-        UpgradeCoordinator.VerifySnapshot(transaction, (state, source, profile));
-        File.WriteAllText(Path.Combine(source, "storage.vhdx"), "modified disk contents");
-        try { UpgradeCoordinator.VerifySnapshot(transaction, (state, source, profile)); throw new Exception("Accepted corrupted snapshot."); }
+        UpgradeCoordinator.VerifySnapshot((state, source, profile));
+        File.WriteAllText(Path.Combine(source, "volumes.json"), "modified disk contents");
+        try { UpgradeCoordinator.VerifySnapshot((state, source, profile)); throw new Exception("Accepted corrupted snapshot."); }
         catch (InvalidDataException) { }
         Console.WriteLine("Verified upgrade peaks and repeatable in-place restore over a partial candidate.");
     }

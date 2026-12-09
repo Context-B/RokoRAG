@@ -47,9 +47,8 @@ internal static partial class UpgradeCoordinator
         try
         {
             progress.Report("Copying and verifying the stopped database, deployment state and settings…");
-            var snapshot = TakeSnapshot(update, installation.State, storage);
-            CopyVerified(SetupInstallation.StatePath, snapshot.Profile + ".status");
-            update = Save(update with { Phase = "candidate", HasSnapshotInventory = true });
+            TakeSnapshot(update, installation.State, storage);
+            update = Save(update with { Phase = "candidate" });
             SetupInstallation.Start(inputs, target, maintenance: true);
             WaitFor("candidate-ready", progress);
             update = Save(update with { Phase = "committed" });
@@ -65,6 +64,7 @@ internal static partial class UpgradeCoordinator
 
     static void RecoverIncomplete(Transaction update, IProgress<string> progress)
     {
+        if (update.Phase == "cleanup") { FinishUpgrade(update); return; }
         if (update.Phase == "committed")
         {
             // Candidate readiness was verified and saved before allowing writes.
@@ -74,7 +74,7 @@ internal static partial class UpgradeCoordinator
             }
             else SetupInstallation.Start(new(), update.Target);
             WaitFor("ready", progress);
-            File.Delete(Journal);
+            FinishUpgrade(update);
             return;
         }
         if (update.Phase is "candidate" or "restoring")
@@ -86,30 +86,9 @@ internal static partial class UpgradeCoordinator
             }
             progress.Report("Restoring the incomplete installation from its verified recovery copy…");
             StopRuntime();
-            // Derive the rollback location from the verified original, even
-            // when the candidate profile is damaged or a restore was interrupted.
-            string profileCopy = Path.Combine(SetupInstallation.Root, "recovery", update.Id.ToString("N"), "deployment.json");
-            var profile = DeploymentProfile.Read(profileCopy);
-            string storage = Path.Combine(profile.Storage, profile.Name);
-            var snapshot = ApplicationSnapshot(update, storage);
-            VerifySnapshot(update, snapshot);
-            if (!string.Equals(File.ReadAllText(Path.Combine(snapshot.State, "storage.txt")), storage, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The saved recovery disk location does not match the snapshot profile. The disk has been preserved.");
-            CheckIdentity(update.ReviewedMigration!, JsonNode.Parse(File.ReadAllText(Path.Combine(snapshot.State, "runtime.json")))!.AsObject());
-            var original = new Installation(profile, profileCopy, update.Target.Payload, update.Target.Payload);
-            RestoreIncompleteSnapshot(snapshot.State, snapshot.Storage, snapshot.Profile, original.State,
-                storage, SetupInstallation.ProfilePath, SetupInstallation.StatePath);
+            RestoreSnapshot(update);
         }
         else if (update.Phase != "quiescing") throw new InvalidDataException("Unrecognized incomplete recovery phase.");
-        File.Delete(Journal);
-    }
-
-    internal static void RestoreIncompleteSnapshot(string stateCopy, string diskCopy, string profileCopy,
-        string state, string disk, string profile, string status)
-    {
-        RecoveryFiles.RestoreTree(diskCopy, disk);
-        RecoveryFiles.RestoreTree(stateCopy, state);
-        Installation.Write(profile, File.ReadAllText(profileCopy));
-        Installation.Write(status, File.ReadAllText(profileCopy + ".status"));
+        FinishUpgrade(update);
     }
 }

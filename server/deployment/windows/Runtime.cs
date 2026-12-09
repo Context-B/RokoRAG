@@ -151,7 +151,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         {
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             if (maintenancePort.HasValue && service is "mcp-direct" or "mcp-claude" or "mcp-tunnel-manager") continue;
-            if (restoringBackup && service is "indexing-worker" or "scan-worker") continue;
+            if (maintenancePort.HasValue && service.EndsWith("-worker", StringComparison.Ordinal)) continue;
             if (service is "one-time-clickhouse-user-scripts" or "one-time-signoz-schema-migrator")
             {
                 activity?.Invoke($"Running {service}");
@@ -188,8 +188,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     internal void PublishIngress()
     {
         maintenancePort = null;
-        if (restoringBackup)
-            foreach (string name in new[] { "indexing-worker", "scan-worker" }.Where(services.ContainsKey)) RunService(name);
+        foreach (string name in ServiceOrder.Where(service => service.EndsWith("-worker", StringComparison.Ordinal) && services.ContainsKey(service)))
+            RunService(name);
         RunService("traefik");
         foreach (string name in new[] { "mcp-direct", "mcp-claude", "mcp-tunnel-manager" }.Where(services.ContainsKey))
             RunService(name);
@@ -198,8 +198,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     internal void StopAndQuiesce()
     {
         Stop();
-        // The next WSL owner may use maintenance mode or a newer database
-        // schema. Do not leave old service containers eligible for auto-start.
+        // A backup session must not auto-start old writers. Keep stopped service
+        // containers for reuse; temporary jobs and the key holder are disposable.
         string listing = commands.Wsl("container", "list", "--all", "--format", "json");
         foreach (var line in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -207,8 +207,12 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             var name = (string?)(entry["Name"] ?? entry["Names"]);
             if (name == null || !name.StartsWith(owner + "-", StringComparison.Ordinal)) continue;
             var spec = commands.Inspect("container", name);
-            if ((string?)spec?["Config"]?["Labels"]?["rokorag.installation"] == owner)
-                RemoveOwned(name, spec!);
+            if ((string?)spec?["Config"]?["Labels"]?["rokorag.installation"] != owner) continue;
+            if (((string?)spec["Config"]?["Labels"]?["rokorag.spec"])?.StartsWith("v2-", StringComparison.Ordinal) == true &&
+                (string?)spec["Config"]?["Labels"]?["rokorag.service"] is string service &&
+                services.ContainsKey(service) && !service.StartsWith("one-time-", StringComparison.Ordinal))
+                commands.Wsl("system", "session", "run", "docker", "update", "--restart=no", name);
+            else RemoveOwned(name, spec);
         }
     }
 
@@ -281,7 +285,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         {
             var info = JsonNode.Parse(commands.Wsl("container", "inspect", id))![0]!.AsObject();
             var labels = info["Config"]!["Labels"]!;
-            if ((string?)labels["rokorag.service"] is not string service || !services.ContainsKey(service)) continue;
+            if ((string?)labels["rokorag.service"] is not string service) continue;
+            if (!services.ContainsKey(service)) { RemoveOwned(id, info); continue; }
             int desired = (int?)services[service]!["deploy"]?["replicas"] ?? 1;
             if (int.TryParse((string?)labels["rokorag.replica"], out var replica) && replica > desired)
                 RemoveOwned(id, info);
@@ -446,7 +451,12 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
 
     void Start(string service, JsonNode spec, string name, bool job, int replica = 1)
     {
-        string hash = Fingerprint(spec);
+        // v2 containers start only under the deployment host when a session opens.
+        // The engine restarts crashed services while that host is running.
+        var definition = spec.DeepClone();
+        // Release-scoped tags may change while the verified local image stays identical.
+        if ((string?)spec["labels"]?["rokorag.image.id"] is string imageId) definition["image"] = imageId;
+        string hash = "v2-" + Fingerprint(definition) + profile.GpuFor(service);
         if (DirectHealthCommand(spec) != null) hash += "-direct-health";
         if (maintenancePort.HasValue && service == "traefik") hash += $"-loopback-{maintenancePort}";
         var current = commands.Inspect("container", name);
@@ -464,13 +474,14 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 else
                 {
                     commands.Wsl("start", name);
+                    if (!job) commands.Wsl("system", "session", "run", "docker", "update", "--restart=always", name);
                     return;
                 }
             }
             else RemoveOwned(name, current);
         }
         var args = new List<string>{"create","--name",name,"--label",$"rokorag.installation={owner}",
-            "--label",$"rokorag.spec={hash}","--label",$"rokorag.service={service}","--label",$"rokorag.replica={replica}","--restart",job ? "no":"always"};
+            "--label",$"rokorag.spec={hash}","--label",$"rokorag.service={service}","--label",$"rokorag.replica={replica}","--restart","no"};
         if (profile.GpuFor(service) is { Length: > 0 }) args.AddRange(["--gpus", "all"]);
         if ((string?)spec["labels"]?["rokorag.telemetry"] == "true") args.AddRange(["--label", "rokorag.telemetry=true"]);
         var networks = spec["networks"] is JsonObject named
@@ -536,6 +547,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         foreach (string network in networks.Skip(1)) commands.Wsl(["network", "connect", "--network-alias", service, .. Aliases(network), Network(network), name]);
         using var container = session.OpenContainer(name, ProcessOutputMode.Discard);
         container.Start();
+        if (!job) commands.Wsl("system", "session", "run", "docker", "update", "--restart=always", name);
     }
 
     // WSL's health flag wraps commands in /bin/sh. The release's distroless

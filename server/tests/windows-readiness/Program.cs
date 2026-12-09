@@ -111,6 +111,11 @@ try
         IncompleteRecoveryAcceptance.Run(name, directory.FullName, args.ElementAtOrDefault(1));
         return;
     }
+    if (args is ["--volume-recovery", var archiveImage])
+    {
+        IncompleteRecoveryAcceptance.Run(name, directory.FullName, null, archiveImage);
+        return;
+    }
     using var session = new Session(settings);
     session.Start();
     if (args is ["--backup-package", var requestFile])

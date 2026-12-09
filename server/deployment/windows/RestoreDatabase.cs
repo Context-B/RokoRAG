@@ -17,20 +17,32 @@ internal sealed partial class Installation
 
     internal static void CheckExportIdle(Commands commands, string owner, string console)
     {
+        if (!ExportIdle(commands, owner, console))
+            throw new InvalidOperationException("Finish or cancel the active backup or delivery before maintenance.");
+    }
+
+    internal static bool ExportIdle(Commands commands, string owner, string console)
+    {
         var volume = owner + "-backup-jobs";
         var info = commands.Inspect("volume", volume);
-        if (info == null) return;
+        if (info == null) return true;
         if ((string?)info["Labels"]?["rokorag.installation"] != owner)
             throw new InvalidDataException("The saved backup job history belongs to a different installation.");
         const string probe = """
             import os, sqlite3
+            busy = False
             if os.path.isfile('/jobs/manager.sqlite3'):
                 with sqlite3.connect('file:/jobs/manager.sqlite3?mode=ro', uri=True) as db:
-                    if db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running') LIMIT 1").fetchone():
-                        raise SystemExit('Finish or cancel the active backup or delivery before restoring.')
+                    busy = db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running') LIMIT 1").fetchone() is not None
+            print('busy' if busy else 'idle')
             """;
-        commands.Wsl("run", "--rm", "--network", "none", "-v", volume + ":/jobs:ro",
-            "--entrypoint", "/app/.venv/bin/python", console, "-c", probe);
+        return commands.Wsl("run", "--rm", "--network", "none", "-v", volume + ":/jobs:ro",
+            "--entrypoint", "/app/.venv/bin/python", console, "-c", probe) switch
+        {
+            "idle" => true,
+            "busy" => false,
+            _ => throw new InvalidDataException("Could not verify backup and delivery activity.")
+        };
     }
     internal void PrepareCleanRestore(InstallInputs inputs)
     {
@@ -48,7 +60,7 @@ internal sealed partial class Installation
         Directory.CreateDirectory(storage);
         Write(saved, storage);
     }
-    // The Setup coordinator owns the maintenance lease and an offline VHDX
+    // The Setup coordinator owns the maintenance lease and a cold volume
     // snapshot. Recheck every identity inside that boundary before promotion.
     internal void RecoverDatabase(string package, string identity, JsonObject reviewed, bool replacement)
     {

@@ -41,7 +41,7 @@ internal static partial class UpgradeCoordinator
             progress.Report("Stopping services and verifying a rollback copy…");
             StopRuntime();
             TakeSnapshot(transaction, installation.State, storage);
-            transaction = Save(transaction with { Phase = "candidate", HasSnapshotInventory = true });
+            transaction = Save(transaction with { Phase = "candidate" });
             progress.Report("Restoring the verified PostgreSQL database…");
             installation.RecoverDatabase(package, identity, review, clean != null);
             ReloadNativeRoots(installation, machine);
@@ -99,6 +99,7 @@ internal static partial class UpgradeCoordinator
 
     static void FinishBackupRestore(Transaction transaction, IProgress<string> progress, MachineBroker? machine)
     {
+        if (transaction.Phase == "cleanup") { FinishUpgrade(transaction); return; }
         if (transaction.Phase == "committed")
         {
             BackupReview.ClearReplacement();
@@ -112,15 +113,7 @@ internal static partial class UpgradeCoordinator
             if (transaction.Phase is "candidate" or "restoring")
             {
                 Save(transaction with { Phase = "restoring" });
-                string savedProfile = Path.Combine(SetupInstallation.Root, "recovery", transaction.Id.ToString("N"), "deployment.json");
-                var profile = DeploymentProfile.Read(savedProfile);
-                var installation = new Installation(profile, savedProfile, transaction.Target.Payload, transaction.Target.Payload);
-                var storage = Path.Combine(profile.Storage, profile.Name);
-                var snapshot = ApplicationSnapshot(transaction, storage);
-                VerifySnapshot(transaction, snapshot);
-                RecoveryFiles.RestoreTree(snapshot.Storage, storage);
-                RecoveryFiles.RestoreTree(snapshot.State, installation.State);
-                Installation.Write(SetupInstallation.ProfilePath, File.ReadAllText(snapshot.Profile));
+                RestoreSnapshot(transaction);
                 transaction = Save(transaction with { Phase = "roots" });
             }
             if (transaction.Phase == "roots")
@@ -132,18 +125,18 @@ internal static partial class UpgradeCoordinator
             {
                 Installation.Write(SetupInstallation.StatePath, System.Text.Json.JsonSerializer.Serialize(
                     new SetupInstallation.Status("failed", "Recovery stopped. Reopen Setup and select the backup to retry.")));
-                File.Delete(Journal);
+                FinishUpgrade(transaction);
                 return;
             }
             if (!transaction.RestartOnRollback)
             {
                 Installation.Write(SetupInstallation.StatePath, System.Text.Json.JsonSerializer.Serialize(new SetupInstallation.Status("stopped")));
-                File.Delete(Journal);
+                FinishUpgrade(transaction);
                 return;
             }
             SetupInstallation.Start(new(), transaction.Previous);
         }
         WaitFor("ready", progress);
-        File.Delete(Journal);
+        FinishUpgrade(transaction);
     }
 }

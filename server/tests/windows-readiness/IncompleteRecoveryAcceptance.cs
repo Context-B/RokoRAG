@@ -3,11 +3,11 @@ using Microsoft.WSL.Containers;
 using RokoRAG.Deploy;
 using RokoRAG.Setup;
 
-// A real database row detects a rollback that restores only the ledger, or
-// restores the VHDX without preserving the profile and incomplete status.
+// A real database and a second service volume expose rollback that restores
+// configuration but loses pre-migration data or service-owned files.
 internal static class IncompleteRecoveryAcceptance
 {
-    internal static void Run(string name, string directory, string? release)
+    internal static void Run(string name, string directory, string? release, string archiveImage = "postgres:16")
     {
         string disk = Path.Combine(directory, "disk"), state = Path.Combine(directory, "state");
         Directory.CreateDirectory(disk);
@@ -17,6 +17,14 @@ internal static class IncompleteRecoveryAcceptance
         Directory.CreateDirectory(copy);
         var settings = new SessionSettings(name, disk) { CpuCount = 2, MemorySizeInMB = 4096 };
         var commands = new Commands(name);
+        string serviceVolume = name + "-settings";
+        string worker = name + "-indexing-worker";
+        string workerId;
+        var definition = JsonNode.Parse("""{"image":"postgres:16","entrypoint":["/bin/sleep"],"command":["infinity"],"environment":{},"networks":["app"]}""")!;
+        var servicePlan = new JsonObject { ["services"] = new JsonObject {
+            ["indexing-worker"] = definition.DeepClone(), ["traefik"] = definition.DeepClone() } };
+        string settingsFile(string script) => commands.Wsl("run", "--rm", "--network", "none",
+            "-v", serviceVolume + ":/settings", "--entrypoint", "/bin/sh", "postgres:16", "-ec", script);
         var profile = new DeploymentProfile(name, disk, 4096, 2, new());
         const string old = "C65240EDFB0C5944CD67A8D481B4977771C77CEC30320BE3321537DD4CD91D9D";
         // The image uses a temporary socket-only postmaster while initializing.
@@ -36,8 +44,14 @@ internal static class IncompleteRecoveryAcceptance
         {
             session.Start();
             commands.Wsl("volume", "create", "--label", $"rokorag.installation={name}", volume);
+            commands.Wsl("volume", "create", "--label", $"rokorag.installation={name}", serviceVolume);
+            settingsFile("echo original > /settings/identity");
+            commands.Wsl("network", "create", name + "-app");
+            var priorRuntime = new Runtime(profile, session, commands, servicePlan, state, (_, _) => "");
+            priorRuntime.PublishIngress();
+            workerId = (string)commands.Inspect("container", worker)!["Id"]!;
             commands.Wsl("run", "-d", "--name", "database", "--network", "none", "-v", $"{volume}:/var/lib/postgresql/data",
-                "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:16-alpine");
+                "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:16");
             WaitForSql();
             sql("CREATE TABLE marker (value text); INSERT INTO marker VALUES ('original')");
             var info = commands.Inspect("volume", volume)!;
@@ -73,29 +87,56 @@ internal static class IncompleteRecoveryAcceptance
                 if (sql("SELECT value FROM marker") != "original") throw new Exception("A rejected migration changed the database.");
             }
             commands.Wsl("stop", "database");
+            priorRuntime.StopAndQuiesce();
+            var stoppedWorker = commands.Inspect("container", worker);
+            if ((bool?)stoppedWorker?["State"]?["Running"] != false)
+                throw new Exception($"Worker quiesce failed: {stoppedWorker?["State"]?["Status"] ?? "missing"}.");
+            if (new Installation(profile, profilePath, "", "").RecoveryBytes(commands, archiveImage) <= 0)
+                throw new Exception("The volume backup estimate missed the seeded database.");
+            Installation.TransferVolumes(commands, name, archiveImage, copy, restore: false, ledger);
+            if (Directory.EnumerateFiles(copy, "*.vhdx", SearchOption.AllDirectories).Any())
+                throw new Exception("Recovery copied the deployment disk.");
             commands.Wsl("system", "session", "terminate");
         }
         File.WriteAllText(profilePath, "original profile");
         File.WriteAllText(statusPath, "incomplete");
         RecoveryFiles.CopyTree(state, Path.Combine(copy, "state"));
-        RecoveryFiles.CopyTree(disk, Path.Combine(copy, "disk"));
         File.Copy(profilePath, Path.Combine(copy, "profile"));
         File.Copy(statusPath, Path.Combine(copy, "profile.status"));
         using (var candidate = new Session(settings))
         {
             candidate.Start();
+            var retained = commands.Inspect("container", worker);
+            if ((bool?)retained?["State"]?["Running"] != false)
+                throw new Exception($"Backup session worker: {retained?["State"]?["Status"] ?? "missing"}; policy: {retained?["HostConfig"]?["RestartPolicy"]}.");
+            var nextRuntime = new Runtime(profile, candidate, commands, servicePlan, state, (_, _) => "");
+            nextRuntime.PublishIngress();
+            if ((string?)commands.Inspect("container", worker)?["Id"] != workerId)
+                throw new Exception("Publishing unchanged settings replaced the worker.");
+            string ingressId = (string)commands.Inspect("container", name + "-traefik")!["Id"]!;
+            servicePlan["services"]!["indexing-worker"]!["environment"]!["REVISION"] = "next";
+            nextRuntime.PublishIngress();
+            if ((string?)commands.Inspect("container", worker)?["Id"] == workerId ||
+                (string?)commands.Inspect("container", name + "-traefik")?["Id"] != ingressId)
+                throw new Exception("Publishing changed worker settings replaced the wrong services.");
+            nextRuntime.StopAndQuiesce();
             commands.Wsl("start", "database");
             WaitForSql();
-            sql("UPDATE marker SET value = 'failed candidate'");
+            sql("ALTER TABLE marker RENAME COLUMN value TO migrated; UPDATE marker SET migrated = 'failed candidate'");
+            settingsFile("echo candidate > /settings/identity");
             File.WriteAllText(profilePath, "changed");
             File.WriteAllText(Path.Combine(state, "runtime.json"), "{}");
             commands.Wsl("stop", "database");
+            Installation.TransferVolumes(commands, name, archiveImage, copy, restore: true);
+            // Leave a partially recovered volume and reopen the session to replay recovery.
+            settingsFile("rm /settings/identity");
             commands.Wsl("system", "session", "terminate");
         }
-        UpgradeCoordinator.RestoreIncompleteSnapshot(Path.Combine(copy, "state"), Path.Combine(copy, "disk"),
-            Path.Combine(copy, "profile"), state, disk, profilePath, statusPath);
+        UpgradeCoordinator.RestoreConfiguration(Path.Combine(copy, "state"), Path.Combine(copy, "profile"), state, profilePath, statusPath);
         using var restored = new Session(settings);
         restored.Start();
+        Installation.TransferVolumes(commands, name, archiveImage, copy, restore: true);
+        if (settingsFile("cat /settings/identity") != "original") throw new Exception("Service identity was lost.");
         commands.Wsl("start", "database");
         WaitForSql();
         if (sql("SELECT value FROM marker") != "original" || File.ReadAllText(profilePath) != "original profile" ||
@@ -104,6 +145,6 @@ internal static class IncompleteRecoveryAcceptance
         if (release != null) DoclingAcceptance.Run(commands, profile, Path.GetFullPath(release));
         commands.Wsl("stop", "database");
         commands.Wsl("system", "session", "terminate");
-        Console.WriteLine("Verified the migration guard and restored the original PostgreSQL row, ledger, profile and incomplete status.");
+        Console.WriteLine("Verified selective service replacement, PostgreSQL schema rollback, service-volume recovery, and replay after reopening WSLC.");
     }
 }
