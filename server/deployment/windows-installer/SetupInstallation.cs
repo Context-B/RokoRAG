@@ -37,7 +37,8 @@ internal static class SetupInstallation
     internal sealed record ResumeState(string Account, bool StartAtSignIn, bool CreateLocalAccount, Opening? Opening = null, string? InstanceName = null);
     internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null,
         ReadinessEvidence? Readiness = null, Resources? SavedResources = null, MigrationConflict? Migration = null,
-        bool? ActiveReleasePresent = null, bool? ReadyMarkerPresent = null, string? GuardRelease = null);
+        bool? ActiveReleasePresent = null, bool? ReadyMarkerPresent = null, string? GuardRelease = null,
+        Dictionary<string, string>? ImageReferences = null);
     internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
         string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
 
@@ -232,7 +233,9 @@ internal static class SetupInstallation
     internal static Status CurrentStatus()
     {
         if (!File.Exists(StatePath)) return new("stopped");
-        var status = JsonSerializer.Deserialize<Status>(File.ReadAllText(StatePath)) ?? new("stopped");
+        // The host publishes a complete status snapshot by replacing the file during polling.
+        using var stream = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var status = JsonSerializer.Deserialize<Status>(stream) ?? new("stopped");
         return status.Stage is not ("failed" or "queued") && !IsRunning() ? new("stopped") : status;
     }
 
@@ -294,13 +297,16 @@ internal static class SetupInstallation
         Environment.SetEnvironmentVariable("PATH", wslDirectory + ";" + Environment.GetEnvironmentVariable("PATH"));
         string stage = "starting";
         string? activity = null;
+        Installation? installation = null;
         void Set(string value, string? error = null, string? imagePullDetails = null) =>
-            Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity, imagePullDetails)));
+            Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity, imagePullDetails,
+                ImageReferences: installation?.ImageReferences)));
         Set(stage);
         try
         {
             int? maintenancePort = maintenance ? AllocateProbePort(ConsoleUri().Port) : null;
-            Open(Source).Execute(true, inputs, value =>
+            installation = Open(Source);
+            installation.Execute(true, inputs, value =>
             {
                 activity = null;
                 stage = value is "ready" or "published" ? "verifying" : value;
@@ -350,12 +356,13 @@ internal static class SetupInstallation
             {
                 Installation.Write(StatePath, JsonSerializer.Serialize(new Status("failed", guard.Message, "Checking the saved database migration",
                     Migration: guard.Conflict, ActiveReleasePresent: SetupRelease.Active != null,
-                    ReadyMarkerPresent: File.Exists(CompletedPath), GuardRelease: SetupRelease.Incoming.Id)));
+                    ReadyMarkerPresent: File.Exists(CompletedPath), GuardRelease: SetupRelease.Incoming.Id,
+                    ImageReferences: installation?.ImageReferences)));
                 return 1;
             }
             if (error is ReadinessFailure readiness)
             {
-                SaveReadinessFailure(StatePath, ProfilePath, activity, readiness);
+                SaveReadinessFailure(StatePath, ProfilePath, activity, readiness, installation?.ImageReferences);
                 return 1;
             }
             if (error is ImagePreflightException pull)
@@ -371,13 +378,14 @@ internal static class SetupInstallation
         }
     }
 
-    internal static void SaveReadinessFailure(string statePath, string profilePath, string? activity, ReadinessFailure failure)
+    internal static void SaveReadinessFailure(string statePath, string profilePath, string? activity, ReadinessFailure failure,
+        Dictionary<string, string>? imageReferences = null)
     {
         Resources? saved = null;
         try { saved = Resources.FromProfile(DeploymentProfile.Read(profilePath)); }
         catch (Exception) { /* The captured session evidence survives an unreadable profile. */ }
         Installation.Write(statePath, JsonSerializer.Serialize(new Status("failed", failure.Message, activity,
-            Readiness: failure.Evidence, SavedResources: saved)));
+            Readiness: failure.Evidence, SavedResources: saved, ImageReferences: imageReferences)));
     }
 
     internal static Uri ConsoleUri()

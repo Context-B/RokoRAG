@@ -89,7 +89,8 @@ internal sealed class Bootstrapper : BootstrapperApplication
             var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(manifest));
             if (!data.TryGetValue("imageDelivery", out var delivery) || !Equals(delivery, "registry-v1"))
             {
-                const string message = "This installer requires a fresh installation. Uninstall the earlier RokoRAG release before continuing.";
+                const string message = "This installer requires a fresh installation. Open Add or Remove Programs in Windows, " +
+                    "select RokoRAG, and choose Uninstall. When the uninstall finishes, run Setup again.";
                 engine.Log(LogLevel.Error, message);
                 if (Interactive) MessageBox.Show(message, "RokoRAG Setup");
                 engine.Quit(1603);

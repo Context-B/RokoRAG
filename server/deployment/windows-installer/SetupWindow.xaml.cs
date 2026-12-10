@@ -414,6 +414,8 @@ public partial class SetupWindow : Window
                 break;
             case 8:
                 AddConsoleLink();
+                AddButton("_Copy diagnostics", CopyDiagnostics);
+                AddButton("Save _diagnostics", SaveDiagnostics);
                 Heading.Text = "RokoRAG is ready";
                 Description.Text = "Open the verified Console address, sign in, and add the first folder you want to search. Use RokoRAG Control to reopen the Console or stop the application.";
                 break;
@@ -940,13 +942,24 @@ public partial class SetupWindow : Window
     internal static async Task MonitorDeployment(Func<SetupInstallation.Status> read,
         Action<SetupInstallation.Status> report, Func<int, Task> delay)
     {
+        const int refreshMilliseconds = 700;
+        int sharingConflicts = 0;
         while (true)
         {
-            var status = read();
+            SetupInstallation.Status status;
+            try { status = read(); }
+            // Allow brief Windows sharing violations to clear over three normal refreshes.
+            catch (IOException error) when ((error.HResult & 0xffff) == 32 && sharingConflicts < 3)
+            {
+                sharingConflicts++;
+                await delay(refreshMilliseconds);
+                continue;
+            }
+            sharingConflicts = 0;
             if (status.Stage == "failed") throw new InvalidOperationException(status.Error);
             if (status.Stage == "ready") return;
             report(status);
-            await delay(700);
+            await delay(refreshMilliseconds);
         }
     }
 

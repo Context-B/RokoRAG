@@ -19,6 +19,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
 {
     readonly string stateBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "deployments");
     internal string State => Path.Combine(stateBase, profile.Name);
+    internal Dictionary<string, string>? ImageReferences { get; private set; }
     string Python => PackageLayout.Python(source);
 
     public static void Write(string path, string text)
@@ -31,7 +32,20 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
                 file.Write(System.Text.Encoding.UTF8.GetBytes(text));
                 file.Flush(true);
             }
-            File.Move(temp, path, true);
+            // Windows can briefly deny replacement of an open destination even when
+            // the status reader grants delete sharing. Retry the completed snapshot
+            // for up to one second so a routine UI poll cannot fail the worker.
+            var statusSnapshot = Path.GetFileName(path).Equals("status.json", StringComparison.OrdinalIgnoreCase);
+            var wait = Stopwatch.StartNew();
+            while (true)
+            {
+                try { File.Move(temp, path, true); break; }
+                catch (Exception error) when (statusSnapshot && (error is IOException or UnauthorizedAccessException) &&
+                    (error.HResult & 0xffff) is (5 or 32 or 33) && wait.Elapsed < TimeSpan.FromSeconds(1))
+                {
+                    Thread.Sleep(25);
+                }
+            }
         }
         finally { File.Delete(temp); }
     }
@@ -96,6 +110,8 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         Helper("enroll", inputs == null ? null : JsonSerializer.Serialize(new { pairing_code = inputs.PairingCode }));
         inputs?.ClearPairing();
         var prepared = JsonNode.Parse(Helper("prepare"))!.AsObject();
+        // Record the actual pull plan before acquisition, including services that use cached images.
+        ImageReferences = prepared["services"]!.AsObject().ToDictionary(item => item.Key, item => (string)item.Value!["image"]!);
         Directory.CreateDirectory(storage);
         var settings = new SessionSettings(profile.Name, storage) { EnableGpu = profile.UsesGpu, MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
         if (profile.Cpus is uint n) settings.CpuCount = n;

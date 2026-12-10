@@ -65,6 +65,9 @@ internal static class SetupPageAcceptance
         Set("busy", false);
         Page(8);
         CheckUninstall();
+        var finishActions = window.Fields.Children.OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
+        if (!finishActions.Contains("_Copy diagnostics") || !finishActions.Contains("Save _diagnostics"))
+            throw new Exception("The Finish page must offer both diagnostic export actions.");
         // Exercise the WPF activation paths in an unshown wizard. Pump its
         // dispatcher so an accepted or canceled decision finishes before assertions.
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

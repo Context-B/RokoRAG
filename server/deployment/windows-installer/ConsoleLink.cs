@@ -21,7 +21,8 @@ internal static class ConsoleLink
 
     static T? Read<T>(string name) where T : class
     {
-        using var stream = File.OpenRead(Path.Combine(MaintenanceStop.Root, name));
+        using var stream = new FileStream(Path.Combine(MaintenanceStop.Root, name), FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete);
         return new DataContractJsonSerializer(typeof(T)).ReadObject(stream) as T;
     }
 

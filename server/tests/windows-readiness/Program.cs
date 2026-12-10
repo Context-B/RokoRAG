@@ -15,6 +15,26 @@ try
 {
     if (args is ["--deployment-wait"])
     {
+        // Exercise replacement on a real Windows filesystem while the wizard holds its snapshot.
+        var statusPath = Path.Combine(directory.FullName, "status.json");
+        Installation.Write(statusPath, """{"Stage":"services"}""");
+        Task publish;
+        using (var snapshot = new StreamReader(new FileStream(statusPath, FileMode.Open, FileAccess.Read,
+                   FileShare.Read | FileShare.Delete)))
+        {
+            publish = Task.Run(() => Installation.Write(statusPath, """{"Stage":"ready"}"""));
+            await Task.WhenAny(publish, Task.Delay(150));
+            if (JsonNode.Parse(snapshot.ReadToEnd())!["Stage"]!.ToString() != "services")
+                throw new Exception("An open wizard reader lost its complete snapshot.");
+        }
+        await publish;
+        if (JsonNode.Parse(File.ReadAllText(statusPath))!["Stage"]!.ToString() != "ready")
+            throw new Exception("The worker did not publish the next complete snapshot.");
+        int polls = 0;
+        await SetupWindow.MonitorDeployment(
+            () => ++polls == 1 ? throw new IOException("Status is being replaced.", unchecked((int)0x80070020)) : new("ready"),
+            _ => throw new Exception("A sharing conflict was reported as deployment progress."), _ => Task.CompletedTask);
+        if (polls != 2) throw new Exception("Setup did not resume polling after a sharing conflict.");
         const string reason = "Keycloak did not become ready.";
         foreach (string outcome in new[] { "ready", "failed" })
         {
@@ -172,14 +192,16 @@ try
         commands.Wsl("system", "session", "terminate");
         string report = Path.Combine(directory.FullName, "status.json");
         // Failure to reopen the profile must not lose the evidence from WSL.
-        SetupInstallation.SaveReadinessFailure(report, Path.Combine(directory.FullName, "missing.json"), "Waiting for docling", failure);
+        var doclingReference = "registry.example:5005/rokorag/docling@sha256:" + new string('a', 64);
+        SetupInstallation.SaveReadinessFailure(report, Path.Combine(directory.FullName, "missing.json"), "Waiting for docling", failure,
+            new() { ["docling"] = doclingReference });
         string json = File.ReadAllText(report);
         var status = JsonSerializer.Deserialize<SetupInstallation.Status>(json);
         var evidence = status?.Readiness;
         if (status?.Stage != "failed" || evidence is not { Health: "unhealthy", ProbeExitCode: 1, GuestCpus: 2,
             GuestMemoryKiB: > 0, RequestedMemoryMiB: 4096, ProbeFinishedAt: not null } ||
             evidence.ProbeOutput != "connection refused" || evidence.LogExcerpt != "MemoryError" ||
-            json.Contains("probe-secret") || json.Contains("log-secret"))
+            status.ImageReferences?["docling"] != doclingReference || json.Contains("probe-secret") || json.Contains("log-secret"))
             throw new Exception("Unexpected persisted readiness evidence: " + json);
         Console.WriteLine($"Verified redacted health probe and logs after session shutdown. Guest reported {evidence.GuestMemoryKiB} KiB and {evidence.GuestCpus} CPUs.");
         SetupPageAcceptance.Run(directory.FullName, failure);
