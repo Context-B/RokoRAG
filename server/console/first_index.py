@@ -31,7 +31,7 @@ TITLES = {
     'model': 'Choose an embedding model', 'download': 'Download your embedding model', 'docling': 'What should Docling extract?',
     'review': 'Confirm your indexing pipeline', 'location': 'Add your first location',
     'folder': 'Add your first watched folder', 'schedule': 'Would you like to schedule future syncs?',
-    'index': 'Start your first full index', 'progress': 'Your first full index',
+    'index': 'Start your first full index',
 }
 
 
@@ -71,8 +71,6 @@ def _context(step, choices):
     if step == 'folder':
         service = WatchedFolderService.from_environment()
         return {'folders': service.list_folders(choices['source']), 'patterns': supported_include_patterns()}
-    if step == 'progress':
-        return {'job': api.get_job(choices['job'])}
     return {}
 
 
@@ -91,6 +89,8 @@ def _render(request, error, mode, draft):
         draft = {}
     if step == 'complete':
         return redirect(request, '/?first_index=finished' if 'indexed' in choices else '/')
+    if step == 'progress':
+        return redirect(request, '/')
     can_edit = allowed(request.state.principal, step)
     context = {}
     if can_edit:
@@ -207,12 +207,8 @@ def _storage(step, choices, form, api, audit=None):
     if step == 'index':
         api.start_first_index(choices['folder'], choices['job'])
         return 'progress'
-    job = api.get_job(choices['job'])
-    if job.status in ('failed', 'cancelled'):
-        choices['job'] = str(uuid4())
-        return 'index'
-    if job.status in ('paused', 'backoff'):
-        api.resume_job(choices['job'])
+    # Old browser tabs can submit the former retry action after an upgrade.
+    # Job controls now live in Indexing; preserve the original reservation.
     return 'progress'
 
 
@@ -260,6 +256,8 @@ def submit(request, form):
         raise StaleStep('Setup has advanced. Review the current step.')
     verify_created = False
     with edit_state(revision) as (conn, step, choices):
+        if step in ('progress', 'complete'):
+            return step
         if not allowed(request.state.principal, step):
             raise HTTPException(403, 'This setup step requires another administrator role.')
         if form.get('action') == 'back':
@@ -287,6 +285,7 @@ def submit(request, form):
             target = _storage(step, choices, {}, api, request.state.audit_context)
             choices.pop('pending_verification', None)
             advance(conn, target, choices)
+    return target
 
 
 @router.post(URL, response_class=HTMLResponse)
@@ -294,11 +293,11 @@ async def answer(request: Request):
     """Process a CSRF-protected answer off the event loop; keep the step available after failure."""
     form = await request.form()
     try:
-        await asyncio.to_thread(submit, request, form)
+        target = await asyncio.to_thread(submit, request, form)
     except StaleStep:
         return redirect(request, URL)
     except (ValueError, RuntimeError, KeyError, OSError) as exc:
         return await asyncio.to_thread(_render, request, str(exc), '', form)
     except psycopg.Error:
         return await asyncio.to_thread(page, request, 'Setup progress could not be saved. Refresh and retry.')
-    return redirect(request, URL)
+    return redirect(request, '/' if target in ('complete', 'progress') else URL)

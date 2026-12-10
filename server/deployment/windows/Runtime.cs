@@ -127,6 +127,43 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         commands.Wsl(args.ToArray());
     }
 
+    internal void WithIndexingReview(Action<string> review)
+    {
+        string name = Name("indexing-review");
+        var spec = services["rokorag"]!.DeepClone();
+        spec["entrypoint"] = new JsonArray("/bin/sleep");
+        spec["command"] = new JsonArray("infinity");
+        // The review process needs only the API's installed libraries and DB credentials.
+        // It never serves HTTP or publishes a port.
+        try
+        {
+            // Use the installed volume and key. Schema migrations belong after the recovery copy.
+            string database = Volume("postgres_data");
+            var ledger = JsonNode.Parse(File.ReadAllText(Path.Combine(stateDirectory, "runtime.json")))!.AsObject();
+            var volume = commands.Inspect("volume", database);
+            if (volume == null || (string?)ledger["database"] != database ||
+                (string?)volume["Labels"]?["rokorag.installation"] != owner ||
+                (string?)volume["CreatedAt"] != (string?)ledger["databaseCreated"] ||
+                !Guid.TryParse((string?)ledger["id"], out _))
+                throw new DatabaseIdentityFailure();
+            EnsureVolume(KeyVolume, true);
+            PrepareKey((string)services["postgres"]!["image"]!, ledger, null);
+            RunService("postgres");
+            VerifyDatabase();
+            if (commands.Inspect("container", name) is JsonObject stale) RemoveOwned(name, stale);
+            Start("rokorag", spec, name, true);
+            review(name);
+        }
+        finally
+        {
+            try
+            {
+                if (commands.Inspect("container", name) is JsonObject found) RemoveOwned(name, found);
+            }
+            finally { StopAndQuiesce(); }
+        }
+    }
+
     public void Apply(Action<string>? progress = null)
     {
         progress?.Invoke("database");
@@ -378,7 +415,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         if (answer.Split('\n')[0].Trim() != "t") throw new InvalidDataException("Database encryption verification failed.");
     }
 
-    void PrepareKey(string image, JsonObject ledger, Action save)
+    void PrepareKey(string image, JsonObject ledger, Action? save)
     {
         // Another mount must hold the tmpfs alive until postgres starts.
         string holder = Name("key-loader");
@@ -400,6 +437,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         string key = Request(null);
         if (key == "missing")
         {
+            if (save == null) throw new InvalidDataException("Restore the existing Native database key before reviewing index runs.");
             var files = commands.Wsl("run", "--rm", "--network", "none", "-v", $"{Volume("postgres_data")}:/check:ro", "--entrypoint", "ls", image, "-A", "/check");
             if (files.Length != 0 || ledger.ContainsKey("creationAttempted"))
                 throw new InvalidDataException("Missing Native key for previously initialized data. Restore the original key.");

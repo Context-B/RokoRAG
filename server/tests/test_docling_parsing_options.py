@@ -141,6 +141,12 @@ class ParsingOptionsTests(unittest.TestCase):
             rejected = client.post('/admin/ai/parsing/options', data={
                 'timeout_seconds': '300', 'chart_extraction': 'on'})
             self.assertIn('Invalid parsing option', rejected.text)
+            service.docling_parsing_options.return_value.update(audio_available=False, audio_enabled=False, choices=OFF)
+            with patch('console.main.windows_runtime', return_value=True):
+                unavailable = client.get('/admin/ai/parsing/options')
+            self.assertIn('Audio transcription — Not installed', unavailable.text)
+            self.assertIn('Run Setup and select “Install audio transcription”', unavailable.text)
+            self.assertNotIn('name="audio_enabled"', unavailable.text)
 
     def test_console_put_body_omits_gpu_choices_on_cpu(self):
         """

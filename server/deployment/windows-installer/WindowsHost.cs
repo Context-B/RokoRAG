@@ -63,7 +63,9 @@ internal sealed class WindowsHost
             ulong remaining = total > reserve ? total - reserve : 0;
             // Retain the tiered Windows reserve and 2.5% virtualization overhead;
             // smaller evaluation guests can assign half their RAM to WSL.
-            return Math.Max(DefaultMemoryMiB, (uint)Math.Min(uint.MaxValue, (remaining - (remaining + 39) / 40) * 1024));
+            // Advanced settings allow 12 GiB starting at 16 GiB of host RAM.
+            uint minimumCeiling = total >= 16 ? 12 * 1024u : DefaultMemoryMiB;
+            return Math.Max(minimumCeiling, (uint)Math.Min(uint.MaxValue, (remaining - (remaining + 39) / 40) * 1024));
         }
     }
 

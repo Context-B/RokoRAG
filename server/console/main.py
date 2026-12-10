@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 from console.services.file_type_service import supported_include_patterns
+from console.services.windows_export_service import windows_runtime
 from shared.console_request_context import console_storage_headers
 
 from fastapi import FastAPI, Request
@@ -710,8 +711,9 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
             step, _, choices = await asyncio.to_thread(read_state)
         except (psycopg.Error, KeyError):
             return PlainTextResponse('Indexing setup status is unavailable. Check the database and retry.', status_code=503)
-        if (path == '/' and step != 'complete') or (gated_path(path) and step in PIPELINE):
+        if gated_path(path) and step in PIPELINE:
             return first_index.redirect(request, first_index.URL)
+        request.state.first_index_step = step
         request.state.first_index_choices = choices
     return await call_next(request)
 
@@ -786,6 +788,10 @@ async def login_callback(request: Request) -> Any:
     await record_audit(AuditContext.from_principal(result.principal), "session.login", "succeeded", "COMPLETED", required=False)
     requested = urlparse(result.return_to).path
     destination = result.return_to if console_route_roles("GET", requested) is not None else "/"
+    # Completing administrator verification is the one-time invitation to onboarding.
+    # Later sign-ins and launches of the Console use the ordinary Dashboard route.
+    if destination == '/' and bootstrap.status == 'awaiting_login_verification':
+        destination = first_index.URL
     logging.getLogger("uvicorn.error").info("Console login verified requested=%r destination=%r",
                                             requested, urlparse(destination).path)
     response = RedirectResponse(destination, status_code=303)
@@ -845,6 +851,7 @@ def confirm_logout(request: Request) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request) -> HTMLResponse:
+    """Render the signed-in Dashboard with role-appropriate setup links and saved indexing status."""
     try:
         setup_steps, setup_error = setup_checklist_service().remaining_steps(), ''
         setup_steps = [step for step in setup_steps if console_access_allowed(request.state.principal, 'GET', step.href.split('?')[0])]
@@ -965,6 +972,7 @@ def docling_options_response(request: Request, *, message: str = '', error: str 
         request=request, name='admin/partials/docling_options.html',
         context={'ocr_enabled': ocr_enabled, 'choices': choices, 'timeout_seconds': timeout_seconds,
                  'gpu_available': gpu_available, 'audio_enabled': audio_enabled, 'audio_available': audio_available,
+                 'windows_runtime': windows_runtime(),
                  'message': message, 'error': error})
 
 

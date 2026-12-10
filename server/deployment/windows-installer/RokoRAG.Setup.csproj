@@ -9,6 +9,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="indexing_maintenance.py" LogicalName="indexing_maintenance.py" />
     <InternalsVisibleTo Include="RokoRAG.Readiness.Tests" />
     <ProjectReference Include="../windows/RokoRAG.Deploy.csproj" />
   </ItemGroup>

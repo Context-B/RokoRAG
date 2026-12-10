@@ -2,6 +2,7 @@
 {% block content %}
 <section id="first-index-page" class="mx-auto max-w-3xl space-y-5 rounded-lg border bg-white p-6">
   <header><p class="text-sm text-slate-600">First indexing setup</p><h1 class="text-2xl font-semibold">{{ title }}</h1></header>
+  <a href="/" class="inline-block rounded border px-3 py-2">Exit the wizard</a>
   {% if error %}<p role="alert" class="rounded bg-red-50 p-3 text-red-900">{{ error }}</p>{% endif %}
   {% if not can_edit %}
   <p>Ask a {{ 'pipeline' if step in ['embedding','provider','model','download','docling','review'] else 'folder and indexing' }} administrator to complete this step.</p>
@@ -110,15 +111,8 @@
     {% if existing or saved %}<a class="text-blue-700 underline" href="?mode=new">Add a different {{ 'location' if location else 'watched folder' }}</a>{% endif %}
     {% elif step == 'index' %}
     <p>Index <strong>{{ choices.source_label }} / {{ choices.folder_label }}</strong> now. Future sync schedule: {{ 'saved' if choices.scheduled else 'skipped' }}.</p>
-    {% elif step == 'progress' and job %}
-    <p role="status">{{ job.status|capitalize }} · {{ job.discovered }} discovered · {{ job.indexed }} indexed · {{ job.failed }} failed.</p>
-    {% if job.error %}<p role="alert">{{ job.error }}</p>{% endif %}
-    {% if job.status not in ['cancelled','failed','paused','backoff'] %}
-    <div hx-get="/admin/first-index" hx-trigger="every 5s" hx-select="#wizard-controls" hx-target="#wizard-controls" hx-swap="outerHTML"></div>
-    {% endif %}
     {% endif %}
     <span role="status" class="htmx-indicator">{{ 'Preparing the model…' if step == 'model' else 'Verifying pipeline…' if step == 'review' else 'Working…' }}</span>
-    {% if step != 'progress' or (job and job.status in ['failed','cancelled','paused','backoff']) %}
     <fieldset id="wizard-navigation" class="flex items-center gap-4">
       {% if step in ['provider','model','docling','review','location','folder','schedule','index'] %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"back"}' class="rounded border px-4 py-2">Back</button>
@@ -127,10 +121,9 @@
       {% if step == 'schedule' %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"skip"}' class="rounded border px-4 py-2">Skip for now</button>
       {% endif %}
-    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start full index now','progress':'Retry indexing'}.get(step,'Continue') }}</button>
+    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start full index now'}.get(step,'Continue') }}</button>
       </div>
     </fieldset>
-    {% endif %}
   </form>
   {% endif %}
   </div>

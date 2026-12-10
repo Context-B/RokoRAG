@@ -9,6 +9,24 @@ internal static class UpgradeSpaceAcceptance
     internal static void Run(string directory)
     {
         const long gb = 1_000_000_000;
+        var run = new UpgradeCoordinator.IndexRun("folder-job/2", "Docs · full index (running)");
+        if (UpgradeCoordinator.ReviewRuns([], _ => throw new Exception("Asked for consent with no jobs.")).Length != 0)
+            throw new Exception("An idle deployment reported approved runs.");
+        try
+        {
+            UpgradeCoordinator.ReviewRuns([run], _ => false);
+            throw new Exception("Going back authorized cancellation.");
+        }
+        catch (OperationCanceledException) { }
+        if (!UpgradeCoordinator.ReviewRuns([run], message => message.Contains(run.Description)).SequenceEqual([run.Key]))
+            throw new Exception("Confirmation did not identify the exact run being stopped.");
+        string queueListing = """
+            [{"name":"rokorag.files.0","messages_ready":1045,"messages_unacknowledged":0,"consumers":0},
+             {"name":"rokorag.files.1","messages_ready":0,"messages_unacknowledged":1,"consumers":0},
+             {"name":"rokorag.scans","messages_ready":0,"messages_unacknowledged":0,"consumers":1}]
+            """;
+        if (!UpgradeCoordinator.UnreleasedIndexQueues(queueListing).SequenceEqual(["rokorag.files.1", "rokorag.scans"]))
+            throw new Exception("Maintenance did not distinguish queued work from outstanding deliveries and consumers.");
         try
         {
             UpgradeCoordinator.ReadTransaction("""{"Phase":"candidate","HasSnapshotInventory":true}""");

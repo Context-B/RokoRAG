@@ -8,11 +8,12 @@ namespace RokoRAG.Setup;
 // catalog in memory so editing the drive or GPU does not rerun the planner.
 internal sealed class InstallationSpace(long staging, long archive, Dictionary<string, JsonObject> services)
 {
-    internal long DataBytes(string doclingGpu, string fastEmbedGpu)
+    internal long DataBytes(string doclingGpu, string fastEmbedGpu, bool installAudio)
     {
         var sizes = new Dictionary<string, long>();
         foreach (var (name, variants) in services)
         {
+            if (name == "docling-audio" && !installAudio) continue;
             var variant = variants["default"] ?? variants[(name == "fastembed" ? fastEmbedGpu : doclingGpu).Length == 0 ? "cpu" : "gpu"];
             if (variant == null) throw new InvalidDataException($"The release is missing an image variant for {name}.");
             sizes[(string)variant["reference"]!] = (long?)variant["sizeBytes"] ?? 0;
@@ -42,7 +43,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
     internal static long CleanInstallDataBytes(long archiveBytes)
     {
         var resources = new SetupInstallation.Resources(DeploymentProfile.MinimumMonitoringMemory, 2, "", "", 4, 1, 1);
-        return new InstallationSpace(0, archiveBytes, SelectedServices(SetupInstallation.Source, null, resources)).DataBytes("", "");
+        return new InstallationSpace(0, archiveBytes, SelectedServices(SetupInstallation.Source, null, resources)).DataBytes("", "", resources.InstallAudio);
     }
 
     static Dictionary<string, JsonObject> SelectedServices(string source, DeploymentProfile? existing, SetupInstallation.Resources resources)
@@ -66,7 +67,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
             var plan = new Installation(DeploymentProfile.Read(preview), preview, source, source).Plan();
             var references = plan["services"]!.AsObject().Select(s => ((string)s.Value!["image"]!).Split('@').Last()).ToHashSet();
             var images = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "release-manifest.json")))!["images"]!.AsObject();
-            return images.Where(s => s.Value!.AsObject().Any(v => references.Contains(((string)v.Value!["reference"]!).Split('@').Last())))
+            return images.Where(s => s.Key == "docling-audio" || s.Value!.AsObject().Any(v => references.Contains(((string)v.Value!["reference"]!).Split('@').Last())))
                 .ToDictionary(s => s.Key, s => s.Value!.AsObject());
         }
         finally { File.Delete(preview); }
@@ -74,14 +75,14 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
 
     internal void CheckStaging() => WindowsDisk.Require(SetupInstallation.Root, staging);
 
-    internal string? StorageError(string path, string doclingGpu, string fastEmbedGpu)
+    internal string? StorageError(string path, string doclingGpu, string fastEmbedGpu, bool installAudio)
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\"))
             return "Choose an absolute storage folder on a local drive.";
         try
         {
             CheckStaging();
-            long needed = WindowsDisk.RequiredData(SetupInstallation.Root, path, staging, DataBytes(doclingGpu, fastEmbedGpu));
+            long needed = WindowsDisk.RequiredData(SetupInstallation.Root, path, staging, DataBytes(doclingGpu, fastEmbedGpu, installAudio));
             WindowsDisk.Require(path, needed);
             return null;
         }

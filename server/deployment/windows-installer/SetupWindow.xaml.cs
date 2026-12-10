@@ -295,9 +295,10 @@ public partial class SetupWindow : Window
                 var tuningOptions = new Expander { Header = "Advanced", IsExpanded = advanced || openedWithProfile };
                 var tuning = new StackPanel(); tuningOptions.Content = tuning; Fields.Children.Add(tuningOptions);
                 string doclingDevice = draftResources.DoclingGpu, embedDevice = draftResources.FastEmbedGpu;
+                bool installAudio = draftResources.InstallAudio;
                 bool ValidateStorage(bool resourcesValid)
                 {
-                    string? message = diskSpace.StorageError(path.Text.Trim(), doclingDevice, embedDevice);
+                    string? message = diskSpace.StorageError(path.Text.Trim(), doclingDevice, embedDevice, installAudio);
                     pathError.Text = message ?? "";
                     pathError.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
                     AutomationProperties.SetHelpText(path, pathError.Text);
@@ -307,12 +308,13 @@ public partial class SetupWindow : Window
                     return message == null;
                 }
                 var resources = ResourceFields(tuning, draftResources, SetupInstallation.CanTuneDraft(), tuningOptions,
-                    valid => ValidateStorage(valid), (docling, embed, valid) =>
+                    valid => ValidateStorage(valid), (docling, embed, audio, valid) =>
                     {
                         doclingDevice = docling;
                         embedDevice = embed;
+                        installAudio = audio;
                         ValidateStorage(valid);
-                    });
+                    }, audioPanel: Fields);
                 path.TextChanged += (_, _) => ValidateStorage(resources.IsValid());
                 ValidateStorage(resources.IsValid());
                 collect = () =>
@@ -401,7 +403,8 @@ public partial class SetupWindow : Window
                 if (BackupReview.PendingReplacement != null) Next.Content = "_Restore";
                 Description.Text = $"Review the installation.\n\nStorage: {storage}\nFile access account: {account}\nConsole: {new UriBuilder("https", address, port).Uri}\nCertificate: {SelectedHttps(address).Description}";
                 Description.Text += $"\nWSL memory: {draftResources.Memory:N0} MiB\nWSL processors: {draftResources.Cpus?.ToString() ?? "WSL default"}" +
-                    $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}";
+                    $"\nFile pipelines: {draftResources.Pipelines}\nConcurrent parses: {draftResources.Parsing}\nConcurrent embeddings: {draftResources.Embedding}" +
+                    $"\nInstall audio transcription: {(draftResources.InstallAudio ? "Yes" : "No")}";
                 if (BackupReview.PendingReplacement is { } backup) Description.Text += $"\nRestore backup from {backup["created_at"]}, installation {backup["installation_id"]}.";
                 var startup = new CheckBox { Content = "Start RokoRAG when I sign in to Windows", IsChecked = atSignIn };
                 Fields.Children.Add(startup);
@@ -451,7 +454,7 @@ public partial class SetupWindow : Window
             Report("Checking release media and available disk space");
             diskSpace = await Task.Run(() => InstallationSpace.Estimate(draftResources));
             diskSpace.CheckStaging();
-            string? DriveError(string path) => diskSpace.StorageError(path, draftResources.DoclingGpu, draftResources.FastEmbedGpu);
+            string? DriveError(string path) => diskSpace.StorageError(path, draftResources.DoclingGpu, draftResources.FastEmbedGpu, draftResources.InstallAudio);
             if (DriveError(storage) is string error &&
                 (!SetupInstallation.CanTuneDraft() || !DriveInfo.GetDrives().Any(d => d.DriveType == DriveType.Fixed && DriveError(d.Name) == null)))
                 throw new IOException(error);
@@ -505,15 +508,15 @@ public partial class SetupWindow : Window
 
     (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) ResourceFields(Panel panel,
         SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null,
-        Action<string, string, bool>? devicesChanged = null)
+        Action<string, string, bool, bool>? devicesChanged = null, Panel? audioPanel = null, WindowsHost? host = null)
     {
-        TextBox NumberField(string label, string value, int digits, Func<string, string?> validate)
+        TextBox NumberField(string label, string value, int digits, Func<string, string?> validate, int? processorLimit = null)
         {
-            var box = TextField(label, value, panel);
-            box.MaxLength = digits;
-            box.Width = (box.MaxLength + 2) * box.FontSize;
-            box.HorizontalAlignment = HorizontalAlignment.Left;
+            var box = ResourceNumberBox(value, digits);
             box.IsReadOnly = !editable;
+            var editor = processorLimit is int limit ? ProcessorEditor(box, limit) : (FrameworkElement)box;
+            editor.Margin = new Thickness(0, 0, 0, 9);
+            AddField(label, box, panel, editor);
             box.AllowDrop = false;
             InputMethod.SetIsInputMethodEnabled(box, false);
             bool Fits(string input) => input.All(char.IsAsciiDigit) &&
@@ -534,15 +537,15 @@ public partial class SetupWindow : Window
                 error.Text = message ?? "";
                 error.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetHelpText(box, error.Text);
-                if (message == null) box.ClearValue(Control.ForegroundProperty);
-                else box.Foreground = Brushes.Firebrick;
+                if (message != null) box.Foreground = Brushes.Firebrick;
+                else box.SetResourceReference(Control.ForegroundProperty, SystemColors.WindowTextBrushKey);
             }
             box.TextChanged += (_, _) => ShowError();
             ShowError();
             return box;
         }
         const uint minimumMemory = DeploymentProfile.MinimumMonitoringMemory;
-        uint memoryLimit = WindowsHost.Read().MaximumMemoryMiB;
+        uint memoryLimit = (host ?? WindowsHost.Read()).MaximumMemoryMiB;
         string? MemoryError(string value)
         {
             if (memoryLimit < minimumMemory)
@@ -557,7 +560,7 @@ public partial class SetupWindow : Window
             $"_Memory ({minimumMemory:N0}–{memoryLimit:N0} MiB on this PC)";
         var ram = NumberField(memoryLabel, saved.Memory.ToString(), memoryLimit.ToString().Length, MemoryError);
         var cpu = NumberField($"WSL _processors (1–{Environment.ProcessorCount}, blank for WSL default)",
-            saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length, ProcessorError);
+            saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length, ProcessorError, Environment.ProcessorCount);
         bool IsValid() => !editable || (MemoryError(ram.Text) == null && ProcessorError(cpu.Text) == null);
         void UpdateValidity(object sender, TextChangedEventArgs args)
         {
@@ -602,9 +605,14 @@ public partial class SetupWindow : Window
         var docling = Processor("_Docling device", saved.DoclingGpu);
         var parsing = Count("Concurrent parsing _conversions", 1, saved.Pipelines, saved.Parsing);
         var embed = Processor("_FastEmbed device", saved.FastEmbedGpu);
-        void DeviceChanged(object sender, SelectionChangedEventArgs args) =>
+        var audio = new CheckBox { Content = "Install audio transcription", IsChecked = saved.InstallAudio,
+            IsEnabled = editable, Margin = new Thickness(0, 4, 0, 8) };
+        (audioPanel ?? panel).Children.Add(audio);
+        void DeviceChanged(object sender, RoutedEventArgs args) =>
             devicesChanged?.Invoke((string)((ComboBoxItem)docling.SelectedItem).Tag,
-                (string)((ComboBoxItem)embed.SelectedItem).Tag, IsValid());
+                (string)((ComboBoxItem)embed.SelectedItem).Tag, audio.IsChecked == true, IsValid());
+        audio.Checked += DeviceChanged;
+        audio.Unchecked += DeviceChanged;
         docling.SelectionChanged += DeviceChanged;
         embed.SelectionChanged += DeviceChanged;
         var embedding = Count("Concurrent _embedding requests", 1, saved.Pipelines, saved.Embedding);
@@ -649,7 +657,7 @@ public partial class SetupWindow : Window
             uint mb = uint.Parse(ram.Text);
             uint? processors = cpu.Text.Length == 0 ? null : uint.Parse(cpu.Text);
             return new(mb, processors, (string)((ComboBoxItem)docling.SelectedItem).Tag, (string)((ComboBoxItem)embed.SelectedItem).Tag,
-                (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem);
+                (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem, audio.IsChecked == true);
         }
         return (Read, IsValid);
     }
@@ -694,11 +702,59 @@ public partial class SetupWindow : Window
         return box;
     }
 
-    static void AddField(string title, Control field, Panel parent)
+    internal TextBox ResourceNumberBox(string value, int digits)
+    {
+        // Reserve an editable digit so a replacement can be inserted before deleting the old digit.
+        var box = new TextBox { Text = value, MaxLength = digits + 1, MinWidth = 64, MinHeight = 32,
+            HorizontalAlignment = HorizontalAlignment.Left, Template = (ControlTemplate)FindResource("ResourceNumberTemplate") };
+        box.Width = (box.MaxLength + 2) * box.FontSize;
+        return box;
+    }
+
+    internal FrameworkElement ProcessorEditor(TextBox box, int maximum)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        row.Children.Add(box);
+        Button Arrow(string glyph, string name, int change)
+        {
+            var button = new Button { Content = glyph, MinWidth = 32, Margin = new Thickness(3, 0, 0, 0), ToolTip = name };
+            AutomationProperties.SetName(button, name);
+            button.Click += (_, _) => Step(change);
+            row.Children.Add(button);
+            return button;
+        }
+        // Zero represents the empty WSL-default selection, one step below the minimum.
+        int Current() => int.TryParse(box.Text, out var value) ? value : 0;
+        void Step(int change)
+        {
+            int value = (int)Math.Clamp((long)Current() + change, 0, maximum);
+            box.Text = value == 0 ? "" : value.ToString();
+            box.CaretIndex = box.Text.Length;
+        }
+        var up = Arrow("▲", "Increase WSL processors", 1);
+        var down = Arrow("▼", "Decrease WSL processors", -1);
+        void Refresh()
+        {
+            up.IsEnabled = !box.IsReadOnly && Current() < maximum;
+            down.IsEnabled = !box.IsReadOnly && box.Text.Length > 0;
+        }
+        box.TextChanged += (_, _) => Refresh();
+        box.PreviewKeyDown += (_, e) =>
+        {
+            if (box.IsReadOnly || e.Key is not (Key.Up or Key.Down) || Keyboard.Modifiers != ModifierKeys.None) return;
+            if (e.Key == Key.Up && up.IsEnabled) Step(1);
+            if (e.Key == Key.Down && down.IsEnabled) Step(-1);
+            e.Handled = true;
+        };
+        Refresh();
+        return row;
+    }
+
+    static void AddField(string title, Control field, Panel parent, FrameworkElement? editor = null)
     {
         var label = new Label { Content = title, Target = field, Padding = new Thickness(0, 2, 0, 3) };
         AutomationProperties.SetLabeledBy(field, label);
-        parent.Children.Add(label); parent.Children.Add(field);
+        parent.Children.Add(label); parent.Children.Add(editor ?? field);
     }
 
     void AddButton(string title, Action click, Panel? parent = null)
@@ -794,7 +850,7 @@ public partial class SetupWindow : Window
         try
         {
             Report("Checking storage and saving setup choices");
-            if (diskSpace.StorageError(storage, draftResources.DoclingGpu, draftResources.FastEmbedGpu) is string diskError)
+            if (diskSpace.StorageError(storage, draftResources.DoclingGpu, draftResources.FastEmbedGpu, draftResources.InstallAudio) is string diskError)
                 throw new IOException(diskError);
             if (!File.Exists(SetupInstallation.ProfilePath))
             {
@@ -1331,7 +1387,8 @@ public partial class SetupWindow : Window
         return Task.CompletedTask;
     }
 
-    async Task ReviewUpdate((SetupRelease Previous, SetupRelease Target) versions, SetupInstallation.Resources? resources)
+    internal async Task ReviewUpdate((SetupRelease Previous, SetupRelease Target) versions, SetupInstallation.Resources? resources,
+        Func<(string Description, UpgradeCoordinator.DriveBudget[] Drives)>? inspect = null)
     {
         PresentUpdatePage();
         // Each visit has its own estimate so a late result can't enable an
@@ -1345,7 +1402,8 @@ public partial class SetupWindow : Window
         if (reviewSettings) reviewBack = () => _ = ConfigureUpdate(versions);
         SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
         Next.IsEnabled = false;
-        Feedback.Text = "Checking cached images and estimating upgrade space…";
+        Feedback.Text = "";
+        SetReviewStatus("Checking cached images and available disk space…", checking: true);
         // Inspecting a stopped installation temporarily owns its WSL session.
         // Let it close before Back or Cancel can restart the installed release.
         busy = updating = true;
@@ -1353,50 +1411,79 @@ public partial class SetupWindow : Window
         Back.Focus();
         try
         {
-            if (SetupInstallation.IsRunning())
-                Description.Text += "\n\nThe Console and search will be unavailable while Setup updates RokoRAG.";
-            else
-            {
-                Description.Text = $"RokoRAG {versions.Previous.Version} is stopped. Choose Install update to update to {versions.Target.Version}";
-                Description.Text += MaintenanceStop.Matches(versions.Previous.Id)
-                    ? $", or Cancel to restart {versions.Previous.Version}." : ".";
-            }
-            Description.Text += "\n\nYour existing sign-in, Native pairing, and indexed data will be kept.";
-            if (resources != null)
-            {
-                var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
-                Description.Text += "\n\nThis update includes SigNoz monitoring.";
-                if (resources.Memory != profile.Memory)
-                    Description.Text += $" WSL memory will change from {profile.Memory} to {resources.Memory} MiB.";
-                Description.Text += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}";
-                Description.Text += $"\n\nMemory: {resources.Memory} MiB\nWSL processors: {resources.Cpus?.ToString() ?? "WSL default"}" +
-                    $"\nFile pipelines: {resources.Pipelines}\nDocling: {resources.Parsing} concurrent conversions · {Device(resources.DoclingGpu)}" +
-                    $"\nFastEmbed: {resources.Embedding} concurrent requests · {Device(resources.FastEmbedGpu)}";
-                static string Device(string gpu) => gpu.Length == 0 ? "CPU" : gpu;
-            }
-            var drives = await Task.Run(() => UpgradeCoordinator.ReviewSpace(resources));
+            var (description, drives) = await Task.Run(() => inspect != null ? inspect() : InspectUpdate(versions, resources));
             if (updateReview != review) return;
+            Description.Text = description;
             updateSpace = drives;
             Description.Text += "\n\n" + string.Join("\n\n", drives.Select(d => d.Report)) +
                 "\n\nWindows checks the Native service snapshot separately during administrator approval. " +
                 "Allow an additional 10 GiB for future index growth.";
-            Feedback.Text = "";
-            Next.IsEnabled = drives.All(d => d.Available >= d.Peak);
+            var shortages = drives.Where(d => d.Available < d.Peak).Select(d =>
+                $"Free another {Math.Ceiling((d.Peak - d.Available) / 1e7) / 100:N2} GB on {d.Drive}.").ToArray();
+            SetReviewStatus(string.Join(" ", shortages));
+            Next.IsEnabled = shortages.Length == 0;
             if (!Next.IsEnabled) AddButton("Save _diagnostics", SaveDiagnostics);
         }
         catch (Exception error)
         {
             if (updateReview == review)
-                Feedback.Text = $"Setup couldn't prepare the update review. Go back to try again.\n\n{error.Message}";
+            {
+                var reason = error.Message.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                if (reason?.Length > 160) reason = reason[..160] + "…";
+                SetReviewStatus($"Update check failed. {reason} Go back to try again.");
+                Feedback.Text = error.Message;
+            }
         }
         finally
         {
-            busy = updating = false;
-            Back.IsEnabled = Cancel.IsEnabled = true;
+            if (updateReview == review)
+            {
+                busy = updating = false;
+                Back.IsEnabled = Cancel.IsEnabled = true;
+            }
         }
     }
 
-    internal void ShowSettingsEditor(SetupRelease release, string reviewedProfile)
+    void SetReviewStatus(string message, bool checking = false)
+    {
+        ReviewProgress.IsIndeterminate = checking;
+        ReviewProgress.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+        ReviewStatus.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ReviewStatusText.Text = message;
+        if (message.Length != 0 && UIElementAutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(ReviewStatusText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    static (string, UpgradeCoordinator.DriveBudget[]) InspectUpdate((SetupRelease Previous, SetupRelease Target) versions,
+        SetupInstallation.Resources? resources)
+    {
+        string description = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
+        if (SetupInstallation.IsRunning())
+            description += "\n\nThe Console and search will be unavailable while Setup updates RokoRAG.";
+        else
+        {
+            description = $"RokoRAG {versions.Previous.Version} is stopped. Choose Install update to update to {versions.Target.Version}";
+            description += MaintenanceStop.Matches(versions.Previous.Id)
+                ? $", or Cancel to restart {versions.Previous.Version}." : ".";
+        }
+        description += "\n\nYour existing sign-in, Native pairing, and indexed data will be kept.";
+        if (resources != null)
+        {
+            var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+            description += "\n\nThis update includes SigNoz monitoring.";
+            if (resources.Memory != profile.Memory)
+                description += $" WSL memory will change from {profile.Memory} to {resources.Memory} MiB.";
+            description += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}";
+            description += $"\n\nMemory: {resources.Memory} MiB\nWSL processors: {resources.Cpus?.ToString() ?? "WSL default"}" +
+                $"\nFile pipelines: {resources.Pipelines}\nDocling: {resources.Parsing} concurrent conversions · {Device(resources.DoclingGpu)}" +
+                $"\nFastEmbed: {resources.Embedding} concurrent requests · {Device(resources.FastEmbedGpu)}" +
+                $"\nInstall audio transcription: {(resources.InstallAudio ? "Yes" : "No")}";
+            static string Device(string gpu) => gpu.Length == 0 ? "CPU" : gpu;
+        }
+        return (description, UpgradeCoordinator.ReviewSpace(resources));
+    }
+
+    internal void ShowSettingsEditor(SetupRelease release, string reviewedProfile, WindowsHost? host = null)
     {
         editingInstalledSettings = true;
         var profile = DeploymentProfile.Parse(reviewedProfile);
@@ -1406,7 +1493,7 @@ public partial class SetupWindow : Window
         Description.Text = $"Installed version: {release.Version}\nStorage folder: {profile.Storage}\nConsole address: {address}";
         var panel = new StackPanel();
         Fields.Children.Add(panel);
-        var fields = ResourceFields(panel, saved, editable: true);
+        var fields = ResourceFields(panel, saved, editable: true, host: host);
         var httpsOptions = new StackPanel();
         Fields.Children.Add(new Expander { Header = "Advanced HTTPS settings", Content = httpsOptions });
         AddButton("_Let's Encrypt (Cloudflare DNS)…", async () => await ChangeAcme(release, reviewedProfile, fields.Read), httpsOptions);
@@ -1418,6 +1505,8 @@ public partial class SetupWindow : Window
         void Changed(object sender, RoutedEventArgs args) =>
             Next.IsEnabled = fields.IsValid() && panel.Children.OfType<ComboBox>().All(box => box.SelectedItem != null) && fields.Read() != saved;
         panel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(Changed));
+        panel.AddHandler(CheckBox.CheckedEvent, new RoutedEventHandler(Changed));
+        panel.AddHandler(CheckBox.UncheckedEvent, new RoutedEventHandler(Changed));
         panel.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Changed));
         SetSetupAction("_Save changes", async () =>
         {
@@ -1555,6 +1644,7 @@ public partial class SetupWindow : Window
     void PresentInstalledPage(string title, string rail)
     {
         editingInstalledSettings = false;
+        SetReviewStatus("");
         SaveNotice.Visibility = Visibility.Collapsed;
         updateReview = null;
         reviewBack = null;
@@ -1889,10 +1979,17 @@ public partial class SetupWindow : Window
             {
                 await Task.Run(() => UpgradeCoordinator.Execute(progress, reason =>
                     Dispatcher.InvokeAsync(() => RequestWindowsApproval(reason)).Task.Unwrap().GetAwaiter().GetResult(),
-                    resources, drives => Dispatcher.Invoke(() => { updateSpace = drives; })));
+                    resources, drives => Dispatcher.Invoke(() => { updateSpace = drives; }),
+                    runs => Dispatcher.InvokeAsync(() => Decide("Stop indexing before upgrading?",
+                        $"Active indexing runs:\n{runs}\n\nStopped runs stay stopped after the upgrade. You can resume them from Indexing.",
+                        "_Stop indexing and upgrade", cancelLabel: "_Go back")).Task.Unwrap().GetAwaiter().GetResult()));
             }
             finally { timer.Stop(); }
             finishedTarget = target;
+        }
+        catch (OperationCanceledException)
+        {
+            // Go back returns to the installed-release page with its controls enabled.
         }
         catch (Exception error)
         {

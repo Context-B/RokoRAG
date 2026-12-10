@@ -138,7 +138,18 @@ a GPU UUID shown by `nvidia-smi -L`. If Setup lists running
 Setup or Control windows, choose **Close windows and continue**. The running
 deployment stays available during the incoming release checks. After Windows prepares
 the packages, review recovery space and downtime. Choose **Back** to
-return to the version summary or **Install update** to begin. If the PC
+return to the version summary or **Install update** to begin. If Setup finds
+active indexing runs, choose **Go back** to keep them running, or **Stop
+indexing and upgrade** to cancel the listed runs. Setup releases unfinished
+deliveries and preserves the ready queue. You can manually resume a stopped
+run from **Indexing** after the upgrade.
+
+After a restart or upgrade, open the Console to see the Dashboard. **Continue
+setup** reopens unfinished first-index configuration. **Exit the wizard**
+returns to the Dashboard and keeps saved choices. Starting the first full
+index also opens the Dashboard, where **View indexing** shows the job.
+
+If the PC
 restarts during the update, reopen Setup and choose **Resume update**. The review
 shows peak additional space on each drive for release staging, missing images,
 and recovery of the installed data. Before migration,
@@ -203,7 +214,7 @@ On the **RokoRAG is ready** screen, choose **Copy diagnostics** or **Save diagno
 
 On the failed Install screen, choose **Copy diagnostics** or **Save diagnostics** before retrying. If Setup was closed, reopen it and choose **Copy previous startup diagnostics** on **Check this PC**. The report includes the opening screen decision, saved resources when available, and the failed container’s state, elapsed wait, final probe and redacted log excerpts. The guest memory measurement is Linux-visible RAM in KiB. A missing out-of-memory flag means WSLC did not supply a value. Setup retains the report after closing the session, until the next deployment starts.
 
-For a small evaluation, use at least two logical processors and 12 GiB Windows RAM (6 GiB WSL). Allow 16 GiB or more depending on index size. On a 16 GiB host Setup defaults to 8 GiB WSL. Qualify both configurations with SigNoz running. Index a text file and PDF using the default watched-folder filter, search for a phrase from each, and find the corresponding worker logs in Console → Monitoring. Confirm administrator-only access and log persistence after restarting. Record corpus size, resulting index size, peak memory, container restarts and out-of-memory events before publishing sizing examples.
+For a small evaluation, use at least two logical processors and 12 GiB Windows RAM (6 GiB WSL). Allow 16 GiB or more depending on index size. On a 16 GiB host Setup defaults to 8 GiB WSL (8192 MiB). Advanced settings allow up to 12 GiB (12288 MiB) on that host. Qualify both configurations with SigNoz running. Index a text file and PDF using the default watched-folder filter, search for a phrase from each, and find the corresponding worker logs in Console → Monitoring. Confirm administrator-only access and log persistence after restarting. Record corpus size, resulting index size, peak memory, container restarts and out-of-memory events before publishing sizing examples.
 
 Developers can run `dotnet run --project server/tests/windows-readiness -r win-x64` from the repository root to exercise a failed probe in a disposable WSLC session. Append `-- --docling-release <application-release-directory>` to exercise the packaged CPU Docling image and a document conversion in isolation.
 

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using RokoRAG.Deploy;
 using RokoRAG.Setup;
@@ -27,6 +28,53 @@ internal static class SetupPageAcceptance
         Console.WriteLine("Verified HTTPS choices, cancellation, Back and Review, resource labels, and persistent install failures.");
     }
 
+    static void CheckProcessorEditor(SetupWindow window)
+    {
+        // Exercise the four-core layout from the report independently of the test PC.
+        using var source = new HwndSource(new HwndSourceParameters("Processor input fixture") { WindowStyle = 0 });
+        var memory = window.ResourceNumberBox("8192", 4);
+        source.RootVisual = memory;
+        memory.Select(0, 0);
+        memory.SelectedText = "7";
+        memory.Measure(new Size(200, 48));
+        memory.Arrange(new Rect(memory.DesiredSize));
+        memory.UpdateLayout();
+        if (memory.Text != "78192" || memory.MaxLength != 5 ||
+            memory.Template.FindName("PART_ContentHost", memory) is not ScrollViewer view ||
+            view.ViewportWidth <= 0 || view.ScrollableWidth > 0)
+            throw new Exception("The memory editor cannot display a full intermediate edit on an 8192 MiB host.");
+        memory.Select(1, 1);
+        memory.SelectedText = "";
+        if (memory.Text != "7192") throw new Exception("Removing the old memory digit lost the replacement.");
+        foreach (int maximum in new[] { 4, 32 })
+        {
+            var box = window.ResourceNumberBox(maximum.ToString(), maximum.ToString().Length);
+            var row = (Panel)window.ProcessorEditor(box, maximum);
+            source.RootVisual = row;
+            box.ApplyTemplate();
+            if (box.Template.FindName("PART_ContentHost", box) is not ScrollViewer || box.MinWidth < 60)
+                throw new Exception("Processor text lacks an unobstructed editing area.");
+            var arrows = row.Children.OfType<Button>().ToArray();
+            if (arrows[0].IsEnabled || !arrows[1].IsEnabled) throw new Exception("Maximum processor limit lost.");
+            box.SelectAll();
+            box.SelectedText = "";
+            if (!arrows[0].IsEnabled || arrows[1].IsEnabled) throw new Exception("Blank must select WSL default.");
+            box.SelectedText = maximum == 4 ? "3" : "12";
+            if (box.Text != (maximum == 4 ? "3" : "12")) throw new Exception("A cleared processor field cannot be edited.");
+            void KeyPress(Key key) => box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            KeyPress(Key.Up);
+            if (box.Text != (maximum == 4 ? "4" : "13")) throw new Exception("Up did not increment processors.");
+            box.Text = "1";
+            KeyPress(Key.Down);
+            if (box.Text != "") throw new Exception("Down from one did not restore WSL default.");
+            arrows[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (box.Text != "1") throw new Exception("Increment from default must select one processor.");
+            arrows[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (box.Text != "") throw new Exception("Decrement from one must select WSL default.");
+        }
+    }
+
     static void CheckPages(string directory, Exception readinessFailure)
     {
         var host = new WindowsHost(2, 8UL << 30, (ulong)(5.3 * (1L << 30)));
@@ -39,6 +87,7 @@ internal static class SetupPageAcceptance
             throw new Exception("Host capacity and selected WSL settings were not reported separately.");
 
         var window = new SetupWindow(false);
+        CheckProcessorEditor(window);
         const BindingFlags instance = BindingFlags.DeclaredOnly | BindingFlags.NonPublic | BindingFlags.Instance;
         void Call(string method, params object[] args) => typeof(SetupWindow).GetMethod(method, instance)!.Invoke(window, args);
         Call("ShowDeploymentProgress", new SetupInstallation.Status("images", Activity:
@@ -179,6 +228,36 @@ internal static class SetupPageAcceptance
         }
         catch (InvalidDataException error) { CheckFailure("Staging and verifying the release", error); }
         CheckFailure("Waiting for deployment readiness", readinessFailure);
+        foreach (string outcome in new[] { "ready", "space", "failure" })
+        {
+            using var releaseCheck = new ManualResetEventSlim();
+            var review = window.ReviewUpdate((new("previous", "1", "previous"), new("target", "2", "target")), null, () =>
+            {
+                if (!releaseCheck.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Review did not render.");
+                if (outcome == "failure") throw new IOException("Image cache unavailable.");
+                return ("Review details", [new UpgradeCoordinator.DriveBudget(@"C:\", outcome == "ready" ? 2 : 0, 1, 0, 0, 0, 0)]);
+            });
+            var minimum = new Size(window.MinWidth - 16, window.MinHeight - 40);
+            layout.Measure(minimum);
+            layout.Arrange(new Rect(minimum));
+            layout.UpdateLayout();
+            double statusTop = window.ReviewStatus.TranslatePoint(new Point(), layout).Y;
+            double installTop = window.Next.TranslatePoint(new Point(), layout).Y;
+            if (review.IsCompleted || window.Next.IsEnabled || window.ReviewStatus.Visibility != Visibility.Visible ||
+                !window.ReviewProgress.IsIndeterminate || window.ReviewProgress.ActualHeight <= 0 ||
+                statusTop < 0 || statusTop + window.ReviewStatus.ActualHeight > installTop || installTop >= minimum.Height)
+                throw new Exception("Update review did not show progress above Install at the minimum window size.");
+            releaseCheck.Set();
+            var frame = new DispatcherFrame();
+            review.GetAwaiter().OnCompleted(() => frame.Continue = false);
+            Dispatcher.PushFrame(frame);
+            review.GetAwaiter().GetResult();
+            if (window.ReviewProgress.IsIndeterminate || window.Next.IsEnabled != (outcome == "ready") ||
+                window.ReviewStatus.Visibility != (outcome == "ready" ? Visibility.Collapsed : Visibility.Visible) ||
+                (outcome == "space" && !window.ReviewStatusText.Text.Contains("Free another")) ||
+                (outcome == "failure" && !window.ReviewStatusText.Text.Contains("Image cache unavailable")))
+                throw new Exception($"Unexpected update review result for {outcome}.");
+        }
         window.Close();
     }
 }

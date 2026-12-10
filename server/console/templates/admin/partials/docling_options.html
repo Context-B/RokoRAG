@@ -11,10 +11,17 @@
       <input type="checkbox" name="ocr_enabled" class="mt-1" data-saved-checked="{{ 'true' if ocr_enabled else 'false' }}" {% if ocr_enabled %}checked{% endif %}>
       <span><strong>Optical character recognition (OCR)</strong><span class="block text-slate-600">Read text from scanned pages and images. On by default; uses more processing resources.</span></span>
     </label>
-    <label class="flex items-start gap-3 text-sm text-slate-700">
-      <input type="checkbox" name="audio_enabled" class="mt-1" data-saved-checked="{{ 'true' if audio_enabled else 'false' }}" {% if audio_enabled %}checked{% endif %} {% if not audio_available %}disabled{% endif %}>
-      <span><strong>Transcribe audio files</strong><span class="block text-slate-600">{{ 'Index speech in audio files matched by your watched folders.' if audio_available else 'Audio transcription support is not installed.' }}</span></span>
-    </label>
+    {% if audio_available %}
+      <label class="flex items-start gap-3 text-sm text-slate-700">
+        <input type="checkbox" name="audio_enabled" class="mt-1" data-saved-checked="{{ 'true' if audio_enabled else 'false' }}" {% if audio_enabled %}checked{% endif %}>
+        <span><strong>Transcribe audio files</strong><span class="block text-slate-600">Index speech in audio files matched by your watched folders.</span></span>
+      </label>
+    {% else %}
+      <details class="text-sm text-slate-700">
+        <summary class="cursor-pointer font-semibold">Audio transcription — Not installed</summary>
+        <p>{% if windows_runtime %}Run Setup and select “Install audio transcription” to enable this option.{% else %}Run setup.sh and choose “Enable Docling audio transcription” to enable this option.{% endif %}</p>
+      </details>
+    {% endif %}
     <label class="block text-sm text-slate-700">
       <strong>Docling timeout (seconds)</strong>
       <span class="mt-1 block text-slate-600">Maximum wait for each parsing request. New requests use the saved value; the default is 300 seconds.</span>

@@ -100,6 +100,13 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var storage = Ask("Windows directory for container storage", Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "wsl"));
         var memory = uint.Parse(Ask("Session memory in MiB", "8192"));
+        var audio = Ask("Install audio transcription? (y/n)", "n");
+        profile["settings"]!["DOCLING_AUDIO_ENABLED"] = audio.ToLowerInvariant() switch
+        {
+            "y" or "yes" => "true",
+            "n" or "no" => "false",
+            _ => throw new InvalidDataException("Choose y or n for audio transcription.")
+        };
         Create(destination, profile, source, name, host, port, storage, memory, null);
         Console.WriteLine($"Saved Windows deployment profile to {destination}.");
     }
@@ -131,7 +138,7 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         settings["STACK_NAME"] = name;
         settings["NATIVE_AGENT_CLIENT_MODE"] = "grpc";
         foreach (string key in new[] { "MCP_OPENAI_ENABLED", "TRAEFIK_DASHBOARD_ENABLED" }) settings[key] = "false";
-        settings["DOCLING_AUDIO_ENABLED"] = "true";
+        settings["DOCLING_AUDIO_ENABLED"] ??= "false";
         EnableChatClientServices(settings);
         foreach (string key in new[] { "DOCLING_GPU_UUID", "FASTEMBED_GPU_UUID" }) settings[key] ??= "";
         string normalized = Commands.Run(PackageLayout.Python(source),
@@ -149,7 +156,6 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
     internal static void EnableUpdateServices(JsonObject document)
     {
         document["observability"] = true;
-        document["settings"]!["DOCLING_AUDIO_ENABLED"] = "true";
         var wsl = document["wsl_containers"]!;
         wsl["memory_mb"] = Math.Max((uint?)wsl["memory_mb"] ?? 8192, MinimumMonitoringMemory);
         EnableChatClientServices(document["settings"]!.AsObject());

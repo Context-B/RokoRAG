@@ -14,6 +14,7 @@ from shared.embedding_defaults import default_embedding_batch_size
 import logging
 import random
 import threading
+from time import monotonic
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead, BadStatusLine
@@ -40,7 +41,7 @@ from app.services.persistence_service import PersistenceService
 from app.services.native_storage_service import NativeStorageError
 from app.services.pipeline_steps import (
     _normalize_file_change, _resolve_file_type, _resolve_embedding_profile,
-    _iter_parsed_chunks, _embed_local_batch, EmbeddingCapacityBusy,
+    _iter_parsed_chunks, _embed_local_batch, EmbeddingCapacityBusy, LOCAL_EMBED_TIMEOUT_SECONDS,
 )
 
 
@@ -151,6 +152,12 @@ def retry_after(error):
 
 
 def run_file(event, stop: threading.Event, retry_budget=None):
+    """Process one broker event and return its durable file result.
+
+    The event identifies a path, operation and optional bulk job/run. Delivery
+    loss interrupts the generation. A paused bulk job retains its delivery
+    until an administrator resumes or cancels it.
+    """
     retry_budget = retry_budget or RetryBudget(event['file_path'])
     generation = uuid4()
     jobs = BulkIndexJobService()
@@ -158,6 +165,7 @@ def run_file(event, stop: threading.Event, retry_budget=None):
         'activity_id': 'file', 'activity_attempt': 1}, event)
 
     def check():
+        """Fence this delivery against broker loss, cancellation and a newer run before writing."""
         if stop.is_set():
             raise DeliveryLost('Broker delivery ended')
         if event.get('bulk_job_id'):
@@ -177,16 +185,31 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 raise TaskCancelled('Job cancelled or superseded')
 
     def retry(operation):
+        """Retry one pipeline operation, bounding continuous local slot contention."""
+        capacity_deadline = None
         while True:
             check()
             try:
                 return operation()
             except Exception as error:
                 if isinstance(error, EmbeddingCapacityBusy):
+                    now = monotonic()
+                    if capacity_deadline is None:
+                        capacity_deadline = now + LOCAL_EMBED_TIMEOUT_SECONDS
+                    if now >= capacity_deadline:
+                        detail = (f'This file waited {LOCAL_EMBED_TIMEOUT_SECONDS} seconds for a FastEmbed slot. '
+                                  'Check FastEmbed capacity and service logs before retrying.')
+                        if not event.get('bulk_job_id'):
+                            raise RuntimeError(detail) from error
+                        jobs.pause_provider(UUID(event['bulk_job_id']), event['bulk_run_number'],
+                                            detail, retry_budget.resume_epoch)
+                        capacity_deadline = None
+                        continue
                     progress.report({'stage': 'Waiting for embedding capacity'})
                     if stop.wait(random.uniform(.1, .5)):
                         raise DeliveryLost('Broker delivery ended')
                     continue
+                capacity_deadline = None
                 if isinstance(error, BifrostCredentialError) and event.get('bulk_job_id'):
                     jobs.pause_provider(UUID(event['bulk_job_id']), event['bulk_run_number'],
                         'Native provider credential unavailable. Batch paused; restore Native connectivity '

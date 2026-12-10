@@ -4,6 +4,21 @@
         xmlns:automation="clr-namespace:System.Windows.Automation;assembly=PresentationCore"
         Title="RokoRAG Setup" Width="800" Height="600" MinWidth="550" MinHeight="420"
         WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <!-- Keep the full number visible when the system theme normally adds a clear button. -->
+    <ControlTemplate x:Key="ResourceNumberTemplate" TargetType="TextBox">
+      <Border x:Name="Frame" Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"
+              BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+              BorderThickness="1" CornerRadius="3" Padding="6,2">
+        <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Focusable="False"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsKeyboardFocused" Value="True">
+          <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+  </Window.Resources>
   <Grid Margin="24">
   <Grid x:Name="WizardPage">
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -33,6 +48,11 @@
         <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <TextBlock x:Name="SaveNotice" Grid.ColumnSpan="3" HorizontalAlignment="Right" TextWrapping="Wrap" Visibility="Collapsed" Margin="4"/>
+      <StackPanel x:Name="ReviewStatus" Grid.ColumnSpan="3" Visibility="Collapsed" Margin="4,0,4,6">
+        <TextBlock x:Name="ReviewStatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+        <ProgressBar x:Name="ReviewProgress" AutomationProperties.LabeledBy="{Binding ElementName=ReviewStatusText}"
+                     Height="5" Margin="0,4,0,0" Visibility="Collapsed"/>
+      </StackPanel>
       <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal">
         <Button x:Name="Cancel" Content="_Close" Click="CloseClick" MinWidth="91" Margin="4"/>
         <Button x:Name="Uninstall" Content="_Uninstall RokoRAG…" Click="UninstallClick" Padding="8,0" Margin="4"/>

@@ -16,7 +16,11 @@ picture-classification settings are ignored, and existing indexed text is not re
 
 ## Audio transcription
 
-Windows Setup installs the audio service and prepares Whisper tiny on both CPU and GPU installations.
+On Windows, select **Install audio transcription** on the storage page to install
+the audio service and prepare Whisper tiny for the selected Docling device. New
+installations leave this unchecked. To add audio later, reopen Setup for the
+installed release, select **Install audio transcription** in **Change RokoRAG settings**, and save.
+Updates keep the saved installation choice.
 In the first-index wizard or **Pipeline config → Document parsing**, select **Transcribe audio files**
 when you want to index speech. New installations start with transcription unchecked. When enabling it
 for an existing watched folder, make sure its include patterns match your audio files. Turning it off

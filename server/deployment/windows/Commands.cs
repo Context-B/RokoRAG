@@ -3,11 +3,11 @@ using System.Text.Json.Nodes;
 
 namespace RokoRAG.Deploy;
 
-internal sealed class Commands(string session)
+internal sealed class Commands(string session, TimeSpan? commandTimeout = null)
 {
     // Process arguments are passed individually. Secret inputs only travel on stdin.
     public static string Run(string executable, IEnumerable<string> arguments, string? directory = null,
-        string? input = null, bool interactive = false)
+        string? input = null, bool interactive = false, TimeSpan? timeout = null)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -29,13 +29,18 @@ internal sealed class Commands(string session)
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         if (input != null) { process.StandardInput.Write(input); process.StandardInput.Close(); }
+        if (timeout.HasValue && !process.WaitForExit(timeout.Value))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException($"{executable} timed out during {string.Join(" ", arguments.Take(5))}.");
+        }
         process.WaitForExit();
         if (process.ExitCode != 0)
             throw new InvalidOperationException($"{Path.GetFileName(executable)} failed ({process.ExitCode}): {error.Result.Trim()}");
         return output.Result.Trim();
     }
 
-    public string Wsl(params string[] args) => Run("wslc", ["--session", session, .. args]);
+    public string Wsl(params string[] args) => Run("wslc", ["--session", session, .. args], timeout: commandTimeout);
 
     internal void Pull(string reference, string heading, Action<string>? progress) =>
         RunPull("wslc", ["--session", session, "image", "pull", reference], heading, progress);
@@ -144,7 +149,7 @@ internal sealed class Commands(string session)
         }
     }
     public string WslWithInput(string input, params string[] args) =>
-        Run("wslc", ["--session", session, .. args], input: input);
+        Run("wslc", ["--session", session, .. args], input: input, timeout: commandTimeout);
 
     public JsonObject? Inspect(string kind, string name)
     {

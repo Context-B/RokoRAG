@@ -150,7 +150,8 @@ internal static partial class UpgradeCoordinator
     }
 
     internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval,
-        SetupInstallation.Resources? resources = null, Action<DriveBudget[]>? reportSpace = null)
+        SetupInstallation.Resources? resources = null, Action<DriveBudget[]>? reportSpace = null,
+        Func<string, bool>? confirmStop = null)
     {
         using var operation = new FileStream(Path.Combine(SetupInstallation.Root, "update.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -216,6 +217,9 @@ internal static partial class UpgradeCoordinator
             finally { File.Delete(preview); }
         }
 
+        // Give the administrator a way back while every service is still available.
+        var engine = new Commands(SetupInstallation.Name, TimeSpan.FromMinutes(1));
+        var approved = offline ? [] : ReviewRuns(IndexingRuns(engine, null), confirmStop);
         using var machine = requestApproval("update the Native file service");
         machine.Run(new { operation = "native-upgrade-check", controller });
         Transaction update;
@@ -226,15 +230,21 @@ internal static partial class UpgradeCoordinator
                 File.ReadAllText(SetupInstallation.ProfilePath) != originalProfile ||
                 (offline ? SetupInstallation.IsRunning() : SetupInstallation.CurrentStatus().Stage != "ready"))
                 throw new InvalidOperationException("The active installation changed during preflight. Refresh Setup and retry.");
-            update = Save(new Transaction(Guid.NewGuid(), previous, incoming, "quiescing"));
+            update = Save(new Transaction(Guid.NewGuid(), previous, incoming, "quiescing",
+                RestartOnRollback: !offline || installerStopped));
         }
 
         try
         {
             if (installerStopped) MaintenanceStop.Clear();
-            if (!offline) DrainForUpdate(progress, (string)priorInstallation.Plan()["services"]!["console"]!["image"]!);
-            progress.Report("Stopping the current release and taking a verified recovery copy…");
+            if (!offline) DrainForUpdate(progress, engine, priorInstallation.Plan()["services"]!);
+            progress.Report("Stopping the current release…");
             StopRuntime();
+            // Only the private review process can admit or change a job here.
+            // This also catches requests already inside the API when ingress closed.
+            progress.Report("Checking saved indexing runs…");
+            priorInstallation.WithStoppedIndexingApi(name => StopApprovedRuns(engine, approved, confirmStop, name));
+            progress.Report("Taking a verified recovery copy…");
             var snapshot = TakeSnapshot(update, installation.State, storage);
 
             update = Save(update with { Phase = "native" });
@@ -264,6 +274,7 @@ internal static partial class UpgradeCoordinator
             {
                 throw new InvalidOperationException($"Update failed: {failure.Message}\n\nRecovery needs attention: {recovery.Message}", recovery);
             }
+            if (failure is OperationCanceledException) throw;
             throw new InvalidOperationException($"The update failed and the previous release was restored. {failure.Message}", failure);
         }
     }
@@ -409,10 +420,14 @@ internal static partial class UpgradeCoordinator
         }
         update.Previous!.Activate();
         machine?.Run(new { operation = "native-commit", id = update.Id });
-        SetupInstallation.Start(new(), update.Previous);
-        WaitFor("ready", progress);
+        if (update.RestartOnRollback)
+        {
+            SetupInstallation.Start(new(), update.Previous);
+            WaitFor("ready", progress);
+        }
         FinishUpgrade(update);
-        progress.Report("The previous release is running. You can open the Console or retry the update.");
+        progress.Report(update.RestartOnRollback ? "The previous release is running. You can open the Console or retry the update."
+            : "The previous release was restored and is stopped.");
     }
 
     // Only release this transaction's snapshot after readiness. A reboot in
@@ -445,36 +460,85 @@ internal static partial class UpgradeCoordinator
         SetupInstallation.CheckSessionName();
     }
 
-    static void DrainForUpdate(IProgress<string> progress, string consoleImage)
+    internal sealed record IndexRun(string Key, string Description);
+
+    static IndexRun[] IndexingRuns(Commands engine, string[]? approved, string? container = null)
+    {
+        string name = container ?? SetupInstallation.Name + "-rokorag";
+        var labels = engine.Inspect("container", name)?["Config"]?["Labels"];
+        if ((string?)labels?["rokorag.installation"] != SetupInstallation.Name || (string?)labels?["rokorag.service"] != "rokorag")
+            throw new InvalidDataException("Could not verify the indexing API container.");
+        using var script = new StreamReader(typeof(UpgradeCoordinator).Assembly.GetManifestResourceStream("indexing_maintenance.py")!);
+        string result = engine.WslWithInput(JsonSerializer.Serialize(approved), "exec", "-i", name,
+            "/usr/local/bin/rokorag-secret-entrypoint", "/app/.venv/bin/python", "-c", script.ReadToEnd());
+        return JsonSerializer.Deserialize<IndexRun[]>(result) ?? throw new InvalidDataException("No indexing status received.");
+    }
+
+    internal static string[] ReviewRuns(IndexRun[] runs, Func<string, bool>? confirm)
+    {
+        if (runs.Length != 0 && confirm?.Invoke(string.Join("\n", runs.Select(run => run.Description))) != true)
+            throw new OperationCanceledException("Indexing can continue. The upgrade was cancelled.");
+        return runs.Select(run => run.Key).ToArray();
+    }
+
+    static void StopApprovedRuns(Commands engine, string[] approved, Func<string, bool>? confirm, string name)
+    {
+        while (IndexingRuns(engine, approved, name) is { Length: > 0 } remaining)
+            approved = ReviewRuns(remaining, confirm);
+    }
+
+    internal static string[] UnreleasedIndexQueues(string listing) =>
+        JsonNode.Parse(listing)!.AsArray().Where(queue =>
+        {
+            string name = (string)queue!["name"]!;
+            return (name == "rokorag.scans" || name.StartsWith("rokorag.files.", StringComparison.Ordinal)) &&
+                ((long)queue["messages_unacknowledged"]! > 0 || (long)queue["consumers"]! > 0);
+        }).Select(queue => (string)queue!["name"]!).ToArray();
+
+    static void DrainForUpdate(IProgress<string> progress, Commands engine, JsonNode services)
     {
         string owner = SetupInstallation.Name;
-        var engine = new Commands(owner);
-        progress.Report("Closing ingress and waiting for in-flight jobs to finish…");
-        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude", "mcp-direct", "traefik" })
+        progress.Report("Closing access and pausing scans and indexing…");
+        void Stop(string service, int replica = 1)
         {
-            string name = owner + "-" + service;
+            string name = owner + "-" + service + (replica == 1 ? "" : $"-{replica}");
             var container = engine.Inspect("container", name);
-            if (container == null) continue;
+            if (container == null) return;
             var labels = container["Config"]?["Labels"];
             if ((string?)labels?["rokorag.installation"] != owner || (string?)labels?["rokorag.service"] != service)
                 throw new InvalidDataException($"Cannot verify ownership of {name} before maintenance.");
             if ((bool?)container["State"]?["Running"] == true)
-                engine.Wsl("container", "stop", name);
+            {
+                progress.Report($"Stopping {name}…");
+                // Match the normal deployment shutdown grace period for releasing a delivery.
+                try { engine.Wsl("container", "stop", "--time", "15", name); }
+                catch (TimeoutException error) { throw new TimeoutException($"Timed out stopping {name}.", error); }
+                if ((bool?)engine.Inspect("container", name)?["State"]?["Running"] == true)
+                    throw new IOException($"{name} is still running.");
+            }
         }
-        // Unacknowledged deliveries still belong to active consumers. Queued
-        // messages stay in the stopped broker and remain in its persistent volume.
-        while (true)
+        foreach (string service in new[] { "mcp-tunnel-manager", "mcp-claude", "mcp-direct", "traefik", "scan-worker" })
+            Stop(service);
+        int replicas = (int?)services["indexing-worker"]?["deploy"]?["replicas"] ?? 1;
+        for (int i = 1; i <= replicas; i++) Stop("indexing-worker", i);
+        // Closing consumers requeues unfinished deliveries. Ready work remains durable.
+        // Broker disconnect propagation should finish promptly once all worker processes have exited.
+        var deadline = DateTime.UtcNow.AddMinutes(1);
+        string blocking = "";
+        while (DateTime.UtcNow < deadline)
         {
             var result = engine.Wsl("exec", owner + "-rabbitmq", "rabbitmqctl", "-q", "list_queues",
-                "--formatter", "json", "name", "messages_unacknowledged");
-            var queues = JsonNode.Parse(result)!.AsArray();
-            long inFlight = queues.Where(queue => ((string)queue!["name"]!).StartsWith("rokorag.", StringComparison.Ordinal))
-                .Sum(queue => (long)queue!["messages_unacknowledged"]!);
-            if (inFlight == 0 && Installation.ExportIdle(engine, owner, consoleImage)) return;
-            progress.Report(inFlight > 0 ? $"Waiting for {inFlight} in-flight queue deliveries. Last checked at {DateTime.Now:T}."
-                : $"Waiting for backup or delivery to finish. Last checked at {DateTime.Now:T}.");
+                "--formatter", "json", "name", "messages_unacknowledged", "consumers");
+            blocking = string.Join(", ", UnreleasedIndexQueues(result));
+            if (blocking.Length == 0)
+            {
+                Installation.CheckExportIdle(engine, owner, (string)services["console"]!["image"]!);
+                return;
+            }
+            progress.Report($"Waiting for consumers to release {blocking}…");
             Thread.Sleep(TimeSpan.FromSeconds(2));
         }
+        throw new TimeoutException($"RabbitMQ still reports active consumers or deliveries on {blocking}. Check queue consumers in Indexing.");
     }
 
     internal static void WaitFor(string expected, IProgress<string>? progress = null)

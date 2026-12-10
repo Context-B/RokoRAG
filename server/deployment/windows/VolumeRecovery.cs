@@ -13,13 +13,30 @@ internal sealed partial class Installation
     internal void WithRecoverySession(Action<Commands, string> action)
     {
         string image = (string)Plan()["services"]!["postgres"]!["image"]!;
+        WithColdSession((_, commands) => action(commands, image));
+    }
+
+    // A stopped installation can still have durable running jobs. Inspect its
+    // installed schema with only PostgreSQL and a private maintenance process.
+    internal void WithStoppedIndexingApi(Action<string> review)
+    {
+        var prepared = JsonNode.Parse(Helper("prepare"))!.AsObject();
+        WithColdSession((session, commands) =>
+        {
+            var runtime = new Runtime(profile, session, commands, prepared, State, Helper);
+            runtime.WithIndexingReview(review);
+        });
+    }
+
+    void WithColdSession(Action<Session, Commands> action)
+    {
         var settings = new SessionSettings(profile.Name, Path.Combine(profile.Storage, profile.Name))
         { MemorySizeInMB = profile.Memory, HostLoopback = "host.wslc.internal" };
         if (profile.Cpus is uint count) settings.CpuCount = count;
         using var session = new Session(settings);
         session.Start();
         var commands = new Commands(profile.Name);
-        try { action(commands, image); }
+        try { action(session, commands); }
         finally { commands.Wsl("system", "session", "terminate"); }
     }
 

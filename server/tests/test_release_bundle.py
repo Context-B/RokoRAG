@@ -922,6 +922,34 @@ class ReleaseBundleTests(unittest.TestCase):
                 expected = self.manifest()['images']['fastembed']['gpu' if gpu else 'cpu']['reference']
                 self.assertEqual(selected['fastembed'], expected)
 
+    def test_installer_selects_only_requested_docling_audio_and_embedding_variants(self):
+        """GIVEN a release with both device variants and optional audio,
+        WHEN Setup resolves the services for each independent device and audio choice,
+        THEN the pull plan contains exactly the matching parser and embedding digests
+        and includes the matching audio digest only if requested.
+        """
+        from tests.test_swarm_deploy import configuration
+
+        images = self.manifest()['images']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            for docling, embedding, audio in itertools.product(('cpu', 'gpu'), ('cpu', 'gpu'), (False, True)):
+                with self.subTest(docling=docling, embedding=embedding, audio=audio):
+                    config = configuration()
+                    device = 'GPU-12345678-1234-1234-1234-123456789012'
+                    config['settings'].update(DOCLING_GPU_UUID=device if docling == 'gpu' else '',
+                                              FASTEMBED_GPU_UUID=device if embedding == 'gpu' else '',
+                                              DOCLING_AUDIO_ENABLED=str(audio).lower())
+                    stack, _, _ = operations.render(config)
+                    selected = artifacts.select_images(root, config, stack)
+                    expected = {'docling': images['docling'][docling]['reference'],
+                                'fastembed': images['fastembed'][embedding]['reference']}
+                    if audio:
+                        expected['docling-audio'] = images['docling-audio'][docling]['reference']
+                    self.assertEqual({k: v for k, v in selected.items() if k in
+                                      ('docling', 'docling-audio', 'fastembed')}, expected)
+
     def test_release_commands_do_not_depend_on_ide_launcher(self):
         """
         GIVEN the release bundle fixtures used by this case.

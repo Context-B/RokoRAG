@@ -36,7 +36,11 @@ def read_state():
         row = conn.execute('SELECT step, revision, choices FROM indexing.first_index_setup').fetchone()
         step, revision, choices = row
         if step in ('index', 'progress'):
-            job = conn.execute('SELECT status, indexed_count FROM indexing.bulk_index_jobs WHERE id=%s AND folder_id=%s AND mode=%s',
+            job = conn.execute("""SELECT CASE
+                                 WHEN status IN ('queued','preparing','running') AND provider_paused THEN 'paused'
+                                 WHEN status IN ('queued','preparing','running') AND retry_after_at > now() THEN 'backoff'
+                                 ELSE status END, indexed_count FROM indexing.bulk_index_jobs
+                                 WHERE id=%s AND folder_id=%s AND mode=%s""",
                                (choices['job'], choices['folder'], 'force')).fetchone()
             if job:
                 target = 'complete' if job[0] == 'completed' else 'progress'
@@ -45,8 +49,10 @@ def read_state():
                     result = conn.execute("UPDATE indexing.first_index_setup SET step=%s, choices=%s, revision=revision+1 WHERE revision=%s",
                                           (target, Jsonb(choices), revision))
                     if result.rowcount:
-                        return target, revision + 1, {**choices, 'just_completed': target == 'complete'}
+                        return target, revision + 1, {**choices, 'job_status': job[0], 'just_completed': target == 'complete'}
                     return conn.execute('SELECT step, revision, choices FROM indexing.first_index_setup').fetchone()
+                if target == 'progress':
+                    return step, revision, {**choices, 'job_status': job[0], 'indexed': job[1]}
         if step in ('location', 'folder', 'schedule', 'index') and pipeline_signature(conn) != choices['verified']:
             conn.execute("UPDATE indexing.first_index_setup SET step='review', revision=revision+1 WHERE revision=%s", (revision,))
             return conn.execute('SELECT step, revision, choices FROM indexing.first_index_setup').fetchone()

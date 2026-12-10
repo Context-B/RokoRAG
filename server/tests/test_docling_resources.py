@@ -188,6 +188,11 @@ class ResourceSelectionTests(unittest.TestCase):
                             'fastembed-gpu-service' if embedding else 'fastembed-service')
                         if audio:
                             self.assertEqual(builds['docling-audio']['args']['DOCLING_BASE_IMAGE'], GPU if gpu else CPU)
+                        plan = resolve(ops.ROOT, None, config, stack)
+                        pulls = {service: image['reference'] for image in plan['images'] for service in image['services']}
+                        self.assertEqual(pulls['docling'], GPU if gpu else CPU)
+                        self.assertEqual('docling-audio' in pulls, audio)
+                        self.assertEqual('whisper-tiny' in {model['id'] for model in plan['models']}, audio)
                         worker = stack['services']['docling-model-worker']
                         self.assertNotIn('ROKORAG_NATIVE_ROLE_FILE', worker['environment'])
                         self.assertFalse(any(m['target'] == '/var/run/docker.sock' for m in worker['volumes']))

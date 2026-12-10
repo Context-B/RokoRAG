@@ -85,7 +85,7 @@ def test_model_branch_prepares_a_reviewable_selection(cloud):
 
 
 @pytest.mark.parametrize('step', ['embedding', 'provider', 'model', 'docling', 'review',
-                                  'location', 'folder', 'schedule', 'index', 'progress'])
+                                  'location', 'folder', 'schedule', 'index'])
 def test_navigation_uses_primary_action_for_implicit_submit(step):
     """GIVEN a wizard page WHEN navigating its actions THEN tab order follows layout and Enter submits the primary answer."""
     choices = {'route': 'cloud_bifrost', 'enrichments': {}}
@@ -95,7 +95,7 @@ def test_navigation_uses_primary_action_for_implicit_submit(step):
     assert navigation.count('type="submit"') == 1
     primary = navigation.index('type="submit"')
     assert navigation.index('ml-auto') < primary
-    if step in ('embedding', 'progress'):
+    if step == 'embedding':
         assert '>Back</button>' not in navigation
     else:
         assert navigation.index('>Back</button>') < navigation.index('ml-auto')
@@ -146,7 +146,7 @@ def test_location_and_folder_require_native_verification():
 
 @pytest.mark.parametrize('scheduled', [False, True])
 def test_full_index_retries_use_reserved_job(scheduled):
-    """GIVEN a saved or skipped schedule WHEN start is retried THEN one reservation survives until a terminal failure."""
+    """GIVEN a saved schedule choice WHEN start or an old retry action is replayed THEN the original job ID survives."""
     api = Mock()
     choices = {'folder':str(uuid4())}
     api.sync_schedule.return_value = {'enabled':True}
@@ -157,8 +157,8 @@ def test_full_index_retries_use_reserved_job(scheduled):
         assert wizard._storage('index', choices, {}, api) == 'progress'
         assert choices['job'] == reservation
     api.get_job.return_value.status = 'failed'
-    assert wizard._storage('progress', choices, {}, api) == 'index'
-    assert choices['job'] != reservation
+    assert wizard._storage('progress', choices, {}, api) == 'progress'
+    assert choices['job'] == reservation
 
 
 def test_role_separation_and_direct_urls():
@@ -184,7 +184,8 @@ def onboarding_database():
                      'CREATE TABLE crawl.folders(id uuid); CREATE TABLE ai.embedding_profiles(is_active bool,is_default bool,bifrost_model_id text); '
                      'CREATE TABLE admin.settings(setting_key text PRIMARY KEY, setting_value text, updated_at timestamptz); CREATE TABLE ai.model_deployments(id uuid,revision int); '
                      'CREATE TABLE indexing.sync_schedules(folder_id uuid, updated_at timestamptz); '
-                     'CREATE TABLE indexing.bulk_index_jobs(id uuid, folder_id uuid, mode text, status text, indexed_count int)')
+                     'CREATE TABLE indexing.bulk_index_jobs(id uuid, folder_id uuid, mode text, status text, indexed_count int, '
+                     'provider_paused bool DEFAULT false, retry_after_at timestamptz)')
         migration = Path('deployment/sql/migrations/indexing/040_first_index_setup.sql').read_text().split('-- migrate:down')[0]
         conn.execute(migration)
     return url
@@ -284,16 +285,18 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
     def visit(step, **fields):
         """Start a new browser session and submit the revision displayed by the persisted wizard step."""
         client = TestClient(main.app, follow_redirects=False)
-        assert client.get('/').headers['location'] == wizard.URL
+        assert 'Continue setup' in client.get('/').text
         response = client.get(wizard.URL)
         assert response.status_code == 200 and wizard.TITLES[step] in response.text
+        assert 'href="/" class="inline-block rounded border px-3 py-2">Exit the wizard' in response.text
         assert state.read_state()[0] == step
         response = client.post(wizard.URL, data={'revision':state.read_state()[1], **fields},
                                headers={'HX-Request':'true', 'X-CSRF-Token':'test'})
-        assert response.headers.get('HX-Redirect') == wizard.URL, response.text
+        assert response.headers.get('HX-Redirect') == ('/' if step == 'index' else wizard.URL), response.text
 
     api.start_first_index.side_effect = start_job
     with patch.object(main, 'oidc_auth_service') as auth, patch.object(main, 'identity_bootstrap_service') as identity, \
+         patch.object(main, 'setup_checklist_service'), patch.object(main, 'NavigationService'), \
          patch.object(wizard.IndexingService, 'from_environment', return_value=api), \
          patch.object(wizard.FastEmbedModelService, 'from_environment') as local, \
          patch.object(wizard, 'ModelSourceStore') as store, patch.object(wizard, '_models') as models, \
@@ -390,6 +393,8 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
             visit('schedule', action='skip')
         visit('index')
         assert state.read_state()[0] == 'progress'
+        assert client.get(wizard.URL).headers['location'] == '/'
+        assert 'View indexing' in client.get('/').text
         with psycopg.connect(fresh_install) as conn:
             assert conn.execute('SELECT count(*) FROM indexing.bulk_index_jobs').fetchone() == (1,)
             conn.execute("UPDATE indexing.bulk_index_jobs SET status='completed'")

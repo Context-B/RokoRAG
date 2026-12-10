@@ -1,3 +1,9 @@
+"""Adapters used by the file runner to normalize, parse and embed one file.
+
+The runner calls _normalize_file_change, _iter_parsed_chunks and
+_embed_local_batch. These stages read file and database state and call the
+configured parsing and embedding services.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -186,6 +192,11 @@ def _iter_parsed_chunks(request, heartbeat):
             raise UnsupportedFileFormatError(f'No selected parser supports the format of {file_path}.')
         raise RuntimeError(f"Unable to parse {file_path}: {parsed.error if parsed else 'no parser result'}")
 
+# Local CPU inference on large batches can take minutes. Use the same window
+# for a single request and for waiting to acquire an inference slot.
+LOCAL_EMBED_TIMEOUT_SECONDS = 600
+
+
 class EmbeddingCapacityBusy(RuntimeError):
     """FastEmbed is healthy but all of its bounded execution slots are occupied."""
 
@@ -197,6 +208,11 @@ def _embed_local_batch(
     context: dict[str, Any],
     *, preparation_id: str | None = None,
 ) -> list[float]:
+    """Send a batch of texts and trace metadata to local inference and return its vectors.
+
+    A capacity refusal is retryable without changing the input. The caller
+    handles oversized input and verifies the returned vector dimensions.
+    """
     body = json.dumps(
         {
             "model_name": model_name,
@@ -213,7 +229,7 @@ def _embed_local_batch(
         method="POST",
     )
     try:
-        with urlopen(request, timeout=600) as response:
+        with urlopen(request, timeout=LOCAL_EMBED_TIMEOUT_SECONDS) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
         if error.code == 503 and error.headers.get("X-ROKORAG-Embedding-Busy") == "1":

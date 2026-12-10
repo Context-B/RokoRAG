@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using RokoRAG.Deploy;
 using RokoRAG.Setup;
 
@@ -19,37 +21,78 @@ internal static class SettingsAcceptance
                 ["revision"] = Guid.NewGuid().ToString("N"), ["version"] = 1 }
         };
         var upgrade = DeploymentProfile.Parse(document.ToJsonString()).Document;
-        upgrade["settings"]!["DOCLING_AUDIO_ENABLED"] = "false";
-        DeploymentProfile.EnableUpdateServices(upgrade);
+        foreach (string? audio in new string?[] { null, "false", "true" })
         foreach (string device in new[] { "", "GPU-" + Guid.NewGuid() })
         {
+            if (audio != null) upgrade["settings"]!["DOCLING_AUDIO_ENABLED"] = audio;
             upgrade["settings"]!["DOCLING_GPU_UUID"] = device;
+            DeploymentProfile.EnableUpdateServices(upgrade);
             var parsed = DeploymentProfile.Parse(upgrade.ToJsonString());
-            if ((string?)parsed.Document["settings"]!["DOCLING_AUDIO_ENABLED"] != "true" ||
+            if (SetupInstallation.Resources.FromProfile(parsed).InstallAudio != (audio == "true") ||
                 parsed.GpuFor("docling-audio") != device)
-                throw new Exception("Upgrade did not provision audio on the selected Docling device.");
+                throw new Exception("Upgrade changed the saved audio installation or device choice.");
         }
         string original = document.ToJsonString();
+        uint editedMemory = 0;
         Exception? uiFailure = null;
         var thread = new Thread(() =>
         {
             try
             {
                 var window = new SetupWindow(false);
-                window.ShowSettingsEditor(new SetupRelease("test", "1.0", "test"), original);
+                WindowsHost Host(int gib) => new(4, (ulong)gib << 30, 0);
+                var host = Host(16);
+                if (host.DefaultMemoryMiB != 8192 || host.MaximumMemoryMiB != 12288 ||
+                    Host(15).MaximumMemoryMiB != 7680 || Host(17).MaximumMemoryMiB != 12288 ||
+                    Host(32).MaximumMemoryMiB != 23 * 1024)
+                    throw new Exception("The advanced memory limit or default changed outside the intended range.");
+                window.ShowSettingsEditor(new SetupRelease("test", "1.0", "test"), original, host);
                 var controls = ((StackPanel)window.Fields.Children[0]).Children;
-                var inputs = controls.OfType<TextBox>().ToArray();
+                var inputs = controls.OfType<Label>().Select(label => label.Target).OfType<TextBox>().ToArray();
                 var choices = controls.OfType<ComboBox>().ToArray();
                 if (window.Heading.Text != "Change RokoRAG settings" || inputs[0].Text != DeploymentProfile.MinimumMonitoringMemory.ToString() ||
                     inputs[1].Text != "2" || window.Next.IsEnabled || !window.Description.Text.Contains(directory))
                     throw new Exception("The editor did not open with the saved resources.");
-                inputs[0].Text = "";
+                var memory = inputs[0];
+                uint limit = host.MaximumMemoryMiB;
+                memory.Text = "12289";
+                if (window.Next.IsEnabled) throw new Exception("Save accepted more than 12 GiB on a 16 GiB host.");
+                memory.Text = limit.ToString();
+                memory.Select(0, 0);
+                var insert = new TextCompositionEventArgs(Keyboard.PrimaryDevice,
+                    new TextComposition(InputManager.Current, memory, "7")) { RoutedEvent = TextCompositionManager.PreviewTextInputEvent };
+                memory.RaiseEvent(insert);
+                if (memory.MaxLength != limit.ToString().Length + 1 || insert.Handled)
+                    throw new Exception("A full memory value blocked insertion of the spare digit.");
+                memory.SelectedText = "7";
+                if (window.Next.IsEnabled) throw new Exception("An out-of-range intermediate memory value enabled Save.");
+                memory.SelectAll();
+                memory.SelectedText = "";
                 if (window.Next.IsEnabled) throw new Exception("Invalid memory enabled Save.");
+                string replacement = "12288";
+                var paste = new DataObjectPastingEventArgs(new DataObject(DataFormats.UnicodeText, replacement), false, DataFormats.UnicodeText);
+                memory.RaiseEvent(paste);
+                if (paste.CommandCancelled) throw new Exception("A valid memory paste was rejected.");
+                memory.SelectedText = replacement;
+                editedMemory = uint.Parse(memory.Text);
+                if (editedMemory != DeploymentProfile.MinimumMonitoringMemory && !window.Next.IsEnabled)
+                    throw new Exception("A valid replacement memory value did not enable Save.");
                 inputs[0].Text = DeploymentProfile.MinimumMonitoringMemory.ToString();
                 inputs[1].Text = "";
                 if (!window.Next.IsEnabled) throw new Exception("Selecting WSL default did not enable Save.");
+                if (Environment.ProcessorCount >= 3)
+                {
+                    inputs[1].SelectedText = "3";
+                    if (inputs[1].Text != "3" || !window.Next.IsEnabled)
+                        throw new Exception("The processor field rejected a replacement count after clearing.");
+                }
                 inputs[1].Text = "2";
                 if (window.Next.IsEnabled) throw new Exception("Reverting the edit kept Save enabled.");
+                var audio = controls.OfType<CheckBox>().Single();
+                audio.IsChecked = true;
+                if (!window.Next.IsEnabled) throw new Exception("Adding audio did not enable Save.");
+                audio.IsChecked = false;
+                if (window.Next.IsEnabled) throw new Exception("Reverting audio kept Save enabled.");
                 choices[0].SelectedItem = 8;
                 if (!window.Next.IsEnabled) throw new Exception("A pipeline edit did not enable Save.");
                 choices[0].SelectedItem = 4;
@@ -74,10 +117,11 @@ internal static class SettingsAcceptance
             if (fail) { fail = false; throw new InvalidOperationException("Fixture failed readiness."); }
         });
         var saved = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(path));
-        (saved with { Cpus = null }).Apply(document);
+        (saved with { Memory = editedMemory, Cpus = null, InstallAudio = true }).Apply(document);
         change.Prepare(original);
         change.Apply(document, null);
-        if (DeploymentProfile.Read(path).Cpus != null || File.Exists(journal) || starts != 1)
+        var reopened = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(path));
+        if (reopened.Memory != editedMemory || reopened.Cpus != null || !reopened.InstallAudio || File.Exists(journal) || starts != 1)
             throw new Exception("Saved settings did not survive reopening.");
         try { change.Prepare(original); throw new Exception("Stale settings were accepted."); }
         catch (InvalidOperationException error) when (error.Message.Contains("Reload settings")) { }

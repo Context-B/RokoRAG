@@ -86,7 +86,7 @@ internal static class SetupInstallation
     }
 
     internal sealed record Resources(uint Memory, uint? Cpus, string DoclingGpu, string FastEmbedGpu,
-        int Pipelines = 4, int Parsing = 2, int Embedding = 2)
+        int Pipelines = 4, int Parsing = 2, int Embedding = 2, bool InstallAudio = false)
     {
         internal static Resources FromProfile(DeploymentProfile profile)
         {
@@ -94,11 +94,13 @@ internal static class SetupInstallation
             // Preserve the renderer defaults for fields omitted by older profiles.
             int Count(string key, int fallback) => settings[key] is { } value ? int.Parse((string)value!) : fallback;
             return new(profile.Memory, profile.Cpus, profile.GpuFor("docling") ?? "", profile.GpuFor("fastembed") ?? "",
-                Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1));
+                Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1),
+                (string?)settings["DOCLING_AUDIO_ENABLED"] == "true");
         }
 
         internal void ApplySettings(JsonObject settings)
         {
+            settings["DOCLING_AUDIO_ENABLED"] = InstallAudio ? "true" : "false";
             settings["DOCLING_GPU_UUID"] = DoclingGpu;
             settings["FASTEMBED_GPU_UUID"] = FastEmbedGpu;
             settings["PIPELINE_QUEUE_COUNT"] = Pipelines.ToString();

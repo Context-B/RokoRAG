@@ -8,6 +8,7 @@ from dataclasses import replace
 from contextlib import ExitStack
 import json
 import os
+import runpy
 from pathlib import Path
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -893,6 +894,57 @@ class RunnerPostgresTests(unittest.TestCase):
         self.assertEqual(budget.failures, 0)
         self.assertEqual(self.embed.call_count, 3)
 
+    def test_continuous_capacity_contention_pauses_and_can_resume(self):
+        """GIVEN delivery loss during saturation WHEN the replay also cannot obtain a slot THEN Indexing explains the pause and Resume finishes the same file."""
+        jobs = runner.BulkIndexJobService(self.url)
+        identifier, scan = uuid4(), uuid4()
+        with psycopg.connect(self.url) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,scan_id,mode,status,roots,glob_patterns,upsert_count) "
+                         "VALUES (%s,%s,'force','running','[]','[]',1)", (identifier, scan))
+        self.event.update(bulk_job_id=str(identifier), bulk_run_number=1, bulk_scan_id=str(scan))
+        self.embed.side_effect = runner.EmbeddingCapacityBusy('busy')
+        with patch.object(self.stop, 'wait', return_value=True), self.assertRaises(runner.DeliveryLost):
+            runner.run_file(self.event, self.stop)
+        self.assertIsNone(jobs.get_message_result(self.event))
+        self.embed.side_effect = [runner.EmbeddingCapacityBusy('busy')] * 2 + [[[.1, .2, .3]]] * 2
+        observed = []
+
+        def resume_when_paused(seconds):
+            """Simulate the administrator observing a durable pause and choosing Resume."""
+            job = jobs.get(identifier)
+            if job.status == 'paused':
+                observed.append(job.error)
+                jobs.resume_provider(identifier)
+            return False
+
+        with patch.object(runner, 'monotonic', side_effect=[0, runner.LOCAL_EMBED_TIMEOUT_SECONDS]), \
+             patch.object(self.stop, 'wait', side_effect=resume_when_paused):
+            self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'indexed')
+        self.assertEqual(len(observed), 1)
+        self.assertIn('FastEmbed', observed[0])
+        self.assertEqual((jobs.get(identifier).run_number, jobs.get(identifier).indexed), (1, 1))
+
+    def test_upgrade_only_stops_reviewed_run_numbers(self):
+        """GIVEN a reviewed run WHEN it is resumed during confirmation THEN stale consent changes nothing and fresh consent fences redelivery."""
+        maintenance = runpy.run_path('deployment/windows-installer/indexing_maintenance.py')['main']
+        jobs = runner.BulkIndexJobService(self.url)
+        identifier = uuid4()
+        with psycopg.connect(self.url) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,mode,status,roots,glob_patterns) "
+                         "VALUES (%s,'force','running','[]','[]')", (identifier,))
+        with patch.dict(maintenance.__globals__, settings=replace(runner.settings, database_url=self.url)):
+            reviewed = [run['Key'] for run in maintenance(None)]
+            self.assertIn(f'{identifier}/1', reviewed)
+            jobs.cancel(identifier)
+            jobs.resume(identifier)
+            outstanding = maintenance(reviewed)
+            self.assertIn(f'{identifier}/2', [run['Key'] for run in outstanding])
+            self.assertEqual(jobs.get(identifier).status, 'queued')
+            self.assertEqual(maintenance([run['Key'] for run in outstanding]), [])
+        self.event.update(bulk_job_id=str(identifier), bulk_run_number=2)
+        self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'cancelled')
+        self.assertEqual(jobs.get(identifier).status, 'cancelled')
+
 
 @unittest.skipUnless(os.environ.get('RABBITMQ_TEST_URL'), 'isolated RabbitMQ vhost required')
 class BrokerTests(unittest.IsolatedAsyncioTestCase):
@@ -948,6 +1000,35 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         """
         with self.assertRaises(aio_pika.exceptions.DeliveryError):
             await self.publisher.publish('missing-' + str(uuid4()), {'message_id': str(uuid4())})
+
+    async def test_stopping_four_busy_consumers_preserves_the_backlog(self):
+        """GIVEN four busy shards WHEN maintenance closes the workers THEN every delivery returns and all queued IDs survive."""
+        expected = {}
+        workers = []
+        for shard in range(4):
+            name = f'rokorag.files.{shard}'
+            channel = await self.connection.channel()
+            workers.append(channel)
+            await channel.set_qos(prefetch_count=1)
+            queue = await channel.get_queue(name)
+            await queue.purge()
+            received = asyncio.Queue()
+            await queue.consume(received.put)
+            expected[name] = {str(uuid4()) for _ in range(3)}
+            for identifier in expected[name]:
+                await self.publisher.publish(name, {'message_id': identifier})
+            await asyncio.wait_for(received.get(), 5)
+        await asyncio.gather(*(worker.close() for worker in workers))
+        for name, identifiers in expected.items():
+            queue = await self.channel.declare_queue(name, passive=True)
+            self.assertEqual(queue.declaration_result.consumer_count, 0)
+            restored = set()
+            async with queue.iterator() as deliveries:
+                for _ in identifiers:
+                    message = await asyncio.wait_for(anext(deliveries), 5)
+                    restored.add(message.message_id)
+                    await message.ack()
+            self.assertEqual(restored, identifiers)
 
     async def test_single_active_consumer_fails_over_without_advancing_task(self):
         """
