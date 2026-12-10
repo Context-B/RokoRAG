@@ -83,19 +83,28 @@ internal sealed class Bootstrapper : BootstrapperApplication
             engine.Quit(reopened ? 0 : 1602);
             return;
         }
-        // The deployment can start from the Start menu after a reboot. Keep
-        // the media location per version so another bundle cannot redirect it.
-        if (!Related && engine.ContainsVariable("WixBundleOriginalSource"))
+        if (!Related && action == LaunchAction.Install && MaintenanceStop.ActiveRelease() is { } active)
         {
-            var source = engine.GetVariableString("WixBundleOriginalSource");
-            var version = engine.GetVariableVersion("WixBundleVersion");
-            var folder = Path.GetDirectoryName(source);
-            if (folder != null && File.Exists(source))
+            var manifest = Path.Combine(MaintenanceStop.Root, "releases", active.Id, "payload", "release-manifest.json");
+            var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(manifest));
+            if (!data.TryGetValue("imageDelivery", out var delivery) || !Equals(delivery, "registry-v1"))
             {
-                using var media = Registry.CurrentUser.CreateSubKey(@"Software\Context B\RokoRAG\ImageMedia");
-                if (media.GetValue(version) == null || File.Exists(Path.Combine(folder, $"RokoRAG-images-{version}.tar")))
-                    media.SetValue(version, folder);
+                const string message = "This installer requires a fresh installation. Uninstall the earlier RokoRAG release before continuing.";
+                engine.Log(LogLevel.Error, message);
+                if (Interactive) MessageBox.Show(message, "RokoRAG Setup");
+                engine.Quit(1603);
+                return;
             }
+        }
+        // The installed wizard and a resumed install may start outside the shell
+        // that launched Burn. Pass only source locations to this installer version.
+        if (!Related && action == LaunchAction.Install && command.Resume == ResumeType.None)
+        {
+            var version = engine.GetVariableVersion("WixBundleVersion");
+            using var sources = Registry.CurrentUser.CreateSubKey(@"Software\Context B\RokoRAG\ImageSources\" + version);
+            foreach (var variable in new[] { "ROKORAG_IMAGE_REPOSITORY", "ROKORAG_DOCKERHUB_REGISTRY",
+                                             "ROKORAG_GHCR_REGISTRY", "ROKORAG_QUAY_REGISTRY" })
+                sources.SetValue(variable, Environment.GetEnvironmentVariable(variable) ?? "");
         }
         // The installed wizard may stay open while a standalone uninstall asks for
         // confirmation. Its normal window handoff would swallow that request.
@@ -414,13 +423,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
                         ownsStop = true;
                     }
                     window.SetStatus("Stopping RokoRAG…", working: true);
-                    try { await Task.Run(() => MaintenanceStop.Stop(explicitUninstall)); }
-                    catch (Exception error) when (explicitUninstall && !MaintenanceStop.Running())
-                    {
-                        // A missing or broken WSLC cannot verify sessions. Windows sharing
-                        // violations still identify any disk that is actually in use.
-                        engine.Log(LogLevel.Standard, error.Message);
-                    }
+                    await Task.Run(() => MaintenanceStop.Stop(explicitUninstall));
                 }
 
                 window.SetStatus("Closing RokoRAG Setup and Control…", working: true);
@@ -700,7 +703,11 @@ internal sealed class Bootstrapper : BootstrapperApplication
         using (var media = Registry.CurrentUser.OpenSubKey(product + @"\ImageMedia", true))
             if (media != null)
                 foreach (string name in media.GetValueNames().Where(n => Version.TryParse(n, out _))) media.DeleteValue(name);
-        foreach (string path in new[] { product + @"\Diagnostics", product + @"\ImageMedia", product, @"Software\Context B" })
+        using (var sources = Registry.CurrentUser.OpenSubKey(product + @"\ImageSources", true))
+            if (sources != null)
+                foreach (string version in sources.GetSubKeyNames().Where(v => Version.TryParse(v, out _)))
+                    sources.DeleteSubKey(version, false);
+        foreach (string path in new[] { product + @"\Diagnostics", product + @"\ImageMedia", product + @"\ImageSources", product, @"Software\Context B" })
         {
             using var key = Registry.CurrentUser.OpenSubKey(path);
             if (key != null && key.SubKeyCount == 0 && key.ValueCount == 0) Registry.CurrentUser.DeleteSubKey(path, false);

@@ -11,16 +11,13 @@ see [Install RokoRAG](../install/install.md). To publish one, see
 The coordinating [builder](../../server/build/README.md) builds from one monorepo
 checkout. From the repository root, `.\build.ps1 docker-win` creates a signed
 Windows Native ZIP under `server/build/dist/native` and a Linux server TAR under
-`server/build/dist/docker`, each with a SHA-256 file. By default the TAR bundles
-RokoRAG-built and modified images. Use `-UseRegistry` to push images to the
-configured registry. See [Build a release](../develop/developer-manual.md#build-a-release)
+`server/build/dist/docker`, each with a SHA-256 file. Configure the [registry prerequisites](../develop/image-registries.md) before building. See [Build a release](../develop/developer-manual.md#build-a-release)
 for the other targets.
 
 The Native ZIP contains `setup.ps1`, framework-dependent Native under
 `native/win-x64/`, Windows setup and lifecycle helpers, and pairing scripts. The
 Linux TAR contains `setup.sh`, deployment tooling, runtime Python modules and
-templates, the documentation bundle `docs/rokorag-docs.md`, and optionally bundled
-images. Both include `release-manifest.json` with matching compatibility metadata.
+templates, and the documentation bundle `docs/rokorag-docs.md`. Both include `release-manifest.json` with matching compatibility metadata.
 They exclude build tools, Go source and Dockerfiles. Linux setup installs Python
 3.13 and uv for `deploy.py`. Native needs neither a .NET SDK nor a separately
 installed .NET runtime.
@@ -49,44 +46,11 @@ images reuse artifacts. Secret-file adapter layers are built into their release
 images.
 
 Deployment selects artifacts after resolving the machine's processing settings.
-Release installation, update and repair load bundled images or pull registry
-images; a missing artifact or changed base-image setting never triggers a build.
-`--rebuild` is rejected for release bundles. Source checkouts keep the
-development build path. Do not edit files in an installed release: their
-checksums are verified on later runs. Pairing identities, secrets, runtime trust
-and volumes are deployment state, not release contents.
+Release installation, update and repair select registry manifests by digest.
 
 ## Build
 
-From the repository root, to bundle every runtime image, build with
-`./build.ps1 docker-win -bundleimages`. The Linux TAR then includes all runtime images,
-including upstream services and CPU/GPU variants. Setup verifies the archive and
-the loaded image identities. Retries reuse matching images and skip importing the
-archive again. This supports one Docker node; prerequisites, Python packages and
-optional GPU probe downloads still need network access.
-
-For a smaller archive containing only RokoRAG-built and secret-adapted images, use
-`./build.ps1 docker-win -bundlerrimages` (Python: `--bundle-own-images`). Unmodified
-upstream images keep their pinned references and are pulled during deployment if
-not cached, so the target needs registry access. The two switches are mutually
-exclusive. Configure `build/build.json` and log in to the selected registry first.
-
-RabbitMQ and SigNoz run pinned upstream images with read-only startup scripts
-supplied as Docker configs. The scripts read the existing Docker secrets and run
-the normal upstream startup commands. Updating a script replaces tasks without a
-new image; data volumes and credentials are preserved.
-
-For local development, leave `imageRepositoryPrefix` null and run
-`./build.ps1 docker-win -UseRegistry`. A development registry and Docker certificate trust are
-managed automatically, with no login prompts. Development Linux bundles carry its
-public certificate and endpoint; deployment installs that certificate in the target
-Docker engine before pulling images. The target must be able to reach the build
-machine's advertised registry address.
-
-```powershell
-uv run python build/scripts/build_release.py --version 0.1.0 --plan
-uv run python build/scripts/build_release.py --version 0.1.0 --native-revision COMMIT --publish
-```
+Follow the [developer build instructions](../develop/developer-manual.md#build-a-release). The builder preflights source manifests and writable registry access before compilation. Docker and WSLC consume the same image catalog.
 
 The default PowerShell development build includes current Git-visible
 working-tree files and labels the manifest accordingly. Use `-committed` for

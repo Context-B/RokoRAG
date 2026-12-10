@@ -50,37 +50,11 @@ internal sealed record SetupRelease(string Id, string Version, string Artifact)
         try
         {
             RecoveryFiles.CopyTree(AppContext.BaseDirectory, staging);
-            var payload = Path.Combine(staging, "payload");
-            if (ArchiveFile(payload) is FileInfo media)
-            {
-                var target = Path.Combine(payload, "images", "local-images.tar");
-                if (!File.Exists(target))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    media.CopyTo(target);
-                }
-            }
             VerifyAt(staging);
             Directory.Move(staging, DirectoryPath);
         }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
         return this;
-    }
-
-    internal FileInfo? ArchiveFile(string payload)
-    {
-        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(payload, "release-manifest.json")))!;
-        if (manifest["imageArchive"] == null) return null;
-        if ((string?)manifest["imageArchive"]!["path"] != "images/local-images.tar")
-            throw new InvalidDataException("Invalid Windows image archive path.");
-        var local = new FileInfo(Path.Combine(payload, "images", "local-images.tar"));
-        if (local.Exists) return local;
-        var staged = new FileInfo(Path.Combine(Payload, "images", "local-images.tar"));
-        if (staged.Exists) return staged;
-        var name = $"RokoRAG-images-{Version}.tar";
-        var folder = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Context B\RokoRAG\ImageMedia", Version, null) as string;
-        if (folder != null && File.Exists(Path.Combine(folder, name))) return new FileInfo(Path.Combine(folder, name));
-        throw new FileNotFoundException($"Place {name} beside RokoRAG-Setup.exe and reopen the installer.");
     }
 
     internal void Verify() => VerifyAt(DirectoryPath);

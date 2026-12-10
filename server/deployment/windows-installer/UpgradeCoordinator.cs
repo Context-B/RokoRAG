@@ -40,6 +40,9 @@ internal static partial class UpgradeCoordinator
         var previous = SetupRelease.Active
             ?? throw new InvalidOperationException("This installation was created before coordinated Windows updates were available.");
         var incoming = SetupRelease.Incoming;
+        var installed = JsonNode.Parse(File.ReadAllText(Path.Combine(previous.Payload, "release-manifest.json")));
+        if ((string?)installed?["imageDelivery"] != "registry-v1")
+            throw new InvalidOperationException("This release requires a fresh installation. The existing installation predates registry delivery.");
         CheckUpgradeVersions(previous.Version, incoming.Version);
         return (previous, incoming);
     }
@@ -125,9 +128,8 @@ internal static partial class UpgradeCoordinator
         var (installation, storage) = Storage();
         var incoming = SetupRelease.Incoming;
         string source = Directory.Exists(incoming.DirectoryPath) ? incoming.Payload : SetupInstallation.Source;
-        var media = incoming.ArchiveFile(source);
         var installed = SetupInstallation.Open(CheckRelease().Previous.Payload);
-        long staging = InstallationSpace.StagingRequirement(incoming, media?.Length ?? 0);
+        long staging = InstallationSpace.StagingRequirement(incoming, 0);
         var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
         resources?.Apply(profile.Document);
         DeploymentProfile.EnableUpdateServices(profile.Document);
@@ -141,7 +143,7 @@ internal static partial class UpgradeCoordinator
             DriveBudget[] drives = [];
             new Installation(DeploymentProfile.Read(preview), preview, source, source).CheckUpgradeImages(null, offline,
                 (temporary, growth, pulls) => drives = Budget(installation.State, storage, staging, temporary, growth, pulls, volumeBytes: installed.RecoveryBytes()),
-                estimateOnly: true, media: media?.FullName);
+                estimateOnly: true);
             return drives;
         }
         finally { File.Delete(preview); }

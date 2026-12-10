@@ -11,7 +11,7 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 
 In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**.
 For an older or interrupted installation, open the latest setup bundle and
-choose **Uninstall**, or run `RokoRAG-Setup.exe /uninstall` as the Windows
+choose **Uninstall**, or run `RokoRAG-Setup-<installer-version>.exe /uninstall` as the Windows
 account that installed RokoRAG. The latest bundle supplies the cleanup code.
 
 Confirming removal stops RokoRAG and deletes its active and recovery WSLC disks
@@ -43,7 +43,7 @@ previous release. Check that watched originals and exported backups remain acces
 
 - The default build snapshots the current application and Native working trees,
   including Git-visible uncommitted changes. It runs the coordinated build,
-  archives the locally built images, signs the Native archive for signed builds, and packages
+  publishes the locally built images, signs the Native archive for signed builds, and packages
   the two manifests produced by that invocation. It requires the coordinated
   build dependencies, including Docker and Go.
 - Use PowerShell 7.4 or newer. Install the .NET 10 SDK, uv, and WiX 6.0.2. Add
@@ -63,16 +63,7 @@ the configuration file. From the worktree root, rebuild with:
 .\server\build\build-windows-installer.ps1
 ```
 
-The working-tree build writes two files to `server/build/dist`. Copy
-`RokoRAG-Setup.exe` and the matching `RokoRAG-images-<version>.tar` into
-the same folder on the target PC and launch the EXE. Leave the TAR there
-until Setup finishes. The installer verifies it against the release manifest
-and keeps a copy with the staged release for restarts and recovery.
-
-The TAR contains RokoRAG-built images and upstream images modified by the
-build. Setup pulls unmodified third-party images by digest from their upstream
-registries. The target needs access to those registries. The Docker Hub mirror
-on the build machine is optional.
+Copy the Setup EXE to the target PC. Configure direct access to the image registries before launching Setup. See [developer registry setup and environment variables](../../../docs/develop/image-registries.md) for development workstation and VM instructions. Windows Setup pulls digest-pinned images into its WSLC session.
 
 To repackage a previously qualified release, explicitly pass
 `-UsePreparedRelease` and set `NativeRelease` and `ApplicationRelease` to its
@@ -84,10 +75,10 @@ installer and upgrade code. Those builds produce only the EXE.
 
 The builder verifies the Microsoft .NET installers against release metadata and
 their Authenticode signatures. Burn downloads the verified bytes when needed.
-Open `server/build/dist/RokoRAG-Setup.exe` after a successful build. Each
+Open `server/build/dist/RokoRAG-Setup-<installer-version>.exe` after a successful build. Each
 successful rebuild replaces that file. The script prints the installer version
 and full path. If the installer is running, close it before publishing a new copy.
-Use `-UnsignedForTesting` for the separate `RokoRAG-Setup-unsigned-test.exe`.
+Use `-UnsignedForTesting` for the separate `RokoRAG-Setup-<installer-version>-unsigned-test.exe`.
 
 Release automation can pass the build inputs explicitly and choose an output
 folder with `-OutputDirectory`.
@@ -149,7 +140,7 @@ the packages, review recovery space and downtime. Choose **Back** to
 return to the version summary or **Install update** to begin. If the PC
 restarts during the update, reopen Setup and choose **Resume update**. The review
 shows peak additional space on each drive for release staging, missing images,
-the temporary import archive, and recovery of the installed data. Before migration,
+and recovery of the installed data. Before migration,
 Setup stops writers and archives the encrypted PostgreSQL volume and the other
 installation-owned persistent volumes under the private Setup recovery directory.
 It also saves the deployment profile and state. Rollback restores those archives

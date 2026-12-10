@@ -5,6 +5,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.Principal;
 using System.Threading;
+using System.Text.RegularExpressions;
 
 namespace RokoRAG.Setup;
 
@@ -85,28 +86,74 @@ internal static class MaintenanceStop
 
     internal static void Stop(bool uninstall)
     {
+        var wslc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
+        if (uninstall && File.Exists(wslc))
+        {
+            Match session;
+            try { session = FindSession(wslc); }
+            catch (Exception error) when (!Running() && (error is IOException || error is System.ComponentModel.Win32Exception))
+            {
+                // Support removal with a broken WSLC installation. The purge still checks disk sharing violations.
+                return;
+            }
+            if (session.Success)
+            {
+                // Keep a handle to the verified creator before termination; the PID can be reused afterwards.
+                using var host = OpenReleaseHost(int.Parse(session.Groups["pid"].Value));
+                using var terminate = Process.Start(new ProcessStartInfo(wslc, "--session rokorag system session terminate")
+                { UseShellExecute = false, CreateNoWindow = true })!;
+                // The VM may need time to detach its storage even without individual container stops.
+                if (!terminate.WaitForExit(60000) || FindSession(wslc).Success)
+                    throw new IOException("The RokoRAG WSLC session did not terminate. Its disks cannot be removed.");
+                if (host != null && !host.HasExited)
+                {
+                    try { host.Kill(); }
+                    catch (InvalidOperationException) when (host.HasExited) { }
+                    if (!host.WaitForExit(10000)) throw new IOException("The RokoRAG runtime host did not exit.");
+                }
+            }
+        }
         if (EventWaitHandle.TryOpenExisting(EventName, out var handle))
             using (handle) handle.Set();
-        // PostgreSQL may need several minutes to drain and release its VHDX.
+        // A normal stop drains PostgreSQL. Uninstall only waits for a remaining launcher to exit.
         var timeout = Stopwatch.StartNew();
-        while (Running() && timeout.Elapsed < TimeSpan.FromMinutes(5)) Thread.Sleep(250);
+        var limit = uninstall ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(5);
+        while (Running() && timeout.Elapsed < limit) Thread.Sleep(250);
         if (Running()) throw new TimeoutException("RokoRAG is still stopping. Retry setup after it stops.");
 
-        var wslc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
         if (uninstall && !File.Exists(wslc)) return;
+        if (FindSession(wslc).Success)
+            throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
+    }
+
+    static Match FindSession(string wslc)
+    {
         using var sessions = Process.Start(new ProcessStartInfo(wslc, "system session list")
         { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;
         var output = sessions.StandardOutput.ReadToEndAsync();
         if (!sessions.WaitForExit(15000) || sessions.ExitCode != 0)
             throw new IOException("Setup could not verify that the RokoRAG WSL session stopped.");
-        if (System.Text.RegularExpressions.Regex.IsMatch(output.GetAwaiter().GetResult(), @"(?m)^[ \t]*\d+[ \t]+\d+[ \t]+rokorag[ \t\r]*$"))
+        return Regex.Match(output.GetAwaiter().GetResult(), @"(?m)^[ \t]*\d+[ \t]+(?<pid>\d+)[ \t]+rokorag[ \t\r]*$");
+    }
+
+    static Process? OpenReleaseHost(int pid)
+    {
+        Process process;
+        try { process = Process.GetProcessById(pid); }
+        catch (ArgumentException) { return null; }
+        try
         {
-            if (!uninstall) throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
-            using var stop = Process.Start(new ProcessStartInfo(wslc, "--session rokorag system session terminate")
-                { UseShellExecute = false, CreateNoWindow = true })!;
-            if (!stop.WaitForExit(15000) || stop.ExitCode != 0)
-                throw new IOException("Could not terminate the RokoRAG WSLC session.");
+            _ = process.Handle;
+            string releases = Path.Combine(Root, "releases") + Path.DirectorySeparatorChar;
+            string path = process.MainModule?.FileName ?? "";
+            if (path.StartsWith(releases, StringComparison.OrdinalIgnoreCase) &&
+                Regex.IsMatch(path.Substring(releases.Length), @"\A[A-Fa-f0-9]{64}-[0-9.]+\\RokoRAG\.Setup\.exe\z", RegexOptions.IgnoreCase))
+                return process;
         }
+        catch (InvalidOperationException) when (process.HasExited) { }
+        catch { process.Dispose(); throw; }
+        process.Dispose();
+        return null;
     }
 
     // Restore through the staged launcher's normal start path, including its

@@ -63,7 +63,8 @@ def test_missing_signer_explains_development_retry(target, build_tree):
     directory = build_tree / "server/build/dist" / ("native" if target == "native" else "wslc")
     directory.mkdir(parents=True)
     names = (["rokorag-native-old-win-x64-signed.zip", "rokorag-native-old-win-x64-signed.zip.sha256"]
-             if target == "native" else ["RokoRAG-Setup.exe", "RokoRAG-images-1.2.3.tar"])
+             if target == "native" else ["RokoRAG-Setup.exe", "RokoRAG-Setup-0.2.81.exe",
+                                         "RokoRAG-Setup-0.2.80-unsigned-test.exe", "RokoRAG-images-1.2.3.tar"])
     for name in [*names, "keep.txt"]:
         (directory / name).touch()
     # This example is tracked; prerequisite diagnostics should also work in a clean checkout.
@@ -84,7 +85,7 @@ def test_docker_policy_cannot_silently_change_wslc():
     """GIVEN a WSLC-only target WHEN a Docker policy is requested THEN reject it even in preview."""
     result = invoke("wslc-win", "-bundleImages", "-Plan")
     assert result.returncode != 0
-    assert "Docker TAR" in result.stderr
+    assert "bundleImages" in result.stderr
 
 
 def test_docker_rebuild_retires_old_archive_before_packaging(build_tree):
@@ -217,11 +218,11 @@ def test_preview_does_not_reserve_installer_version(tmp_path):
     config = tmp_path / "installer.json"
     config.write_text(json.dumps(settings))
     for _ in range(2):
-        result = invoke("all", "-bundleImages", "-Plan", "-InstallerConfig", str(config), env=env)
+        result = invoke("all", "-Plan", "-InstallerConfig", str(config), env=env)
         assert result.returncode == 0, result.stderr
-        assert "RokoRAG-images-250.250.1.tar" in result.stdout
-        assert "Bundle all runtime images" in result.stdout
-        assert "No WSLC registry pushes" in result.stdout
+        assert "RokoRAG-images-" not in result.stdout
+        assert "Image publication target" in result.stdout
+        assert "registry-backed installer" in result.stdout
     assert not (tmp_path / "reservations").exists()
 
 

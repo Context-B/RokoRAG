@@ -1,7 +1,7 @@
 #requires -version 5.1
 [CmdletBinding()]
 param([string]$config)
-# The same lifecycle is used by the build; no separate setup or credential prompts.
+# Explicit standalone registry startup for local development.
 $ErrorActionPreference = 'Stop'
 $server = Split-Path $PSScriptRoot -Parent
 $arguments = @('run', '--no-sync', '--project', $server, 'python', (Join-Path $PSScriptRoot 'scripts/build_release.py'), '--registry-only')

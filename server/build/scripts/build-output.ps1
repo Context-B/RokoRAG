@@ -1,3 +1,8 @@
+function Get-SetupFileName([string]$InstallerVersion, [switch]$Unsigned) {
+    $suffix = if ($Unsigned) { '-unsigned-test' }
+    "RokoRAG-Setup-$InstallerVersion$suffix.exe"
+}
+
 # Hold each destination for the entire build, including rollback on cancellation.
 function Invoke-BuildOutput([hashtable]$Destinations, [scriptblock]$RunBuild, [switch]$Preview) {
     if ($Preview) { & $RunBuild; return }
@@ -5,7 +10,7 @@ function Invoke-BuildOutput([hashtable]$Destinations, [scriptblock]$RunBuild, [s
     $patterns = @{
         native = '^rokorag-native-[a-z0-9_.-]+-win-x64(?:-signed)?\.zip(?:\.sha256|\.partial)?$'
         docker = '^rokorag-docker-[a-z0-9_.-]+-linux-amd64\.tar(?:\.sha256|\.partial)?$'
-        wslc = '^(?:RokoRAG-Setup(?:-unsigned-test)?\.exe|RokoRAG-images-\d+\.\d+\.\d+\.tar)$'
+        wslc = '^(?:RokoRAG-Setup(?:-\d+\.\d+\.\d+)?(?:-unsigned-test)?\.exe|RokoRAG-images-\d+\.\d+\.\d+\.tar)$'
     }
     function Clear-BuildOutputs {
         foreach ($variant in $Destinations.Keys) {

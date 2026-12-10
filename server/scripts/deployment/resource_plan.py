@@ -9,6 +9,11 @@ def resolve(root, docker, config, stack):
     bundled = bundled_references(manifest)
     artifacts = {item['reference']: item for variants in manifest.get('images', {}).values()
                  for item in variants.values()}
+    if manifest.get('imageDelivery') == 'registry-v1':
+        from scripts.deployment import image_sources
+        from scripts.deployment.installation_paths import installation_directory
+        sources = image_sources.receipt(root, installation_directory(config['stack']))
+        artifacts = {image_sources.resolve(item, sources): item for item in artifacts.values()}
     grouped = {}
     for name, service in stack['services'].items():
         grouped.setdefault(service['image'], []).append(name)

@@ -7,6 +7,7 @@ import copy
 import hashlib
 import importlib.util
 import itertools
+import shutil
 import io
 import json
 from pathlib import Path
@@ -168,12 +169,25 @@ class TarBundle:
         return self.archive.getnames()
 
 
+def copy_build_inputs(tree):
+    """Populate isolated release fixtures with the real Dockerfiles used by preflight."""
+    for path in (ROOT / 'deployment').rglob('Dockerfile*'):
+        if path.is_file():
+            dest = tree / path.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, dest)
+
+
 class FakeDocker:
     def __init__(self):
         self.commands = []
 
     def __call__(self, *args, **kwargs):
         self.commands.append(args)
+        if args[:3] == ('buildx', 'imagetools', 'inspect'):
+            return json.dumps({'schemaVersion': 2, 'config': {'digest': 'sha256:' + 'a' * 64}})
+        if args[0] == 'push':
+            return 'v1: digest: sha256:' + hashlib.sha256(args[1].encode()).hexdigest() + ' size: 128'
         if args[0] == 'create':
             return 'test-container'
         if args[:3] == ('inspect', '--format', '{{.State.ExitCode}}'):
@@ -211,7 +225,7 @@ class ReleaseBundleTests(unittest.TestCase):
                                                   Path(directory) / 'unused-launcher', **options)
                     self.assertFalse(any(cmd[0] in {'build', 'push'} for cmd in docker.commands))
                     for name in recipes:
-                        upstream = recipes[name]['default']['upstream']
+                        upstream = builder.image_sources.upstream(recipes[name]['default']['upstream'], {})
                         item = images[name]['default']
                         self.assertEqual(item['reference'], upstream.split('@')[0] if options.get('bundle_images') else upstream)
                         self.assertEqual('imageId' in item, bool(options.get('bundle_images')))
@@ -364,7 +378,7 @@ class ReleaseBundleTests(unittest.TestCase):
                 docker, 'example', 'v1', Path(directory) / 'launcher', bundle_images=True)
             item = images['collector']['default']
             self.assertEqual(item['imageId'], 'sha256:' + 'b' * 64)
-            self.assertEqual(item['reference'], 'example/image:v1')
+            self.assertEqual(item['reference'], 'docker.io/example/image:v1')
 
     def test_docker_tar_checksum_payload_and_executable_setup(self):
         """
@@ -408,6 +422,7 @@ class ReleaseBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
+            copy_build_inputs(tree)
             launcher = tree / 'launcher'
             launcher.write_bytes(b'ELF')
             docker = FakeDocker()
@@ -423,7 +438,7 @@ class ReleaseBundleTests(unittest.TestCase):
                         self.assertTrue(item['reference'].startswith('docker.io/example/rokorag-'))
                         self.assertIn(':v1-', item['reference'])
                     else:
-                        upstream = recipe['upstream'].split('@')[0]
+                        upstream = builder.image_sources.upstream(recipe['upstream'], {}).split('@')[0]
                         expected = upstream if ':' in upstream.rsplit('/', 1)[-1] else upstream + ':v1'
                         self.assertEqual(item['reference'], expected)
             self.assertEqual(images['indexing-worker'], images['scan-worker'])
@@ -451,6 +466,7 @@ class ReleaseBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
+            copy_build_inputs(tree)
             launcher = tree / 'launcher'
             launcher.write_bytes(b'ELF')
             docker = FakeDocker()
@@ -466,7 +482,7 @@ class ReleaseBundleTests(unittest.TestCase):
                     if own:
                         expected.add(item['reference'])
                     else:
-                        self.assertEqual(item['reference'], recipe['upstream'])
+                        self.assertEqual(item['reference'], builder.image_sources.upstream(recipe['upstream'], {}))
             def save(*args, **kwargs):
                 docker.commands.append(args)
                 if args[:2] == ('image', 'save'):
@@ -807,6 +823,7 @@ class ReleaseBundleTests(unittest.TestCase):
                            for name, variants in self.catalog.items()}}
 
     def fixture(self, root):
+        copy_build_inputs(root)
         directory = root / 'deployment/swarm'
         directory.mkdir(parents=True)
         (directory / 'stack.template.json').write_text(json.dumps(self.template))
@@ -988,6 +1005,7 @@ class ReleaseBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory) / 'tree'
             tree.mkdir()
+            copy_build_inputs(tree)
             launcher = tree / 'launcher'
             launcher.write_bytes(b'ELF')
             docker = FakeDocker()
@@ -1209,6 +1227,7 @@ class ReleaseBundleTests(unittest.TestCase):
                     return
                 for name in ('scripts/deployment', 'deployment/swarm', 'shared', 'app', 'rokorag', 'console'):
                     (destination / name).mkdir(parents=True, exist_ok=True)
+                copy_build_inputs(destination)
                 (destination / 'scripts/deployment/release_artifacts.py').write_text('# release support')
                 (destination / 'scripts/setup').mkdir()
                 (destination / 'scripts/setup/lifecycle_launchers.py').write_bytes(
@@ -1278,7 +1297,7 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual(len(desktop_commands), 2)
             self.assertTrue(any(command[:2] == ['dotnet', 'publish'] and command[command.index('--self-contained') + 1] == 'false' for command in commands))
             self.assertFalse(any(str(arg).startswith('-p:InformationalVersion=') for command in commands for arg in command))
-            config.write_text(json.dumps({'nativeRepository': '../../native', 'imageRepositoryPrefix': None}))
+            config.write_text(json.dumps({'nativeRepository': '../../native', 'imageRepositoryPrefix': 'ghcr.io/context-b'}))
             args.version = 'v2'
             args.server_only = True
             commands.clear()
@@ -1286,8 +1305,7 @@ class ReleaseBundleTests(unittest.TestCase):
             with patch.object(builder, 'ROOT', root), patch.object(builder, 'revision', side_effect=['a'*40, 'b'*40]), \
                  patch.object(builder, 'checkout', side_effect=checkout), patch.object(builder, 'run', side_effect=run), \
                  patch.object(builder, 'Docker', return_value=FakeDocker()), patch.object(builder, 'os', SimpleNamespace(name='nt', environ=builder.os.environ)), \
-                 patch.object(builder, 'start_registry', return_value=('172.20.0.2:5001/rokorag-dev',
-                     {'endpoint': '172.20.0.2:5001', 'certificate': certificate})) as registry:
+                 patch.dict(builder.os.environ, {'ROKORAG_IMAGE_REPOSITORY': 'images.test/dev'}):
                 builder.build_release(args)
             with TarBundle(root / 'build/dist/rokorag-docker-v2-linux-amd64.tar') as bundle:
                 server_manifest = json.loads(bundle.read('release-manifest.json'))
@@ -1296,12 +1314,9 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertFalse(any(command[0] == 'dotnet' for command in commands))
             self.assertTrue((root / 'build/dist/rokorag-native-v1-win-x64.zip').exists())
             self.assertFalse((root / 'build/dist/rokorag-native-v2-win-x64.zip').exists())
-            registry.assert_called_once()
-            with TarBundle(root / 'build/dist/rokorag-docker-v2-linux-amd64.tar') as bundle:
-                manifest = json.loads(bundle.read('release-manifest.json'))
-                self.assertEqual(manifest['developmentRegistry']['endpoint'], '172.20.0.2:5001')
-                self.assertEqual(bundle.read('development-registry.crt'), certificate.encode('ascii'))
-                self.assertEqual(manifest['files']['development-registry.crt'], hashlib.sha256(certificate.encode()).hexdigest())
+            self.assertEqual(server_manifest['imageDelivery'], 'registry-v1')
+            self.assertNotIn('imageArchive', server_manifest)
+            self.assertNotIn('images.test', json.dumps(server_manifest))
             docker_zip = root / 'build/dist/rokorag-docker-v2-linux-amd64.tar'
             previous_docker = docker_zip.read_bytes()
             config.write_text(json.dumps({'nativeRepository': '../../native', 'imageRepositoryPrefix': None, 'bundleImages': True}))

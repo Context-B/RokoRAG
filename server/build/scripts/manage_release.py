@@ -454,13 +454,25 @@ def promote(payload, manifest, owner, preview=False, prepare_only=False, progres
                     details = json.loads(run('docker', 'manifest', 'inspect', '--verbose', target))
                 except RuntimeError as error:
                     raise RuntimeError(f'Uploaded image inspection failed for {target}: {error}') from error
-                reference = target.split(':')[0] + '@' + uploaded_digest(target, info, details)
+                publication_digest = uploaded_digest(target, info, details)
+                reference = target.split(':')[0] + '@' + publication_digest
+            from scripts.deployment.image_sources import upstream
+            reference = upstream(reference, {})
+            if not preview and not prepare_only and (not managed or isinstance(details, list)):
+                raw = json.loads(run('docker', 'buildx', 'imagetools', 'inspect', '--raw', reference))
+                if 'manifests' in raw:
+                    matches = [m['digest'] for m in raw['manifests'] if m.get('platform', {}).get('os') == 'linux'
+                               and m['platform'].get('architecture') == 'amd64']
+                    if len(matches) != 1 or not DIGEST.fullmatch(matches[0]):
+                        raise ValueError(f'Expected one linux/amd64 manifest for {reference}')
+                    reference = reference.split('@')[0] + '@' + matches[0]
+            item.update(sourceGroup='rokorag' if managed else reference.split('/')[0], platform='linux/amd64')
             repository, digest = reference.split('@', 1)
             # Strip any descriptive tag from the repository part.
             repository = repository.rsplit(':', 1)[0] if ':' in repository.rsplit('/', 1)[-1] else repository
             item['reference'] = repository + '@' + digest
             result.append({'service': service, 'variant': variant, 'platform': 'linux/amd64',
-                           'repository': repository, 'digest': digest, 'managed': managed,
+                           'repository': repository, 'digest': publication_digest if managed else digest, 'managed': managed,
                            **({'tag': target.split(':')[1]} if managed else {})})
             if progress:
                 progress(copy.deepcopy(result))
@@ -710,6 +722,7 @@ def publish_built(args, github):
             for relative in manifest.get('files', {}):
                 if relative.startswith('images/') or relative == manifest.get('developmentRegistry', {}).get('certificate'):
                     (docker_path / relative).unlink(missing_ok=True)
+            manifest['imageDelivery'] = 'registry-v1'
             manifest.pop('imageArchive', None)
             manifest.pop('developmentRegistry', None)
             (docker_path / 'release-manifest.json').unlink()

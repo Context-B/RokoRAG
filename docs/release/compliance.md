@@ -12,7 +12,7 @@ own terms. Review actual artifacts and applicable terms before publication.
 | Published RokoRAG images | Python wheels, native libraries, application code and browser assets | `build/scripts/build_release.py`, Dockerfiles and `uv.lock`; inspect final image contents |
 | Bifrost adapter image | Copied upstream Bifrost binary, adapter and bundled dependencies | `deployment/Dockerfile.bifrost`, `deployment/bifrost/LICENSE` and `deployment/bifrost/THIRD_PARTY_NOTICES.md` |
 | GPU FastEmbed image | ONNX Runtime GPU and CUDA/cuDNN user-space libraries | `deployment/Dockerfile.fastembed`, locked NVIDIA packages and final filesystem |
-| Linux Docker TAR | Deployment runtime and optional upstream/RokoRAG image archives | Release manifest and image digests; `--bundle-images`/`--bundle-own-images` selection |
+| Linux Docker TAR | Deployment runtime and references to upstream and RokoRAG images | Release manifest and pinned image digests |
 | Windows Native ZIP | Self-contained .NET runtime, Native assemblies and NuGet dependencies | Native publish output, `Directory.Packages.props` and release manifest |
 | Console desktop bundles | Go proxy binaries and their module dependencies, including SSPI | `../../clients/claude-desktop/go.mod`, binary build metadata and bundle manifests |
 | Downloaded models | FastEmbed and Docling model artifacts, separately from software licenses | Exact model revisions, downloaded files and publisher terms |

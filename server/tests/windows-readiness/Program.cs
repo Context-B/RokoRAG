@@ -118,6 +118,22 @@ try
     }
     using var session = new Session(settings);
     session.Start();
+    if (args is ["--registry-pull", var reference])
+    {
+        // Exercise the real installer acquisition path twice in an empty disposable session.
+        var plan = new JsonObject { ["services"] = new JsonObject { ["probe"] = new JsonObject { ["image"] = reference } } };
+        var manifest = new JsonObject { ["imageDelivery"] = "registry-v1", ["images"] = new JsonObject {
+            ["probe"] = new JsonObject { ["default"] = new JsonObject { ["reference"] = reference, ["sizeBytes"] = 1 } } } };
+        Installation.AcquireRegistryImages(commands, plan, manifest, Console.WriteLine);
+        var firstId = (string?)plan["services"]!["probe"]!["labels"]!["rokorag.image.id"];
+        if (string.IsNullOrEmpty(firstId)) throw new Exception("Missing verified WSLC image identity.");
+        Installation.AcquireRegistryImages(commands, plan, manifest, Console.WriteLine);
+        if ((string?)plan["services"]!["probe"]!["labels"]!["rokorag.image.id"] != firstId)
+            throw new Exception("Cached image identity changed.");
+        Console.WriteLine($"Verified registry pull and reuse: {reference}");
+        commands.Wsl("system", "session", "terminate");
+        return;
+    }
     if (args is ["--backup-package", var requestFile])
     {
         try { BackupPackageAcceptance.Run(commands, requestFile); }

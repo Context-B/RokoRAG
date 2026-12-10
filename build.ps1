@@ -2,7 +2,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Position=0)][ValidateSet('docker-win','wslc-win','native','docker-server','all')][string]$Target,
-    [switch]$bundlerrImages, [switch]$bundleImages, [switch]$UseRegistry,
     [Alias('no-sign')][switch]$NoSign, [switch]$Committed, [switch]$Plan,
     [string]$Version = ('dev-' + [datetime]::UtcNow.ToString('yyyyMMdd-HHmmssfff')),
     [string]$Config, [string]$InstallerConfig,
@@ -14,11 +13,11 @@ if (!$Target -or $Help) {
     @"
 Usage: .\build.ps1 TARGET [options]
 docker-win      Docker on Linux TAR + Windows Native ZIP
-wslc-win        Windows Setup EXE + companion images TAR (includes Native)
+wslc-win        Windows Setup EXE (includes Native)
 native          Windows Native ZIP only
 docker-server   Docker on Linux TAR only
 all             Both full distributions, sharing the same Native build
-Docker options: -bundlerrImages (default), -bundleImages, or -UseRegistry
+Images: registry pulls pinned by release digest.
 Other options: -Plan -Committed -no-sign -Version LABEL -Config PATH -InstallerConfig PATH
 "@
     return
@@ -27,8 +26,6 @@ $docker = $Target -in 'docker-win','docker-server','all'
 $wslc = $Target -in 'wslc-win','all'
 $native = $Target -ne 'docker-server'
 $shipNative = $Target -in 'native','docker-win','all'
-$imageOptions = [int]$bundlerrImages.IsPresent + [int]$bundleImages.IsPresent + [int]$UseRegistry.IsPresent
-if ($imageOptions -gt 1 -or ($imageOptions -and !$docker)) { throw 'Select one Docker image option, on a target that ships the Docker TAR.' }
 if (!$native -and $NoSign) { throw 'docker-server has no Windows artifacts to sign.' }
 if ($Version -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$') { throw 'Use a release label suitable for a Docker tag (up to 64 characters).' }
 $repoRoot = git -C $PSScriptRoot rev-parse --show-toplevel
@@ -73,7 +70,6 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
                   else { Join-Path $build 'build.json' }
     }
     $Config = (Get-Item -LiteralPath $Config).FullName
-    $policy = if ($UseRegistry) { '--use-registry' } elseif ($bundleImages) { '--bundle-images' } else { '--bundle-own-images' }
     $nativeName = "rokorag-native-$Version-win-x64"
     $zipName = if ($NoSign) { "$nativeName.zip" } else { "$nativeName-signed.zip" }
     $tarName = "rokorag-docker-$Version-linux-amd64.tar"
@@ -83,19 +79,14 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
     if ($shipNative) { Write-Host "$dist/native/$zipName (+ .sha256)" }
     if ($docker) {
         Write-Host "$dist/docker/$tarName (+ .sha256)"
-        if ($UseRegistry) {
-            $registry = (Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json).imageRepositoryPrefix
-            Write-Host ('Push images to ' + ($registry ?? 'the configured local development registry'))
-        } elseif ($bundleImages) { Write-Host 'Bundle all runtime images. No registry pushes.' }
-        else { Write-Host 'Bundle RokoRAG images. Setup pulls missing upstream images. No registry pushes.' }
+        $publication = if ($env:ROKORAG_IMAGE_REPOSITORY) { $env:ROKORAG_IMAGE_REPOSITORY }
+                       elseif (!$Committed) { '<set ROKORAG_IMAGE_REPOSITORY for a working-tree build>' }
+                       else { (Get-Content -Raw $Config | ConvertFrom-Json).imageRepositoryPrefix }
+        Write-Host "Image publication target: $publication"
     }
     if ($wslc) {
-        $exe = if ($NoSign) { 'RokoRAG-Setup-unsigned-test.exe' } else { 'RokoRAG-Setup.exe' }
-        $installerVersion = if ($settings) {
-            & (Join-Path $build 'build-windows-installer.ps1') -ConfigPath $installerFile.FullName -PreviewVersion -OutputDirectory (Join-Path $dist 'wslc')
-        } else { '<configure-installer-version>' }
-        Write-Host "$dist/wslc/$exe and $dist/wslc/RokoRAG-images-$installerVersion.tar"
-        Write-Host 'Installer version reserved during packaging; concurrent builds can advance it. Bundle RokoRAG images and pull missing upstream images at install. No WSLC registry pushes.'
+        $exe = Get-SetupFileName '<installer-version>' -Unsigned:$NoSign
+        Write-Host "$dist/wslc/$exe (registry-backed installer)"
     }
     if ($Plan) { return }
     if ($native -and !$NoSign) {
@@ -123,8 +114,8 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
         $options = if ($Target -eq 'native') { @('--native-only') }
-                   elseif ($Target -eq 'docker-server') { @('--server-only', $policy) }
-                   else { @($policy) }
+                   elseif ($Target -eq 'docker-server') { @('--server-only') }
+                   else { @() }
         Build-Archives $archives $options
         $tar = Join-Path $archives $tarName
         if ($native) {
@@ -136,28 +127,11 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
             }
         }
         if ($wslc) {
-            $wslTar = $tar
-            if ($policy -ne '--bundle-own-images') {
-                $wslArchives = Join-Path $work 'wslc-archives'
-                Build-Archives $wslArchives @('--server-only','--bundle-own-images')
-                $wslTar = Join-Path $wslArchives $tarName
-            }
             $settings.NativeRelease = [IO.Directory]::CreateDirectory((Join-Path $work 'native')).FullName
             $settings.ApplicationRelease = [IO.Directory]::CreateDirectory((Join-Path $work 'application')).FullName
             & tar -xf $zip -C $settings.NativeRelease
-            & tar -xf $wslTar -C $settings.ApplicationRelease
-            if ($wslTar -ne $tar) {
-                # Different Docker image policies require separate server packaging.
-                # Catch source edits between builds before combining their outputs.
-                $first = Get-Content -LiteralPath (Join-Path $settings.NativeRelease 'release-manifest.json') -Raw | ConvertFrom-Json
-                $second = Get-Content -LiteralPath (Join-Path $settings.ApplicationRelease 'release-manifest.json') -Raw | ConvertFrom-Json
-                foreach ($component in 'application','native','desktop') {
-                    if ($first.sources.$component -ne $second.sources.$component -or
-                        $first.sourceSnapshots.$component -ne $second.sourceSnapshots.$component) {
-                        throw "$component source changed during the build. Rerun from a consistent checkout."
-                    }
-                }
-            }
+            & tar -xf $tar -C $settings.ApplicationRelease
+
             $prepared = Join-Path $work 'prepared.json'
             $settings | ConvertTo-Json | Set-Content -LiteralPath $prepared
             $setupSource = $server
@@ -175,19 +149,17 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
             }
             $staged = Join-Path $work 'installer-output'
             $destination = $destinations['wslc']
-            $publishedArchive = $null
-            foreach ($archive in [IO.Directory]::EnumerateFiles($staged, 'RokoRAG-images-*.tar')) {
-                $publishedArchive = Join-Path $destination ([IO.Path]::GetFileName($archive))
-                [IO.File]::Move($archive, $publishedArchive)
-            }
-            $publishedInstaller = Join-Path $destination $exe
-            [IO.File]::Move((Join-Path $staged $exe), $publishedInstaller)
+
+            # The packager reserves the MSI version independently of the image release label.
+            $bundles = @(Get-ChildItem -LiteralPath $staged -Filter 'RokoRAG-Setup-*.exe' -File)
+            if ($bundles.Count -ne 1) { throw 'Expected one versioned WSLC installer from the packager.' }
+            $publishedInstaller = Join-Path $destination $bundles[0].Name
+            [IO.File]::Move($bundles[0].FullName, $publishedInstaller)
         }
         if ($shipNative) { Publish-Archive $zip 'native' }
         if ($docker) { Publish-Archive $tar 'docker' }
         if ($wslc) {
             Write-Output $publishedInstaller
-            if ($publishedArchive) { Write-Output $publishedArchive }
         }
         Write-Host "Completed $Target." $(if ($NoSign) { 'Windows artifacts are unsigned.' })
     } finally {

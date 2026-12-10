@@ -26,7 +26,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
     {
         var release = SetupRelease.Incoming;
         string source = SetupInstallation.Source;
-        long archiveBytes = release.ArchiveFile(source)?.Length ?? 0;
+        const long archiveBytes = 0;
         long stageBytes = StagingRequirement(release, archiveBytes);
         var existing = File.Exists(SetupInstallation.ProfilePath) ? DeploymentProfile.Read(SetupInstallation.ProfilePath) : null;
         return new(stageBytes, archiveBytes, SelectedServices(source, existing, resources));
@@ -34,8 +34,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
 
     internal static long StagingRequirement(SetupRelease release, long archiveBytes) =>
         Directory.Exists(release.DirectoryPath) ? 0 :
-            RecoveryFiles.Files(new DirectoryInfo(AppContext.BaseDirectory)).Sum(f => f.Length) +
-            (File.Exists(Path.Combine(SetupInstallation.Source, "images", "local-images.tar")) ? 0 : archiveBytes);
+            RecoveryFiles.Files(new DirectoryInfo(AppContext.BaseDirectory)).Sum(f => f.Length);
 
     // Burn runs before the WPF runtime is available. Package a baseline
     // computed from the actual fresh-install CPU plan so its first disk check
@@ -65,9 +64,9 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
                     SetupInstallation.DefaultStorage, resources.Memory, resources.Cpus);
             }
             var plan = new Installation(DeploymentProfile.Read(preview), preview, source, source).Plan();
-            var references = plan["services"]!.AsObject().Select(s => (string)s.Value!["image"]!).ToHashSet();
+            var references = plan["services"]!.AsObject().Select(s => ((string)s.Value!["image"]!).Split('@').Last()).ToHashSet();
             var images = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "release-manifest.json")))!["images"]!.AsObject();
-            return images.Where(s => s.Value!.AsObject().Any(v => references.Contains((string)v.Value!["reference"]!)))
+            return images.Where(s => s.Value!.AsObject().Any(v => references.Contains(((string)v.Value!["reference"]!).Split('@').Last())))
                 .ToDictionary(s => s.Key, s => s.Value!.AsObject());
         }
         finally { File.Delete(preview); }

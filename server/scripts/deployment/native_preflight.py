@@ -83,6 +83,12 @@ def check_gateway(root, docker, config, probe_image, path):
         manifest = read_manifest(root)
         artifact = manifest['images']['native-gateway']['default']
         image = artifact['reference']
+        if manifest.get('imageDelivery') == 'registry-v1':
+            from scripts.deployment import image_sources
+            from scripts.deployment.installation_paths import installation_directory
+            image = image_sources.resolve(artifact, image_sources.receipt(root, installation_directory(config['stack'])))
+            from scripts.deployment.release_artifacts import verify_registry_image
+            verify_registry_image(docker, image)
         if image in bundled_references(manifest) and not docker.inspect('image', image):
             metadata = manifest.get('imageArchive', {}).get('gateway', {})
             archive = (root / metadata.get('path', '')).resolve()

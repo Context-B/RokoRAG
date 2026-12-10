@@ -175,7 +175,7 @@ def main():
         print(json.dumps(profile))
         return
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['plan', 'enroll', 'prepare', 'key', 'generator', 'administrator',
+    parser.add_argument('action', choices=['plan', 'capture-image-sources', 'enroll', 'prepare', 'key', 'generator', 'administrator',
                                           'verify-gateway', 'images', 'verify-restored-database', 'restore-credentials', 'backup-worker', 'reconcile-claude-signin', 'certificate',
                                           'import-certificate', 'generate-certificate'])
     for arg in ('profile', 'release', 'base'):
@@ -186,6 +186,10 @@ def main():
     config = load_profile(args.profile)
     state = args.base / config['stack']
     with installation_base(args.base):
+        if args.action == 'capture-image-sources':
+            from scripts.deployment.image_sources import receipt
+            receipt(args.release, state, capture=True)
+            return
         if args.action == 'verify-restored-database':
             import subprocess
             from scripts.deployment.backup_package import verify_reads

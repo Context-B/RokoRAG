@@ -59,6 +59,13 @@ def candidates(source, previous):
 def migrate(path, context, distribution, source=None, previous_config=None, runtime_sid=None):
     path = Path(path)
     target = path.parent / 'state.json'
+    if source and (Path(source) / 'release-manifest.json').is_file():
+        from scripts.deployment import image_sources, release_artifacts
+        manifest = release_artifacts.read_manifest(source)
+        if manifest.get('imageDelivery') == 'registry-v1':
+            if (target.exists() or previous_config or any(candidates(source, None))) and not (path.parent / 'image-sources').is_dir():
+                raise ValueError('This release requires a fresh installation. The existing installation predates registry delivery.')
+            image_sources.receipt(source, path.parent, capture=True)
     if not path.exists():
         old = Path(previous_config) if previous_config else Path(source) / '.local/setup/windows.json' if source and distribution else None
         if old and old.is_file():

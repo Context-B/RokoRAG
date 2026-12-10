@@ -66,6 +66,10 @@ deployable no-auth or document-permission bypass.
 
 ## Build
 
+### Configure the cache and writable registry before the first build
+
+Follow [Configure image sources before building RokoRAG](image-registries.md) to provision the writable registry on Proxmox, verify the Docker Hub cache, set the PowerShell or Bash source variables, and test a push and a digest-qualified pull from the target. Working-tree builds require the writable repository override.
+
 ### Build a release
 
 From the repository root in PowerShell 7.4 or later, run `.\build.ps1` for the target menu. Append `-Plan` to any target to preview its build. Files appear under `server/build/dist/`.
@@ -75,27 +79,18 @@ A real build removes previous artifacts for all selected outputs before checking
 | Command | Files to distribute |
 | --- | --- |
 | `.\build.ps1 docker-win` | The server TAR in `docker/` and Windows Native ZIP in `native/`, each with its SHA-256 sidecar |
-| `.\build.ps1 wslc-win` | `wslc/RokoRAG-Setup.exe` and the matching `wslc/RokoRAG-images-<installer-version>.tar` |
+| `.\build.ps1 wslc-win` | `wslc/RokoRAG-Setup-<installer-version>.exe` |
 | `.\build.ps1 native` | The Windows Native ZIP and checksum in `native/` |
 | `.\build.ps1 docker-server` | The server TAR and checksum in `docker/` |
 | `.\build.ps1 all` | Both full distributions using the same compiled and signed Native files |
 
-Windows Setup installs Native with the WSLC server. The companion images TAR contains container images and cannot install a WSLC server on its own.
-
-**Which images travel with the Docker TAR?** These commands both produce the Docker server TAR and Native ZIP:
-
-```powershell
-.\build.ps1 docker-win -bundlerrImages
-.\build.ps1 docker-win -bundleImages
-```
-
-The first is the default. It includes RokoRAG-built and modified images. Setup pulls missing upstream images. The second bundles all runtime images for a single-node deployment. Linux prerequisites and Python dependencies can still require network access. For a registry-backed deployment, including a multi-node Swarm, run `.\build.ps1 docker-win -UseRegistry`. This pushes images during the build. Public GitHub Release publication is a [separate operation](#release). On `all`, the image switch controls the Docker TAR. WSLC always bundles RokoRAG images and pulls missing upstream images.
+The Docker TAR and Windows EXE contain release metadata and deployment code. Setup pulls container images by digest. All targets share the same image source rules.
 
 **Which source and version will ship?** The default includes Git-visible working files. For a signed customer build from committed source, for example, run `.\build.ps1 all -Committed -Version rc-001` with a fresh release label. The label identifies the archives and image tags. Windows Setup reserves its numeric installer version separately. Use `-Config` for the release build JSON and `-InstallerConfig` for the Windows installer JSON. Set up the [installer inputs](../../server/deployment/windows-installer/README.md) and [Native signing credentials](../../server/build/README.md#sign-a-native-release) before a signed build.
 
-**What if signing fails?** The build reports the failed step and exits. For a customer release, correct the signing problem and rerun. For a development VM, the error includes a retry command such as `.\build.ps1 wslc-win -no-sign`. Distribute `RokoRAG-Setup-unsigned-test.exe` and its matching images TAR for that test.
+**What if signing fails?** The build reports the failed step and exits. For a customer release, correct the signing problem and rerun. For a development VM, the error includes a retry command such as `.\build.ps1 wslc-win -no-sign`. Distribute `RokoRAG-Setup-<installer-version>-unsigned-test.exe` for that test.
 
-From `server/build/dist`, use `..\..\..\build.ps1 docker-win -bundlerrImages` to invoke the root script.
+From `server/build/dist`, use `..\..\..\build.ps1 docker-win` to invoke the root script.
 
 ### Prerequisites and configuration
 
@@ -131,7 +126,7 @@ when present, otherwise `build.json`. `-config PATH` selects another configurati
 | --- | --- |
 | `nativeRepository` | Native source checkout; relative to the configuration file. |
 | `nativeRevision` | Native revision for committed builds; defaults to `HEAD`. |
-| `imageRepositoryPrefix` | Registry and namespace, such as `ghcr.io/context-b`. With `null`, a `-UseRegistry` build starts the local development registry and configures its TLS trust. |
+| `imageRepositoryPrefix` | Registry and namespace, such as `ghcr.io/context-b`. This is the canonical production prefix. Development overrides the publish destination and pull prefix with `ROKORAG_IMAGE_REPOSITORY`. |
 | `dockerCommand` | Docker command argument array; defaults to `["docker"]`, using the active Docker context. |
 
 Do not store registry credentials in this file. Authenticate the Docker client to

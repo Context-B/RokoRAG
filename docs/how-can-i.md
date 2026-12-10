@@ -540,7 +540,7 @@ button. Search keeps working meanwhile.
 
 ### How can I build a RokoRAG release?
 
-Open PowerShell in the repository root and choose the files you want to deliver.
+Complete the [development registry setup](develop/image-registries.md), then open PowerShell in the repository root and choose the files you want to deliver.
 
 | How can I build… | Command |
 | --- | --- |
@@ -548,7 +548,7 @@ Open PowerShell in the repository root and choose the files you want to deliver.
 | Windows Setup for WSLC with Native included | `.\build.ps1 wslc-win` |
 | Windows Native only | `.\build.ps1 native` |
 | The Docker on Linux server only | `.\build.ps1 docker-server` |
-| The WSLC server only | Windows Setup requires Native. Use `.\build.ps1 wslc-win` and distribute the EXE and companion TAR together. The TAR alone cannot install the server. |
+| The WSLC server only | Windows Setup requires Native. Use `.\build.ps1 wslc-win` and distribute the Setup EXE. |
 | Both full distributions | `.\build.ps1 all` |
 
 Append `-Plan` to preview. The [release build guide](develop/developer-manual.md#build-a-release) covers outputs, image choices, signing, and development builds.

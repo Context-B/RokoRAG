@@ -64,6 +64,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         if ((string?)manifest["platform"] != "linux/amd64" || (string?)manifest["artifact"] != "docker")
             throw new InvalidDataException("Select an extracted linux-amd64 RokoRAG application release.");
+        if (apply) Helper("capture-image-sources");
         var plan = Plan();
         Runtime.Validate(plan);
         var origin = new UriBuilder("https", (string)profile.Document["ingress"]!["hostname"]!, profile.HttpsPort).Uri;
@@ -112,7 +113,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         {
             runtime.RemoveDisabledClaudeServices();
             progress?.Invoke("images");
-            Acquire(commands, prepared, manifest, activity, stop: stop);
+            AcquireRegistryImages(commands, prepared, manifest, activity, stop: stop);
             runtime.CheckAccelerators(activity);
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             runtime.Apply(stage =>
@@ -204,8 +205,9 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
     }
 
     internal void CheckUpgradeImages(IProgress<string>? progress, bool offline,
-        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null)
+        Action<long, long, long>? checkSpace = null, bool estimateOnly = false)
     {
+        if (!estimateOnly) Helper("capture-image-sources");
         var plan = Plan();
         Runtime.Validate(plan);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
@@ -220,7 +222,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         session?.Start();
         try
         {
-            Acquire(commands, plan, manifest, progress == null ? null : progress.Report, checkSpace, estimateOnly, media);
+            AcquireRegistryImages(commands, plan, manifest, progress == null ? null : progress.Report, checkSpace, estimateOnly);
         }
         finally { if (session != null) commands.Wsl("system", "session", "terminate"); }
     }
@@ -300,106 +302,44 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         catch (InvalidOperationException error) { throw new ImagePreflightException(reference, error); }
     }
 
-    void Acquire(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity,
-        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, string? media = null, WaitHandle? stop = null)
+    internal static void AcquireRegistryImages(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity,
+        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, WaitHandle? stop = null)
     {
-        var archive = manifest["imageArchive"];
+        if ((string?)manifest["imageDelivery"] != "registry-v1" || manifest["imageArchive"] != null)
+            throw new InvalidDataException("This installer requires a registry-based release.");
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
-        if (!estimateOnly && manifest["developmentRegistry"] is JsonObject registry)
-            TrustDevelopmentRegistry(commands, release, manifest, registry, selected);
-        var bundled = archive?["references"]?.AsArray().Select(item => (string)item!).ToHashSet()
-            ?? manifest["images"]!.AsObject().SelectMany(service => service.Value!.AsObject())
-                .Select(variant => (string)variant.Value!["reference"]!).ToHashSet();
-        foreach (var reference in selected)
-            if ((archive == null || !bundled.Contains(reference)) && !Regex.IsMatch(reference, "@sha256:[a-f0-9]{64}$"))
-                throw new InvalidDataException($"Registry image must be digest-pinned: {reference}");
-        string cachePath = Path.Combine(State, "images.json");
-        var cache = File.Exists(cachePath) ? JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject() : new JsonObject();
-        var layers = new HashSet<string>();
-        var installed = new Dictionary<string, string>();
-        string? ImageId(string reference)
+        var sizes = manifest["images"]!.AsObject().SelectMany(s => s.Value!.AsObject())
+            .Select(v => v.Value!).ToLookup(v => ((string)v["reference"]!).Split('@').Last());
+        var verified = new Dictionary<string, string>();
+        string? Inspect(string reference, bool justPulled = false)
         {
             try
             {
                 var image = JsonNode.Parse(commands.Wsl("image", "inspect", reference))![0]!;
-                if (checkSpace != null && image["RootFS"]?["Layers"] is JsonArray present)
-                    foreach (var layer in present) layers.Add((string)layer!);
-                return (string?)image["Id"];
+                if ((string?)image["Os"] != "linux" || (string?)image["Architecture"] != "amd64") return null;
+                var digest = reference.Split('@')[1];
+                bool bound = (string?)image["Descriptor"]?["digest"] == digest ||
+                    image["RepoDigests"] is JsonArray names && names.Any(n => ((string?)n)?.Split('@').Last() == digest);
+                return bound || justPulled ? (string?)image["Id"] : null;
             }
             catch (InvalidOperationException) { return null; }
         }
-        string? checksum = (string?)archive?["sha256"];
-        var verified = new Dictionary<string, string>();
-        foreach (string reference in selected)
+        foreach (var reference in selected)
         {
+            if (!Regex.IsMatch(reference, "@sha256:[a-f0-9]{64}$")) throw new InvalidDataException($"Missing release digest: {reference}");
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             activity?.Invoke($"Checking cached {ImageName(reference)} image");
-            string? id = ImageId(reference);
-            if (id != null) installed[reference] = id;
-            if (id != null && (reference.Contains("@sha256:", StringComparison.Ordinal) ||
-                (bundled.Contains(reference) && checksum != null && (string?)cache["archive"] == checksum &&
-                (string?)cache["references"]?[reference] == id))) verified[reference] = id;
+            if (Inspect(reference) is string id) verified[reference] = id;
         }
-        if (checkSpace != null)
-        {
-            var missing = selected.Except(verified.Keys).ToArray();
-            var sizes = manifest["images"]!.AsObject().SelectMany(s => s.Value!.AsObject())
-                .Select(v => v.Value!).ToLookup(v => (string)v["reference"]!);
-            long pulls = missing.Where(r => archive == null || !bundled.Contains(r))
-                .Sum(r => (long)sizes[r].First()["sizeBytes"]!);
-            long temporary = 0, growth = 0;
-            var references = missing.Where(bundled.Contains).ToArray();
-            if (archive != null && references.Length > 0)
-            {
-                // Release-scoped tags change across upgrades. The old tags still
-                // identify layers already present on the installed disk.
-                if (cache["references"] is JsonObject prior)
-                    foreach (var reference in prior.Select(item => item.Key).Except(selected)) ImageId(reference);
-                var source = media ?? Path.Combine(release, (string)archive["path"]!);
-                var info = JsonNode.Parse(Helper("images", JsonSerializer.Serialize(new
-                    { estimate = true, source, references, installed, layers })))!;
-                foreach (var (reference, id) in info["verified"]!.AsObject()) verified[reference] = (string)id!;
-                temporary = (long)info["temporary"]!;
-                growth = (long)info["growth"]!;
-            }
-            checkSpace(temporary, growth, pulls);
-            if (estimateOnly) return;
-        }
-        if (archive != null && selected.Any(reference => bundled.Contains(reference) && !verified.ContainsKey(reference)))
-        {
-            // verify_files checked the archive before enrollment. Re-import if a tag no longer
-            // resolves to the image ID recorded after loading this archive.
-            var relative = (string)archive["path"]!;
-            string path = Path.GetFullPath(Path.Combine(release, relative));
-            if (!path.StartsWith(Path.TrimEndingDirectorySeparator(release) + Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase) || manifest["files"]?[relative] == null ||
-                    (string?)manifest["files"]![relative] != (string?)archive["sha256"])
-                throw new InvalidDataException("The image archive must be a checksummed file in the selected release.");
-            string filtered = Path.Combine(profile.Storage, profile.Name, $"selected-images-{Guid.NewGuid():N}.tar");
-            try
-            {
-                activity?.Invoke("Loading bundled container images");
-                var needed = selected.Where(reference => bundled.Contains(reference) && !verified.ContainsKey(reference));
-                Helper("images", System.Text.Json.JsonSerializer.Serialize(new { destination = filtered, references = needed }));
-                commands.Wsl("image", "load", "--quiet", "--input", filtered);
-            }
-            finally { File.Delete(filtered); }
-        }
-        for (int i = 0; i < selected.Length; i++)
+        var missing = selected.Except(verified.Keys).ToArray();
+        checkSpace?.Invoke(0, 0, missing.Sum(r => (long)sizes[r.Split('@').Last()].First()["sizeBytes"]!));
+        if (estimateOnly) return;
+        foreach (var reference in missing)
         {
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
-            string reference = selected[i];
-            if (verified.ContainsKey(reference)) continue;
-            if (archive == null || !bundled.Contains(reference))
-            {
-                string heading = $"Pulling {ImageName(reference)} image ({i + 1} of {selected.Length})";
-                PullRegistryImage(commands, reference, heading, activity);
-            }
-            verified[reference] = ImageId(reference) ?? throw new InvalidDataException($"Release image {reference} is missing.");
+            PullRegistryImage(commands, reference, $"Pulling {ImageName(reference)} image", activity);
+            verified[reference] = Inspect(reference, justPulled: true) ?? throw new InvalidDataException($"Expected linux/amd64 image after pull: {reference}");
         }
-        var imageIds = new JsonObject();
-        foreach (var (reference, id) in verified) imageIds[reference] = id;
-        Write(cachePath, new JsonObject { ["archive"] = checksum, ["references"] = imageIds }.ToJsonString());
         foreach (var (_, service) in plan["services"]!.AsObject())
         {
             service!["labels"] ??= new JsonObject();

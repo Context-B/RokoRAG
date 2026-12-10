@@ -42,6 +42,7 @@ setup_main() {
                 return 1 ;;
         esac
     done
+    if [[ -n $image_repository_prefix ]]; then export ROKORAG_IMAGE_REPOSITORY="$image_repository_prefix"; fi
     if [[ $platform == mac ]]; then
         echo 'Protocol 2 currently supports a Linux Docker host. macOS evaluation support is deferred.' >&2
         return 1
@@ -55,7 +56,7 @@ setup_main() {
     if [[ $platform != mac && $EUID != 0 ]]; then
         echo 'Linux installation requires administrator access. Continuing with sudo.'
         echo 'Docker runs as a system service; no login account is added to the docker group.'
-        sudo -H bash "$setup_dir/unix-common.sh" "${original_arguments[@]}"
+        sudo --preserve-env=ROKORAG_IMAGE_REPOSITORY,ROKORAG_DOCKERHUB_REGISTRY,ROKORAG_GHCR_REGISTRY,ROKORAG_QUAY_REGISTRY -H bash "$setup_dir/unix-common.sh" "${original_arguments[@]}"
         return $?
     fi
     # Fail before changing the system when a source checkout lacks release artifacts.

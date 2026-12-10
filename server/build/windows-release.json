@@ -1,7 +1,6 @@
 {
   "nativeRepository": "../../win-native",
   "nativeRevision": "HEAD",
-  "imageRepositoryPrefix": null,
-  "bundleImages": false,
+  "imageRepositoryPrefix": "ghcr.io/context-b",
   "dockerCommand": ["docker"]
 }

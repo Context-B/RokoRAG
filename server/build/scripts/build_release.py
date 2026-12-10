@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.deployment.release_artifacts import catalog, fingerprint, PLATFORM, verify_files, file_checksum
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from local_registry import start_registry
+from scripts.deployment import image_sources
 from image_archive import validate_archive
+from local_registry import start_registry
 from docs_bundle import bundle as documentation_bundle, documentation_files
 
 
@@ -235,7 +236,7 @@ def test_launcher(tree, docker, recipes, *, output_directory=None):
          tree / 'deployment/swarm/secret-entrypoint.go',
          tree / 'deployment/swarm/secret-entrypoint_test.go'],
         env={**os.environ, 'GOOS': 'linux', 'GOARCH': 'amd64', 'CGO_ENABLED': '0'})
-    image = recipes['rabbitmq']['default']['upstream']
+    image = image_sources.upstream(recipes['rabbitmq']['default']['upstream'], image_sources.overrides())
     # Bind mounts refer to the daemon's filesystem, which may be in WSL or remote.
     # Copy through the client instead, and set Linux permissions after copying.
     container = docker('create', '--platform', PLATFORM, '--entrypoint', '/bin/sh',
@@ -253,18 +254,89 @@ def test_launcher(tree, docker, recipes, *, output_directory=None):
 
 
 def published_digest(docker, tag):
-    docker('push', tag)
-    repository = tag.rsplit(':', 1)[0]
-    matches = [item for item in docker.inspect(tag).get('RepoDigests', [])
-               if item.split('@')[0].removeprefix('docker.io/') == repository.removeprefix('docker.io/')]
-    if len(matches) != 1 or not re.fullmatch(r'[^\s@]+@sha256:[a-f0-9]{64}', matches[0]):
-        raise ValueError(f'Cannot establish published digest for {tag}')
-    return matches[0]
+    """Return the registry digest acknowledged by this push, never a local index ID."""
+    output = docker('push', tag, capture=True)
+    matches = re.findall(r'\bdigest: (sha256:[0-9a-f]{64})\b', output)
+    if len(set(matches)) != 1:
+        raise ValueError(f'Cannot establish published digest for {tag}: expected a digest in the push receipt.')
+    return tag.rsplit(':', 1)[0] + '@' + matches[0]
 
 
-def build_images(tree, recipes, docker, namespace, version, launcher, *, bundle_images=False, bundle_own_images=False):
+
+def registry_dockerfile(path, recipe_args, sources):
+    """Return rendered build instructions and external base references for preflight.
+
+    Image-valued global ARGs and literal external FROM instructions use the same
+    source mapping. Local multi-stage aliases stay local to the Docker build.
+    """
+    lines, bases, stages, args = [], set(), set(), {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        match = re.fullmatch(r'ARG (\w+_IMAGE)=(\S+)', line)
+        if match:
+            name, default = match.groups()
+            args[name] = image_sources.upstream(recipe_args.get(name, default), sources)
+            line = f'ARG {name}={args[name]}'
+        match = re.fullmatch(r'FROM (\S+)(?: AS (\S+))?', line, re.IGNORECASE)
+        if match:
+            token, alias = match.groups()
+            if token not in stages and token != 'scratch':
+                base = args.get(token.removeprefix('${').removesuffix('}'))
+                if base is None:
+                    if '$' in token:
+                        raise ValueError(f'Unknown Dockerfile base image: {token}')
+                    base = image_sources.upstream(token, sources)
+                    line = 'FROM ' + base + (f' AS {alias}' if alias else '')
+                bases.add(base)
+            if alias:
+                stages.add(alias)
+        lines.append(line)
+    return '\n'.join(lines) + '\n', bases
+
+
+def preflight_sources(tree, docker, recipes, namespace, sources):
+    """Check every build input and push a small probe before expensive compilation."""
+    references = set()
+    for variants in recipes.values():
+        for recipe in variants.values():
+            build = recipe['build']
+            if build:
+                path = tree / 'deployment' / build['context'] / build['dockerfile']
+                _, bases = registry_dockerfile(path, build.get('args', {}), sources)
+                references.update(bases)
+            else:
+                references.add(image_sources.upstream(recipe['upstream'], sources))
+    for reference in sorted(references):
+        try:
+            docker('buildx', 'imagetools', 'inspect', reference, capture=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f'Registry preflight cannot read {reference}. Check the selected registry, TLS trust and Docker login.') from error
+    probe = namespace + '/rokorag-registry-check:preflight'
+    try:
+        docker('build', '--platform', PLATFORM, '-t', probe, '-', input='FROM scratch\nLABEL org.rokorag.purpose=registry-preflight\n')
+        docker('push', probe)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f'Cannot publish {probe}. Check ROKORAG_IMAGE_REPOSITORY and push permissions.') from error
+
+
+def platform_reference(docker, reference):
+    """Resolve a pinned index to its linux/amd64 manifest; reject ambiguous indexes."""
+    repository, digest = reference.split('@')
+    manifest = json.loads(docker('buildx', 'imagetools', 'inspect', '--raw', reference, capture=True))
+    if 'manifests' in manifest:
+        matches = [m['digest'] for m in manifest['manifests']
+                   if m.get('platform', {}).get('os') == 'linux' and m['platform'].get('architecture') == 'amd64']
+        if len(matches) != 1:
+            raise ValueError(f'Expected one linux/amd64 manifest in {reference}')
+        digest = matches[0]
+    if not image_sources.DIGEST.fullmatch(digest):
+        raise ValueError(f'Invalid registry digest for {reference}')
+    return repository + '@' + digest
+
+
+def build_images(tree, recipes, docker, namespace, version, launcher, *, bundle_images=False, bundle_own_images=False, canonical=None):
     images, cached = {}, {}
     bundled_sources = {}
+    sources = image_sources.overrides()
     for name, variants in recipes.items():
         images[name] = {}
         for choice, recipe in variants.items():
@@ -274,13 +346,14 @@ def build_images(tree, recipes, docker, namespace, version, launcher, *, bundle_
                 build = recipe['build']
                 if build:
                     context = (tree / 'deployment' / build['context']).resolve()
-                    command = ['build', '--platform', PLATFORM, '-t', tag, '-f', docker.path(context / build['dockerfile'])]
+                    command = ['build', '--platform', PLATFORM, '-t', tag, '-f', '-']
                     for argument, value in build.get('args', {}).items():
-                        command += ['--build-arg', f'{argument}={value}']
-                    docker(*command, docker.path(context))
+                        command += ['--build-arg', f'{argument}={image_sources.upstream(value, sources) if argument.endswith("_IMAGE") else value}']
+                    instructions, _ = registry_dockerfile(context / build['dockerfile'], build.get('args', {}), sources)
+                    docker(*command, docker.path(context), input=instructions)
                     base = tag
                 else:
-                    base = recipe['upstream']
+                    base = image_sources.upstream(recipe['upstream'], sources)
                     if not re.fullmatch(r'[^\s@]+@sha256:[a-f0-9]{64}', base):
                         raise ValueError(f'{name}: upstream release image must be digest pinned: {base}')
                     docker('pull', '--platform', PLATFORM, base)
@@ -312,7 +385,21 @@ def build_images(tree, recipes, docker, namespace, version, launcher, *, bundle_
                         docker('tag', source, reference)
                     cached[key] = {'reference': reference, 'imageId': image_id, 'sourceReference': source}
                 else:
-                    cached[key] = {'reference': published_digest(docker, tag) if build or recipe['secretAdapter'] else base}
+                    owned = bool(build or recipe['secretAdapter'])
+                    published = published_digest(docker, tag) if owned else base
+                    digest = platform_reference(docker, published).split('@')[1]
+                    if owned:
+                        repository = (canonical or namespace) + '/' + tag.rsplit('/', 1)[1].split(':')[0]
+                        group = 'rokorag'
+                    else:
+                        repository = image_sources.upstream(recipe['upstream'], {}).split('@')[0]
+                        group = repository.split('/')[0]
+                    cached[key] = {'reference': repository + '@' + digest, 'sourceGroup': group, 'platform': PLATFORM}
+                if canonical and 'rokorag' not in sources and (build or recipe['secretAdapter']):
+                    # Verify public visibility without using the publisher's Docker credentials.
+                    with tempfile.TemporaryDirectory() as anonymous:
+                        docker('--config', docker.path(anonymous), 'buildx', 'imagetools', 'inspect',
+                               '--raw', cached[key]['reference'], capture=True)
                 measured = docker.inspect(tag if build or recipe['secretAdapter'] else base).get('Size')
                 if isinstance(measured, int) and measured > 0:
                     cached[key]['sizeBytes'] = measured
@@ -595,19 +682,13 @@ def _build_release(args, timings):
     native_only = getattr(args, 'native_only', False)
     server_only = getattr(args, 'server_only', False)
     prepare_release = getattr(args, 'prepare_release', False)
-    own_images = getattr(args, 'bundle_own_images', False)
-    if own_images and (getattr(args, 'bundle_images', False) or native_only or getattr(args, 'registry_only', False)):
-        raise ValueError('--bundle-own-images cannot be combined with --bundle-images, --native-only or --registry-only.')
-    if native_only and getattr(args, 'bundle_images', False):
-        raise ValueError('--native-only cannot be combined with --bundle-images.')
+    if getattr(args, 'bundle_images', False) or getattr(args, 'bundle_own_images', False):
+        raise ValueError('Bundled-image switches cannot be combined with registry delivery.')
     if args.publish and not args.plan:
         clear_release_archives(output_directory, native_only=native_only, server_only=server_only)
     config = configuration(args.config)
-    bundled = False if own_images or prepare_release else getattr(args, 'bundle_images', False) or config.get('bundleImages', False)
-    if not isinstance(bundled, bool):
-        raise ValueError('bundleImages must be true or false.')
-    if native_only or getattr(args, 'use_registry', False):
-        bundled = False
+    if not native_only and config.get('bundleImages'):
+        raise ValueError('Bundled-image releases have been retired. Configure registry image sources.')
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}', args.version):
         raise ValueError('Version must be a safe Docker tag/file name, at most 64 characters.')
     native_repo = config['nativeRepository']
@@ -639,14 +720,16 @@ def _build_release(args, timings):
                               'sourceMode': 'working-tree' if snapshots else 'committed',
                               'sourceSnapshots': snapshots,
                               'imageRepositoryPrefix': config.get('imageRepositoryPrefix'),
-                              'bundleImages': bundled,
-                              'bundleOwnImages': own_images,
+                              'imageDelivery': 'registry-v1',
+                              'imageSourceOverrides': image_sources.overrides(),
                               'releaseFiles': ([] if server_only else [f'rokorag-native-{args.version}-win-x64.zip']) +
                                               ([] if native_only else [f'rokorag-docker-{args.version}-linux-amd64.tar']),
                               'sourceVersions': versions,
                               'artifacts': recipes}, indent=2))
             return
         namespace = config.get('imageRepositoryPrefix')
+        if not namespace and not prepare_release and not native_only:
+            namespace = json.loads((ROOT / 'build/build.json').read_text(encoding='utf-8')).get('imageRepositoryPrefix')
         if not args.publish:
             raise ValueError('Use --plan to inspect, or --publish to build and push images and assemble the ZIP.')
         if not native_only:
@@ -660,17 +743,14 @@ def _build_release(args, timings):
         # Refuse an old application revision that cannot consume a release manifest.
         if not (tree / 'scripts/deployment/release_artifacts.py').is_file():
             raise ValueError('Commit the release deployment support before building that application revision.')
-        development_registry = None
-        if bundled or own_images or prepare_release:
-            namespace = namespace or 'rokorag-build'
-            print(('Preparing local images for release publication; no image archive or registry push.' if prepare_release else
-                   'Bundling RokoRAG-built images; unmodified upstream images will be pulled during deployment.'
-                   if own_images else 'Bundling all release images: registry startup and image publishing are skipped.'), flush=True)
-        elif namespace is None and not native_only:
-            if not (tree / 'scripts/deployment/registry_trust.py').is_file():
-                raise ValueError('Commit development registry trust support before packaging this application revision.')
-            with stage('Prepare development registry'):
-                namespace, development_registry = start_registry(docker, config)
+        if not native_only and not prepare_release:
+            canonical = image_repository_prefix(namespace)
+            sources = image_sources.overrides()
+            if getattr(args, 'working_tree', False) and 'rokorag' not in sources:
+                raise ValueError('Set ROKORAG_IMAGE_REPOSITORY to the writable development repository before building.')
+            namespace = sources.get('rokorag', canonical)
+            with stage('Check registry sources and push access'):
+                preflight_sources(tree, docker, recipes, namespace, sources)
         native_output = None
         if not server_only:
             # Tests and publish compile from the same snapshot and share one binary identity.
@@ -707,18 +787,9 @@ def _build_release(args, timings):
                 test_launcher(tree, docker, recipes)
             with stage('Build, pull and publish Docker images'):
                 images = build_images(tree, recipes, docker, namespace, args.version, launcher,
-                                      bundle_images=bundled, bundle_own_images=own_images or prepare_release)
+                                      bundle_own_images=prepare_release, canonical=None if prepare_release else canonical)
         if set(images) != set(recipes) or any(set(images[name]) != set(variants) for name, variants in recipes.items()):
             raise ValueError('Release image catalog is incomplete.')
-        if development_registry:
-            # Keep the published repository, tag and digest. Only the hostname
-            # used by deployed clients differs for Windows loopback builds.
-            push_endpoint = namespace.split('/', 1)[0]
-            pull_endpoint = development_registry['endpoint']
-            for variants in images.values():
-                for image in variants.values():
-                    if image['reference'].startswith(push_endpoint + '/'):
-                        image['reference'] = pull_endpoint + image['reference'][len(push_endpoint):]
         payload = work / 'payload'
         with stage('Stage installer payload'):
             stage_payload(tree, native_output, payload)
@@ -731,10 +802,6 @@ def _build_release(args, timings):
             shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
         native_payload = work / 'native-payload'
         split_native_payload(payload, native_payload)
-        if development_registry:
-            certificate = 'development-registry.crt'
-            (payload / certificate).write_text(development_registry['certificate'], encoding='ascii', newline='\n')
-            development_registry = {**development_registry, 'certificate': certificate}
         manifest = {'schemaVersion': 1, 'version': args.version, 'platform': PLATFORM,
                     'sources': {'application': app_revision, 'native': native_revision},
                     'sourceVersions': versions,
@@ -742,10 +809,8 @@ def _build_release(args, timings):
                     'native': {'runtime': 'win-x64', 'selfContained': False,
                                'executable': 'native/win-x64/RokoRAG.Agent.Host.exe'},
                     'images': images, 'validation': {'nativeTests': 'not-run' if server_only else 'passed', 'launcherTests': 'not-run' if native_only else 'passed', 'gpuExecution': 'not-run'}}
-        if development_registry:
-            manifest['developmentRegistry'] = development_registry
-        if bundled or own_images:
-            manifest['imageArchive'] = bundle_local_images(payload, images, docker, timings)
+        if not native_only and not prepare_release:
+            manifest['imageDelivery'] = 'registry-v1'
         manifest['sourceMode'] = 'working-tree' if snapshots else 'committed'
         if snapshots:
             manifest['sourceSnapshots'] = snapshots
@@ -772,12 +837,7 @@ def main():
     parser.add_argument('--native-revision')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--server-only', action='store_true', help='Build the Docker TAR without compiling or packaging Native.')
-    parser.add_argument('--use-registry', action='store_true', help='Override configured bundling and publish images to the registry.')
     selection.add_argument('--native-only', action='store_true', help='Build only the Windows Native ZIP; Docker and Go are not required.')
-    parser.add_argument('--bundle-images', action='store_true',
-                        help='Bundle all runtime images, including upstream services, for installation without registry access.')
-    parser.add_argument('--bundle-own-images', action='store_true',
-                        help='Bundle only RokoRAG-built and secret-adapted images; pull unmodified upstream images during installation.')
     parser.add_argument('--working-tree', action='store_true',
                         help='Build current Git-visible files from both repositories, including uncommitted changes.')
     parser.add_argument('--prepare-release', action='store_true',
@@ -785,33 +845,21 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--plan', action='store_true')
     group.add_argument('--publish', action='store_true')
-    group.add_argument('--registry-only', action='store_true')
+    group.add_argument('--registry-only', action='store_true', help='Start the standalone development registry.')
     try:
         args = parser.parse_args()
-        if args.use_registry and (args.bundle_images or args.bundle_own_images or args.native_only or args.prepare_release):
-            raise ValueError('--use-registry requires a Docker build without image bundling.')
-        if args.server_only and (args.prepare_release or args.registry_only):
-            raise ValueError('--server-only requires --plan or --publish for a Docker TAR.')
-        if args.prepare_release and (args.working_tree or args.bundle_images or args.bundle_own_images or args.native_only or args.registry_only):
-            raise ValueError('--prepare-release requires a complete committed-source build without image bundling.')
-        if args.bundle_own_images and (args.bundle_images or args.native_only or args.registry_only):
-            raise ValueError('--bundle-own-images cannot be combined with --bundle-images, --native-only or --registry-only.')
-        if args.native_only and (args.registry_only or args.bundle_images):
-            raise ValueError('--native-only cannot be combined with --registry-only or --bundle-images.')
-        if args.registry_only and args.bundle_images:
-            raise ValueError('--bundle-images cannot be combined with --registry-only.')
-        if args.working_tree and (args.app_revision != 'HEAD' or args.native_revision):
-            raise ValueError('--working-tree cannot be combined with explicit source revisions.')
         if args.registry_only:
             config = configuration(args.config)
             if config.get('imageRepositoryPrefix'):
-                print(f"Using configured registry {config['imageRepositoryPrefix']}; no local registry is needed.")
-            else:
-                docker = Docker(config['dockerCommand'])
-                docker('version')
-                start_registry(docker, config)
-        else:
-            build_release(args)
+                print(f"Using configured registry {config['imageRepositoryPrefix']}.")
+                return
+            start_registry(Docker(config['dockerCommand']), config)
+            return
+        if args.prepare_release and (args.working_tree or args.native_only or args.server_only):
+            raise ValueError('--prepare-release requires a complete committed-source build.')
+        if args.working_tree and (args.app_revision != 'HEAD' or args.native_revision):
+            raise ValueError('--working-tree cannot be combined with explicit source revisions.')
+        build_release(args)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Release build failed: {error}\n')
 

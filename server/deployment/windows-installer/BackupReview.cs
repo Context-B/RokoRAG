@@ -33,8 +33,11 @@ internal static class BackupReview
         string identity = ReadIdentity(identityFile);
         var release = SetupRelease.Incoming.Stage();
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release.Payload, "release-manifest.json")))!.AsObject();
-        string Image(string service) => (string)manifest["images"]![service]!["default"]!["reference"]!;
-        string console = Image("console"), postgres = Image("postgres");
+        var state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RokoRAG", "deployments", SetupInstallation.Name);
+        var referencesByService = JsonNode.Parse(Commands.Run(PackageLayout.Python(release.Payload),
+            ["-m", "scripts.deployment.image_sources", release.Payload, state], release.Payload))!;
+        string console = (string)referencesByService["console"]!, postgres = (string)referencesByService["postgres"]!;
         string? installation = null;
         if (File.Exists(SetupInstallation.ProfilePath))
         {
@@ -75,20 +78,7 @@ internal static class BackupReview
             {
                 progress.Report("Preparing the recovery images…");
                 string[] references = [console, postgres];
-                if (manifest["developmentRegistry"] is JsonObject registry)
-                    Installation.TrustDevelopmentRegistry(commands, release.Payload, manifest, registry, references);
-                var archive = manifest["imageArchive"];
-                var bundled = archive?["references"]?.AsArray().Select(item => (string)item!).Intersect(references).ToArray() ?? [];
-                if (bundled.Length > 0)
-                {
-                    var selected = Path.Combine(directory, "recovery-images.tar");
-                    Commands.Run(PackageLayout.Python(release.Payload), ["-m", "scripts.deployment.windows_images"],
-                        release.Payload, JsonSerializer.Serialize(new {source = Path.Combine(release.Payload, "images", "local-images.tar"),
-                            destination = selected, references = bundled}));
-                    commands.Wsl("image", "load", "--quiet", "--input", selected);
-                    File.Delete(selected);
-                }
-                foreach (string image in references.Except(bundled))
+                foreach (string image in references)
                 {
                     if (!Regex.IsMatch(image, "@sha256:[0-9a-f]{64}\\z"))
                         throw new InvalidDataException("The recovery release requires digest-pinned registry images.");

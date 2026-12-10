@@ -124,6 +124,10 @@ def native_path(root):
 def select_images(root, config, stack):
     data = read_manifest(root)
     template = json.loads((Path(root) / 'deployment/swarm/stack.template.json').read_text())
+    from scripts.deployment import image_sources
+    from scripts.deployment.installation_paths import installation_directory
+    registry = data.get('imageDelivery') == 'registry-v1'
+    sources = image_sources.receipt(root, installation_directory(config['stack'])) if registry else {}
     selected = {}
     for name, service in stack['services'].items():
         choice = variant(name, config['settings'])
@@ -141,7 +145,9 @@ def select_images(root, config, stack):
                     r'(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})', reference):
                 raise ValueError(f'{name}: release image must have a Docker version tag or digest.')
             prefix = config.get('image_repository_prefix')
-            if prefix:
+            if registry:
+                reference = image_sources.resolve(artifact, sources)
+            elif prefix:
                 prefix = validate_repository_prefix(prefix)
                 if expected['build'] or expected['secretAdapter']:
                     reference = prefix + '/' + reference.rsplit('/', 1)[-1]
@@ -179,12 +185,41 @@ def bundled_references(manifest):
     return set(references)
 
 
+def verify_registry_image(docker, reference, verbose=False):
+    """Verify a linux/amd64 manifest binding or acquire it with an engine-verified pull."""
+    _, separator, digest = reference.partition('@')
+    if not separator or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+        raise ValueError(f'Expected a registry manifest digest for {reference}')
+    info = docker.inspect('image', reference) or {}
+    digests = {entry.rsplit('@', 1)[-1] for entry in info.get('RepoDigests') or []}
+    if digest not in digests and (info.get('Descriptor') or {}).get('digest') != digest:
+        try:
+            docker.run('pull', '--platform', PLATFORM, reference, stream=verbose)
+        except Exception as error:
+            raise ValueError(f'Cannot pull {reference}: {error}') from error
+        info = docker.inspect('image', reference) or {}
+    if (info.get('Os'), info.get('Architecture')) != ('linux', 'amd64'):
+        raise ValueError(f'Expected {PLATFORM} content for {reference}.')
+
+
 def pull_images(root, docker, config, stack, *, rebuild=False, verbose=False):
     if rebuild:
         raise ValueError('--rebuild is a source-development option, not a release installation option.')
-    selected = select_images(root, config, stack)  # Validate all before pulling anything.
     from scripts.deployment.registry_trust import trust_bundle_registry
     manifest = read_manifest(root)
+    if manifest.get('imageDelivery') == 'registry-v1':
+        from scripts.deployment import image_sources
+        from scripts.deployment.installation_paths import installation_directory
+        image_sources.receipt(root, installation_directory(config['stack']), capture=True)
+    selected = select_images(root, config, stack)  # Validate all before pulling anything.
+    if manifest.get('imageDelivery') == 'registry-v1':
+        # Keep both the current installation and the candidate runnable before migration.
+        prior = set(config.get('images', {}).values())
+        for reference in sorted(prior.union(selected.values())):
+            verify_registry_image(docker, reference, verbose)
+        config['images'] = dict(selected)
+        config['image_inputs'] = {name: fingerprint(ref) for name, ref in selected.items()}
+        return
     bundled = bundled_references(manifest).intersection(selected.values())
     if bundled:
         # Loading only the manager would leave worker nodes unable to run these images.

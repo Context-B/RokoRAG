@@ -258,7 +258,7 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             $label = "windows-$Version-" + [guid]::NewGuid().ToString('N')
             $archives = Join-Path $stage 'archives'
             Write-Host "Building application images and Native from the working tree ($label)."
-            & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/build_release.py') --working-tree --bundle-own-images --publish --config $releaseConfig --version $label --output-directory $archives
+            & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/build_release.py') --working-tree --publish --config $releaseConfig --version $label --output-directory $archives
             $zip = Join-Path $archives "rokorag-native-$label-win-x64.zip"
             if (!$UnsignedForTesting) {
                 & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/sign_native.py') --zip-path $zip
@@ -284,16 +284,10 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
         if (!$UnsignedForTesting -and (Get-AuthenticodeSignature -LiteralPath (Join-Path $nativePath $native.native.executable)).Status -ne 'Valid') {
             throw "Windows signing or verification failed for $($native.native.executable): expected a valid Authenticode signature."
         }
-        function Assert-InstallerImageReferences($Images, $Archive) {
+        function Assert-InstallerImageReferences($Images) {
             foreach ($variants in $Images.Values) {
                 foreach ($image in $variants.Values) {
                     $reference = [string]$image.reference
-                    if ($Archive -and $reference -cin $Archive.references) {
-                        if ($image.imageId -cnotmatch '^sha256:[a-f0-9]{64}$' -or $image.sourceReference -like '*@sha256:*') {
-                            throw "Only locally built images with recorded image IDs may be archived: $reference"
-                        }
-                        continue
-                    }
                     if ($reference -notmatch '@sha256:[a-f0-9]{64}$') { throw 'Use a published, digest-pinned registry release for the Windows installer.' }
                     # An unqualified image uses Docker Hub. Only a registry authority
                     # before the first slash can make the target depend on local hosting.
@@ -308,16 +302,9 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
                 }
             }
         }
-        Assert-InstallerImageReferences $application.images $application.imageArchive
-        $archivePath = $application.imageArchive.path
-        if ($application.imageArchive) {
-            if ($archivePath -cne 'images/local-images.tar' -or !$application.imageArchive.references.Count -or
-                !$application.files.Contains($archivePath) -or $application.files[$archivePath] -ne $application.imageArchive.sha256) {
-                throw 'The local image archive must be covered by the release manifest.'
-            }
-            $archiveSource = Join-Path $appPath $archivePath
-            $archiveName = "RokoRAG-images-$Version.tar"
-        }
+        if ($application.imageDelivery -ne 'registry-v1' -or $application.imageArchive) { throw 'Build a registry-based application release first.' }
+        Assert-InstallerImageReferences $application.images
+        $archivePath = $null
         if (!(Select-String -LiteralPath (Join-Path $appPath 'scripts/deployment/windows_plan.py') -SimpleMatch "'--installer-input'" -Quiet)) {
             throw 'Build a coordinated release that includes Windows installer support.'
         }
@@ -377,7 +364,7 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
         $remoteFiles += Get-VerifiedRuntime ($runtime.'aspnetcore-runtime'.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like '*.exe' } | Select-Object -First 1) 'AspNet'
         @{ WslMinimumVersion = '3.0.5'; DotNetMinimumVersion = $runtime.runtime.version; InstallerVersion = $Version; UpgradeFrom = $UpgradeFrom; UpgradeFromId = $upgradeFromId } | ConvertTo-Json |
             Set-Content -LiteralPath (Join-Path $app 'installer-manifest.json') -Encoding utf8NoBOM
-        $bundle = Join-Path $output $(if ($UnsignedForTesting) { 'RokoRAG-Setup-unsigned-test.exe' } else { 'RokoRAG-Setup.exe' })
+        $bundle = Join-Path $output (Get-SetupFileName $Version -Unsigned:$UnsignedForTesting)
         $unsigned = Join-Path $stage 'unsigned-bundle.exe'
         & $Wix build -arch x64 -d "Version=$Version" -d "SetupBuild=$fileVersion" -d "Stage=$machine" -out (Join-Path $stage 'Native.msi') (Join-Path $installer 'Native.wxs')
         $components = Join-Path $stage 'ApplicationFiles.wxs'
@@ -393,7 +380,7 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
         $appBytes = (Get-ChildItem -LiteralPath $app -Recurse -File -Force | Measure-Object Length -Sum).Sum
         $machineBytes = (Get-ChildItem -LiteralPath $machine -Recurse -File -Force | Measure-Object Length -Sum).Sum
         $cacheBytes = (Get-Item -LiteralPath (Join-Path $stage 'Native.msi'), (Join-Path $stage 'Application.msi') | Measure-Object Length -Sum).Sum
-        $archiveBytes = if ($archivePath) { (Get-Item -LiteralPath $archiveSource).Length } else { 0 }
+        $archiveBytes = 0
         $dataBytes = [long](& dotnet (Join-Path $app 'RokoRAG.Setup.dll') --measure-clean-install $archiveBytes)
         if ($dataBytes -le 0) { throw 'The staged wizard could not size its clean installation.' }
         & $Wix build -arch x64 -ext WixToolset.Netfx.wixext -d "Version=$Version" -d "SetupDllSha256=$setupDllSha256" -d "AppBytes=$([long]$appBytes)" -d "MachineBytes=$([long]$machineBytes)" -d "CacheBytes=$([long]$cacheBytes)" -d "ArchiveBytes=$archiveBytes" -d "DataBytes=$dataBytes" -d "Output=$stage" -d "Bootstrapper=$bootstrapper" -d "Runtime=$($runtime.runtime.version)" @remoteFiles -out $unsigned (Join-Path $installer 'Bundle.wxs')
@@ -415,21 +402,10 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             if ((Get-FileHash -LiteralPath $completed).Hash -ne (Get-FileHash -LiteralPath $pending).Hash) {
                 throw 'The copied installer did not pass checksum verification.'
             }
-            # The image TAR can exceed MSI cabinet limits. Publish the matching
-            # versioned sidecar completely before making the new EXE visible.
-            if ($archivePath) {
-                $archiveTemp = "$pending.tar"
-                try {
-                    [IO.File]::Copy($archiveSource, $archiveTemp)
-                    if ((Get-FileHash -LiteralPath $archiveTemp).Hash -ne $application.imageArchive.sha256) { throw 'Copied image archive checksum mismatch.' }
-                    [IO.File]::Move($archiveTemp, (Join-Path $output $archiveName), $true)
-                } finally { [IO.File]::Delete($archiveTemp) }
-            }
             [IO.File]::Move($pending, $bundle, $true)
         } finally { [IO.File]::Delete($pending) }
         Write-Host "Built RokoRAG Setup $Version."
         Write-Output $bundle
-        if ($archivePath) { Write-Output (Join-Path $output $archiveName) }
     } finally {
         if ($ownedStage) {
             try {
