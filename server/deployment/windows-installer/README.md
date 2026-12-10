@@ -14,7 +14,8 @@ For an older or interrupted installation, open the latest setup bundle and
 choose **Uninstall**, or run `RokoRAG-Setup-<installer-version>.exe /uninstall` as the Windows
 account that installed RokoRAG. The latest bundle supplies the cleanup code.
 
-Confirming removal stops RokoRAG and deletes its active and recovery WSLC disks
+Confirming removal terminates the dedicated RokoRAG WSLC session directly.
+Setup verifies termination before deleting the active and recovery WSLC disks
 before Windows plans package removal. This frees their allocated space without
 mounting them or staging an update. The purge removes the accounts, index,
 settings, installed releases, and the machine-wide Native service. Windows

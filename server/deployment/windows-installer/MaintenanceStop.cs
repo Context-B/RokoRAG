@@ -87,14 +87,17 @@ internal static class MaintenanceStop
     internal static void Stop(bool uninstall)
     {
         var wslc = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
-        if (uninstall && File.Exists(wslc))
+        if (uninstall)
         {
-            Match session;
-            try { session = FindSession(wslc); }
-            catch (Exception error) when (!Running() && (error is IOException || error is System.ComponentModel.Win32Exception))
+            Match session = Match.Empty;
+            if (File.Exists(wslc))
             {
-                // Support removal with a broken WSLC installation. The purge still checks disk sharing violations.
-                return;
+                try { session = FindSession(wslc); }
+                catch (Exception error) when (!Running() && (error is IOException || error is System.ComponentModel.Win32Exception))
+                {
+                    // Support removal with a broken WSLC installation. The purge still checks disk sharing violations.
+                    return;
+                }
             }
             if (session.Success)
             {
@@ -112,16 +115,17 @@ internal static class MaintenanceStop
                     if (!host.WaitForExit(10000)) throw new IOException("The RokoRAG runtime host did not exit.");
                 }
             }
+            if (Running())
+                throw new IOException("A RokoRAG runtime host is still using the installation. Close it and retry uninstall.");
+            return;
         }
         if (EventWaitHandle.TryOpenExisting(EventName, out var handle))
             using (handle) handle.Set();
-        // A normal stop drains PostgreSQL. Uninstall only waits for a remaining launcher to exit.
+        // Control and upgrade stops allow PostgreSQL to drain before the deployment is reused.
         var timeout = Stopwatch.StartNew();
-        var limit = uninstall ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(5);
-        while (Running() && timeout.Elapsed < limit) Thread.Sleep(250);
+        while (Running() && timeout.Elapsed < TimeSpan.FromMinutes(5)) Thread.Sleep(250);
         if (Running()) throw new TimeoutException("RokoRAG is still stopping. Retry setup after it stops.");
 
-        if (uninstall && !File.Exists(wslc)) return;
         if (FindSession(wslc).Success)
             throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
     }
