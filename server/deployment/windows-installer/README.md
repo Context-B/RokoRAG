@@ -17,6 +17,12 @@ and supply administrator credentials at the Windows prompt. A domain account
 can approve removal if it has administrator rights on this PC. The installation
 owner can be signed out. Unattended removal requires an elevated process.
 
+For an older installation without machine registration, start uninstall from
+the account that installed it. Setup remembers that account if another
+administrator supplies the Windows credentials. If the legacy installation
+uses custom disk storage, select its existing disk folder when prompted.
+Both installation types use the same disk and profile cleanup after discovery.
+
 Setup asks the deployment host to stop and checks that its disks are available
 before deleting the active and recovery WSLC disks. This frees their allocated space without
 mounting them or staging an update. The purge removes the accounts, index,

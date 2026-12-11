@@ -46,6 +46,23 @@ internal static class LauncherLocks
     const int MoreData = 234;
     const uint Query = 0x1000, Synchronize = 0x100000, Terminate = 1;
 
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
+
+    // UAC can substitute another administrator's token. Resolve the original
+    // account from the still-running bundle rather than its command line.
+    internal static string InitiatingAccount(int requester)
+    {
+        using var process = OpenProcess(Query, false, requester);
+        if (process.IsInvalid || !ImagePath(process).Equals(System.Windows.Forms.Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("Cannot verify the initiating installer.");
+        const uint tokenQuery = 8;
+        if (!OpenProcessToken(process, tokenQuery, out var token)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        using (token)
+        using (var identity = new System.Security.Principal.WindowsIdentity(token.DangerousGetHandle()))
+            return identity.User!.Value;
+    }
+
     internal static Identity[] Find(string launcher)
     {
         var directory = Path.GetDirectoryName(launcher)!;

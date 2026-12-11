@@ -23,12 +23,11 @@ internal sealed class Bootstrapper : BootstrapperApplication
     LaunchAction action;
     bool registered, ownsStop, finished, operationStarted, showingResult;
     bool desktopRuntimeReady, aspNetRuntimeReady, foundRelatedBundle;
-    bool explicitUninstall, deletingLocalData;
+    bool explicitUninstall;
     bool machineDataRemoved;
     bool planningAfterNativeRecovery;
     bool deleteExports;
     string[] externalExports = Array.Empty<string>();
-    string? remainingDeployment;
     readonly HashSet<string> relatedVersions = new(StringComparer.OrdinalIgnoreCase);
     Guid? nativeAfterApply;
     Mutex? nativeMaintenance;
@@ -42,12 +41,12 @@ internal sealed class Bootstrapper : BootstrapperApplication
 
     static int Main(string[] args)
     {
-        if (args.Length == 3 && args[0] == "--purge-machine-deployment" &&
+        if (args.Length == 4 && args[0] == "--purge-machine-deployment" && int.TryParse(args[3], out int initiatingProcess) &&
             args[1] is ("exports" or "keep") && args[2] is ("review" or "quiet"))
         {
             // Legacy custom disks require the shell folder picker, which needs STA.
             int exitCode = 1603;
-            var review = new Thread(() => exitCode = MachineRemoval.Run(args[1] == "exports", args[2] == "review"));
+            var review = new Thread(() => exitCode = MachineRemoval.Run(args[1] == "exports", args[2] == "review", initiatingProcess));
             review.SetApartmentState(ApartmentState.STA);
             review.Start();
             review.Join();
@@ -403,20 +402,14 @@ internal sealed class Bootstrapper : BootstrapperApplication
                     }
                     planningAfterNativeRecovery = false;
                 }
-                if (!explicitUninstall || MachineRemoval.Owner == null)
+                if (!explicitUninstall)
                 {
-                    if (explicitUninstall)
-                    {
-                        DeploymentPurge.Check(Path.Combine(MaintenanceStop.Root, "update.lock"));
-                        DeploymentPurge.Check(Path.Combine(MaintenanceStop.Root, "start.lock"));
-                        if (HasDeploymentFiles()) Directory.CreateDirectory(MaintenanceStop.Root);
-                    }
                     if (Directory.Exists(MaintenanceStop.Root))
                     {
                         maintenanceLock = MaintenanceStop.UpdateLock();
                         startupLock = MaintenanceStop.StartLock();
-                        if (!explicitUninstall && (File.Exists(Path.Combine(MaintenanceStop.Root, "update.json")) ||
-                            File.Exists(Path.Combine(MaintenanceStop.Root, "settings-rollback.json"))))
+                        if (File.Exists(Path.Combine(MaintenanceStop.Root, "update.json")) ||
+                            File.Exists(Path.Combine(MaintenanceStop.Root, "settings-rollback.json")))
                             throw new InvalidOperationException("Open RokoRAG Setup to resume an update, or Control to recover settings, before continuing.");
                         ownsStop = MaintenanceStop.Pending;
                     }
@@ -444,19 +437,19 @@ internal sealed class Bootstrapper : BootstrapperApplication
                     // Coordinated releases run from their protected release directory.
                     // Keep serving until the incoming wizard has verified disks and images.
                     bool coordinatedInstall = action == LaunchAction.Install && MaintenanceStop.ActiveRelease() != null;
-                    if (!coordinatedInstall && (MaintenanceStop.Running() || explicitUninstall && HasDeploymentFiles()))
+                    if (!coordinatedInstall && MaintenanceStop.Running())
                     {
-                        if (Interactive && !explicitUninstall && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
+                        if (Interactive && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
                         { Finish(1602); return; }
                         engine.Log(LogLevel.Standard, Interactive ? "User confirmed the RokoRAG shutdown." : "Stopping RokoRAG for unattended maintenance.");
-                        if (!ownsStop && !explicitUninstall)
+                        if (!ownsStop)
                         {
                             var active = MaintenanceStop.ActiveRelease() ?? throw new InvalidOperationException("Setup could not identify the running RokoRAG release.");
                             MaintenanceStop.Record(active.Id);
                             ownsStop = true;
                         }
                         window.SetStatus("Stopping RokoRAG…", working: true);
-                        await Task.Run(() => MaintenanceStop.Stop(explicitUninstall));
+                        await Task.Run(MaintenanceStop.Stop);
                     }
                 }
                 window.SetStatus("Closing RokoRAG Setup and Control…", working: true);
@@ -480,17 +473,17 @@ internal sealed class Bootstrapper : BootstrapperApplication
                         Title = "Select external backups to delete, or cancel to keep external files" };
                     if (picker.ShowDialog(window) == DialogResult.OK) externalExports = picker.FileNames;
                 }
-                if (MachineRemoval.Owner != null)
+                window.SetStatus("Checking deployment ownership and removing installation files…", working: true);
+                int result = await Task.Run(() => MachineRemoval.Launch(deleteExports, Interactive));
+                if (result != 0 && result != MachineRemoval.NoDeployment)
+                { Finish(result, "Deployment removal did not complete. Resolve the reported issue and retry uninstall."); return; }
+                if (result == 0)
                 {
-                    int result = await Task.Run(() => MachineRemoval.Launch(deleteExports, Interactive));
-                    if (result != 0) { Finish(result, "Deployment removal did not complete. Resolve the reported issue and retry uninstall."); return; }
                     machineDataRemoved = true;
-                    foreach (string path in externalExports) DeploymentPurge.RemoveSelectedExport(path);
                     controller = Guid.TryParse(Registry.GetValue(@"HKEY_LOCAL_MACHINE\" + MachineRemoval.Record, "Controller", null) as string,
                         out var registeredController) ? registeredController : Guid.Empty;
                 }
-                else await CleanDeployment();
-                if (remainingDeployment != null) throw new IOException(remainingDeployment);
+                foreach (string path in externalExports) DeploymentPurge.RemoveSelectedExport(path);
                 nativeAfterApply = controller;
             }
             window.SetStatus(action == LaunchAction.Uninstall ? "Removing the RokoRAG launcher…" : "Preparing Windows components…", working: true);
@@ -559,45 +552,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
 
     protected override void OnProgress(ProgressEventArgs args) => Post(() => window.ShowProgress(args.OverallPercentage));
 
-    static bool HasDeploymentFiles() =>
-        Directory.Exists(MaintenanceStop.Root) ||
-        Directory.Exists(Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag")) ||
-        File.Exists(Path.Combine(MaintenanceStop.Vendor, "wsl", "rokorag", "storage.vhdx")) ||
-        File.Exists(Path.Combine(MaintenanceStop.Vendor, "wsl", "rokorag", "swap.vhdx"));
-
-    async Task CleanDeployment()
-    {
-        while (true)
-        {
-            try
-            {
-                deletingLocalData = true;
-                window.SetStatus("Removing RokoRAG disks and installation files…", working: true);
-                await Task.Run(() =>
-                {
-                    var errors = new List<string>();
-                    void TryRemove(Action remove)
-                    {
-                        try { remove(); }
-                        catch (Exception error) { errors.Add(error.Message); }
-                    }
-                    TryRemove(() => DeploymentPurge.Files(MaintenanceStop.Vendor, deleteExports));
-                    foreach (string export in externalExports) TryRemove(() => DeploymentPurge.RemoveSelectedExport(export));
-                    TryRemove(DeploymentPurge.RemoveUserIntegration);
-                    if (errors.Count != 0) throw new IOException(string.Join(Environment.NewLine, errors));
-                });
-                if (ownsStop) { MaintenanceStop.Clear(); ownsStop = false; }
-                remainingDeployment = null;
-                return;
-            }
-            catch (Exception error)
-            {
-                engine.Log(LogLevel.Error, error.Message);
-                remainingDeployment = error.Message;
-                    if (!Interactive || !await Confirm(error.Message + "\nRetry these files now?", "Retry", "Cancel removal")) return;
-            }
-        }
-    }
+    static bool HasDeploymentFiles() => MachineRemoval.HasLegacyDeployment(MaintenanceStop.Vendor);
 
     protected override void OnExecuteFilesInUse(ExecuteFilesInUseEventArgs args)
     {
@@ -623,11 +578,6 @@ internal sealed class Bootstrapper : BootstrapperApplication
                 bool pendingReboot = await Task.Run(MachineInstallation.RemoveRemainingApplication);
                 var cleanup = await Task.Run(() => NativeCleanup.Run(controller, Interactive, purge: true));
                 if (cleanup.Code == 0 && !machineDataRemoved) FinishUserCleanup();
-                if (remainingDeployment != null)
-                {
-                    Finish(1603, "Uninstall incomplete. Run this setup bundle again after resolving these items.\n" + remainingDeployment + "\n" + cleanup.Message);
-                    return;
-                }
                 if (cleanup.Code == 0 && (pendingReboot || args.Restart != ApplyRestart.None))
                     Finish(3010, cleanup.Message + " Restart Windows to finish uninstalling RokoRAG.");
                 else Finish(cleanup.Code, cleanup.Message, retryNative: cleanup.Code is not (0 or 3010));
@@ -716,7 +666,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
     void Restore()
     {
         ReleaseStartupLock();
-        if (!ownsStop || deletingLocalData) return;
+        if (!ownsStop) return;
         MaintenanceStop.Restore();
         ownsStop = false;
     }
