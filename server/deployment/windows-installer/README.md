@@ -11,12 +11,14 @@ deployer and asks for Windows elevation when preparing the machine or Native.
 
 In **Settings → Apps → Installed apps**, choose **RokoRAG → Uninstall**.
 For an older or interrupted installation, open the latest setup bundle and
-choose **Uninstall**, or run `RokoRAG-Setup-<installer-version>.exe /uninstall` as the Windows
-account that installed RokoRAG. The latest bundle supplies the cleanup code.
+choose **Uninstall**, or run `RokoRAG-Setup-<installer-version>.exe /uninstall`.
+For a machine-registered deployment, another Windows user can start removal
+and supply administrator credentials at the Windows prompt. A domain account
+can approve removal if it has administrator rights on this PC. The installation
+owner can be signed out. Unattended removal requires an elevated process.
 
-Confirming removal terminates the dedicated RokoRAG WSLC session directly.
-Setup verifies termination before deleting the active and recovery WSLC disks
-before Windows plans package removal. This frees their allocated space without
+Setup asks the deployment host to stop and checks that its disks are available
+before deleting the active and recovery WSLC disks. This frees their allocated space without
 mounting them or staging an update. The purge removes the accounts, index,
 settings, installed releases, and the machine-wide Native service. Windows
 requests administrator approval for machine components. Setup reports files
@@ -27,6 +29,8 @@ Original documents in watched folders stay in place. Setup asks about exported
 backups and defaults to keeping them. If you choose deletion, it also lets you
 select external backup packages. Unattended uninstall keeps exported backups.
 Run setup under the owning Windows account to maintain the installation.
+In single-identity mode, consider a dedicated service account for Native file
+access if the personal account selected at setup might become unavailable.
 
 Updates, repairs, and rollback do not run deployment cleanup. For release
 acceptance, install two successive cleanup-capable bundles on a disposable

@@ -337,6 +337,10 @@ public partial class SetupWindow : Window
                 }
                 else
                 {
+                    // Fresh Windows profiles use Personal mode. Respect an existing deployment's identity choice.
+                    if (!File.Exists(SetupInstallation.ProfilePath) ||
+                        (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["settings"]?["MCP_IDENTITY_MODE"] == "native_single_user")
+                        Description.Text += " For single-identity access, consider a dedicated service account if a personal account might become unavailable.";
                     var password = PasswordField("Windows account _password");
                     var create = new CheckBox { Content = "Create this local account if it doesn’t exist", IsChecked = createLocalAccount };
                     Fields.Children.Add(create);
@@ -788,7 +792,7 @@ public partial class SetupWindow : Window
             string? bundle = null;
             if (Guid.TryParse((string?)record?["ProviderKey"], out var id))
                 bundle = Microsoft.Win32.Registry.GetValue(
-                    $@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{id:B}",
+                    $@"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{id:B}",
                     "BundleCachePath", null) as string;
             if (!File.Exists(bundle))
             {
@@ -855,6 +859,7 @@ public partial class SetupWindow : Window
         step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
         var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret, InstanceName = instanceName };
+        MachineBroker? installBroker = null;
         try
         {
             Report("Checking storage and saving setup choices");
@@ -892,7 +897,9 @@ public partial class SetupWindow : Window
                          (string?)DeploymentProfile.Read(SetupInstallation.ProfilePath).Document["ingress"]?["mode"] is "manual" or "acme")
                     AdvancedConfiguration.SaveDraftCertificate(Guid.NewGuid().ToString("N"), generated: true);
                 Report("Requesting Windows approval and connecting to the administrator helper");
-                using var machine = await RequestWindowsApproval("check and configure the Native file service");
+                var machine = installBroker = await RequestWindowsApproval("check and configure the Native file service");
+                var deploymentDisk = Path.Combine(DeploymentProfile.Read(SetupInstallation.ProfilePath).Storage, SetupInstallation.Name);
+                await Task.Run(() => machine.Run(new { operation = "register-deployment", disk = deploymentDisk }));
                 Report("Checking the WSL session name");
                 await Task.Run(SetupInstallation.CheckSessionName);
                 Report("Inspecting the Native file service");
@@ -940,6 +947,7 @@ public partial class SetupWindow : Window
                     string summary = await Task.Run(() => UpgradeCoordinator.RestoreBackup(selected.Package, identityKey, recovery,
                         progress, ChooseRestoreSync, machine, inputs));
                     replacementInput = null;
+                    await Task.Run(() => RegisterInstalledPairing(machine));
                     step = 8;
                     Render();
                     Feedback.Text = "Backup restored. The Console is ready.\n" + summary;
@@ -963,6 +971,7 @@ public partial class SetupWindow : Window
                 await Task.Run(() => UpgradeCoordinator.RunIncomplete(reviewed, inputs, progress));
             }
             administratorSecret = null;
+            if (installBroker != null) await Task.Run(() => RegisterInstalledPairing(installBroker));
             step = 8; Render();
             Feedback.Text = SetupInstallation.CurrentStatus().Error ?? "";
         }
@@ -973,10 +982,20 @@ public partial class SetupWindow : Window
         finally
         {
             SetInstalling(false);
+            installBroker?.Dispose();
             if (Fields.Children.OfType<ProgressBar>().FirstOrDefault() is { } bar)
                 bar.Visibility = Visibility.Collapsed;
             Cancel.IsEnabled = true; Next.IsEnabled = true;
         }
+    }
+
+    static void RegisterInstalledPairing(MachineBroker machine)
+    {
+        var installation = SetupInstallation.Open();
+        var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
+        var controller = Guid.Parse((string)identity!["controller_id"]!);
+        var disk = Path.Combine(DeploymentProfile.Read(SetupInstallation.ProfilePath).Storage, SetupInstallation.Name);
+        machine.Run(new { operation = "register-deployment", disk, controller });
     }
 
     void ShowInstallFailure(string operation, Exception error)

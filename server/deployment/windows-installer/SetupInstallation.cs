@@ -27,7 +27,7 @@ internal static class SetupInstallation
     static string Exe => Environment.ProcessPath!;
     static string StatusEvent => MaintenanceStop.EventName;
     static string PublishEvent => StatusEvent + ".publish";
-    static string StableExe => Path.Combine(Path.GetDirectoryName(Root)!, "Programs", "RokoRAG.Setup.exe");
+    static string StableExe => MaintenanceStop.Launcher;
     static string CurrentSid { get { using var user = WindowsIdentity.GetCurrent(); return user.User!.Value; } }
     internal static string Account { get { using var user = WindowsIdentity.GetCurrent(); return user.Name; } }
     internal static bool HasNative => NativeServiceAccount != null;
@@ -288,6 +288,12 @@ internal static class SetupInstallation
         if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return 1;
         using var stop = new EventWaitHandle(false, EventResetMode.ManualReset, StatusEvent, out bool owner);
         if (!owner) return 0;
+        var security = new System.Security.AccessControl.EventWaitHandleSecurity();
+        foreach (var sid in new[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+            security.AddAccessRule(new System.Security.AccessControl.EventWaitHandleAccessRule(sid,
+                System.Security.AccessControl.EventWaitHandleRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        using var uninstall = EventWaitHandleAcl.Create(false, EventResetMode.ManualReset,
+            @"Global\RokoRAG." + CurrentSid + ".uninstall", out _, security);
         var transaction = UpgradeCoordinator.Pending;
         if (!maintenance && transaction is { BackupRestore: true, Phase: not ("committed" or "restored") }) return 1;
         if (maintenance && (transaction?.Phase != "candidate" || transaction.To != SetupRelease.Incoming.Id)) return 1;
@@ -300,6 +306,10 @@ internal static class SetupInstallation
         string stage = "starting";
         string? activity = null;
         Installation? installation = null;
+        var stopWait = ThreadPool.RegisterWaitForSingleObject(uninstall, (_, _) =>
+        {
+            try { stop.Set(); } catch (ObjectDisposedException) { /* The host has already exited. */ }
+        }, null, Timeout.Infinite, true);
         void Set(string value, string? error = null, string? imagePullDetails = null) =>
             Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity, imagePullDetails,
                 ImageReferences: installation?.ImageReferences)));
@@ -378,6 +388,7 @@ internal static class SetupInstallation
             Set("failed", $"Setup stopped at {activity ?? stage}. {message} ({error.GetType().Name})");
             return 1;
         }
+        finally { stopWait.Unregister(null); }
     }
 
     internal static void SaveReadinessFailure(string statePath, string profilePath, string? activity, ReadinessFailure failure,

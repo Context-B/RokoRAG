@@ -15,7 +15,11 @@ internal static class MaintenanceStop
 {
     internal static readonly string Vendor = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG");
     internal static readonly string Root = Path.Combine(Vendor, "setup");
-    internal static readonly string Launcher = Path.Combine(Vendor, "Programs", "RokoRAG.Setup.exe");
+    internal static readonly string Launcher = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RokoRAG", "Programs", "RokoRAG.Setup.exe");
+    internal static string? DeploymentSid => Microsoft.Win32.Registry.GetValue(
+        @"HKEY_LOCAL_MACHINE\SOFTWARE\Context B\RokoRAG\Installer", "AccountSid", null) as string;
+    internal static bool Removing => Microsoft.Win32.Registry.GetValue(
+        @"HKEY_LOCAL_MACHINE\SOFTWARE\Context B\RokoRAG\DeploymentRemoval", "Removing", null) is 1;
     internal static string EventName
     {
         get { using var current = WindowsIdentity.GetCurrent(); return $@"Local\RokoRAG.{current.User!.Value}.setup-Wsl-owner"; }

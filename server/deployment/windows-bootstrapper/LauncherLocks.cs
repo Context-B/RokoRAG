@@ -42,8 +42,6 @@ internal static class LauncherLocks
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(SafeProcessHandle handle, uint flags, StringBuilder path, ref int length);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(SafeProcessHandle handle, uint code);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(SafeProcessHandle handle, uint access, out SafeAccessTokenHandle token);
-    [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid id, uint flags, SafeAccessTokenHandle token, out IntPtr path);
 
     const int MoreData = 234;
     const uint Query = 0x1000, Synchronize = 0x100000, Terminate = 1;
@@ -124,20 +122,9 @@ internal static class LauncherLocks
     internal static int ElevatedForce(int requester)
     {
         using var process = OpenProcess(Query | Synchronize, false, requester);
-        if (process.IsInvalid || !ImagePath(process).Equals(System.Windows.Forms.Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
-            !OpenProcessToken(process, 0x000E, out var token)) // Query, duplicate and impersonate for SHGetKnownFolderPath.
+        if (process.IsInvalid || !ImagePath(process).Equals(System.Windows.Forms.Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
             return 5;
-        using (token)
-        {
-            var localAppData = new Guid("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
-            Marshal.ThrowExceptionForHR(SHGetKnownFolderPath(ref localAppData, 0, token, out var path));
-            try
-            {
-                var launcher = Path.Combine(Marshal.PtrToStringUni(path)!, "RokoRAG", "Programs", "RokoRAG.Setup.exe");
-                Force(launcher);
-                return Find(launcher).Length == 0 ? 0 : 5;
-            }
-            finally { Marshal.FreeCoTaskMem(path); }
-        }
+        Force(MaintenanceStop.Launcher);
+        return Find(MaintenanceStop.Launcher).Length == 0 ? 0 : 5;
     }
 }

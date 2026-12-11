@@ -124,6 +124,17 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller, [switch]$Pu
     $ErrorActionPreference = 'Stop'
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $root = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RokoRAG'
+    $deployment = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Context B\RokoRAG\DeploymentRemoval' -ErrorAction SilentlyContinue
+    if ($deployment) {
+        if (!$Purge -or $deployment.Cleaned -ne 1) { return 20 }
+        $DepartingSid = $deployment.AccountSid
+        $Controller = if ($deployment.Controller) { [guid]$deployment.Controller } else { [guid]::Empty }
+        # An explicit machine uninstall still has to prove Native belongs to
+        # the departing deployment before removing credentials or its service.
+        $reason = Get-NativeConsumerDisposition $installer $DepartingSid $Controller $root
+        if ($reason -eq 25) { return 24 }
+        if ($reason) { return $reason }
+    }
     if ($Purge) {
         $agent = Join-Path $root 'Native\RokoRAG.Agent.Host.exe'
         $service = Get-CimInstance Win32_Service -Filter "Name='RokoRAGNativeAgent'"
@@ -140,9 +151,9 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller, [switch]$Pu
             $installer.ProductInfo($code,'InstalledProductName') -ne 'RokoRAG Native setup components') { return 26 }
     }
     $credentialError = $null
-    try { Start-NativeDataRemoval $root $Controller -Purge:$Purge }
+    try { Start-NativeDataRemoval $root $Controller -Purge:($Purge -and !$deployment) }
     catch {
-        if (!$Purge) { $script:cleanupError = $_.Exception.Message; return 35 }
+        if (!$Purge -or $deployment) { $script:cleanupError = $_.Exception.Message; return 35 }
         # Earlier agents lacked the secret-removal RPC. Retire their files,
         # machine keys and installer-created runtime account directly below.
         $credentialError = "Could not verify Credential Manager cleanup for '$($service.StartName)': $($_.Exception.Message)"
@@ -154,7 +165,7 @@ function Remove-LastNative([string]$DepartingSid, [guid]$Controller, [switch]$Pu
     if (Test-Path -LiteralPath (Join-Path $root 'Native')) { return 31 }
     if (Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object Group -eq 'RokoRAG installer - Native') { return 32 }
     if (Get-ScheduledTask | Where-Object TaskName -eq 'RokoRAG Native WSL Firewall') { return 33 }
-    try { Complete-NativeDataRemoval $root $Controller -Purge:$Purge }
+    try { Complete-NativeDataRemoval $root $Controller -Purge:($Purge -and !$deployment) }
     catch { $script:cleanupError = $_.Exception.Message; return 36 }
     $result = 0
     foreach ($code in $codes) {

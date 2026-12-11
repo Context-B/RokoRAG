@@ -54,9 +54,9 @@ internal static class NativeCleanup
         throw new IOException("Another Windows account is changing RokoRAG. Retry when its installer finishes.");
     }
 
-    internal static Guid SavedController()
+    internal static Guid SavedController(string? path = null)
     {
-        string path = Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag", "identity", "identity.json");
+        path ??= Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag", "identity", "identity.json");
         try
         {
             var record = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(path));
@@ -108,7 +108,9 @@ internal static class NativeCleanup
         string script = "$ErrorActionPreference='Stop'\n$env:PSModulePath = Join-Path $PSHOME Modules\n" +
             "Add-Type -TypeDefinition @'\n" + Resource("RuntimeSecurity.cs") + "\n'@\n" +
             Resource("NativeUninstall.ps1") + "\n" + Resource("NativeConsumers.ps1") +
-            $"\ntry {{ $result=Remove-LastNative '{user.User!.Value}' '{controller:D}' -Purge:${(purge ? "true" : "false")} }} catch {{ $cleanupError=$_.Exception.Message; $result=29 }}\n" +
+            $"\ntry {{ $result=Remove-LastNative '{user.User!.Value}' '{controller:D}' -Purge:${(purge ? "true" : "false")}; " +
+            (purge ? "$key='HKLM:\\SOFTWARE\\Context B\\RokoRAG\\DeploymentRemoval'; if ($result -in 0,3010 -and (Test-Path -LiteralPath $key)) { Remove-Item -LiteralPath $key -ErrorAction Stop }; " : "") +
+            "} catch { $cleanupError=$_.Exception.Message; $result=29 }\n" +
             "if ($cleanupError) { try { " +
             $"$p=[IO.Pipes.NamedPipeClientStream]::new('.', '{channel}', [IO.Pipes.PipeDirection]::Out," +
             "[IO.Pipes.PipeOptions]::None,[Security.Principal.TokenImpersonationLevel]::Identification);" +
@@ -132,9 +134,10 @@ internal static class NativeCleanup
         { UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory, Verb = admin ? "open" : "runas", WindowStyle = ProcessWindowStyle.Hidden };
         try
         {
+            bool machineDeployment = MachineRemoval.Owner != null;
             using var process = Process.Start(info) ?? throw new IOException("Windows could not start Native cleanup.");
             process.WaitForExit();
-            if (process.ExitCode == 0) RecordController(Guid.Empty);
+            if (process.ExitCode == 0 && !machineDeployment) RecordController(Guid.Empty);
             var outcome = Outcome(process.ExitCode);
             // Only accept a diagnostic from the elevated helper we just ran.
             if (process.ExitCode != 0 && connection.IsCompleted && errors.IsConnected &&

@@ -185,6 +185,33 @@ try {
                     }
                 }
                 $result = switch ($request.operation) {
+                    'register-deployment' {
+                        $owner = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Context B\RokoRAG\Installer').AccountSid
+                        $caller = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Process -Filter "ProcessId=$ClientProcess") -MethodName GetOwnerSid
+                        if ($caller.ReturnValue -ne 0 -or $caller.Sid -ne $owner) { throw 'Deployment registration requires the installation account.' }
+                        $profile = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$owner").ProfileImagePath
+                        $vendor = Join-Path $profile 'AppData\Local\RokoRAG'
+                        $disk = [IO.Path]::GetFullPath([string]$request.disk)
+                        if ($disk -notmatch '^[a-z]:\\' -or [IO.Path]::GetFileName($disk) -ine 'rokorag') { throw 'Expected a local RokoRAG disk directory.' }
+                        $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Context B\RokoRAG\DeploymentRemoval')
+                        try {
+                            if ($key.GetValue('Removing')) { throw 'Finish uninstall before configuring the deployment.' }
+                            if ($key.GetValue('Disk') -ine $disk -and $disk -ine (Join-Path $vendor 'wsl\rokorag')) {
+                                Add-Type -AssemblyName System.Windows.Forms
+                                if ([Windows.Forms.MessageBox]::Show("Register this WSLC disk directory for setup and uninstall?`n$disk",
+                                    'Confirm custom storage', 'OKCancel', 'Question', 'Button2') -ne 'OK') { throw 'Custom storage was not approved.' }
+                            }
+                            $key.SetValue('AccountSid', $owner)
+                            $key.SetValue('Vendor', $vendor)
+                            $key.SetValue('Disk', $disk)
+                            if ($request.controller) {
+                                $controller = ([guid]$request.controller).ToString()
+                                if ((Get-ActiveController (Start-VerifiedNative)) -ne $controller) { throw 'Native pairing changed.' }
+                                $key.SetValue('Controller', $controller)
+                            }
+                        } finally { $key.Dispose() }
+                        @{ registered=$true }; break
+                    }
                     'prerequisites' { Update-WslForSetup; break }
                     'native-inspect' {
                         $service = Get-ManagedNative

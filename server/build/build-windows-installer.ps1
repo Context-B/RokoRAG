@@ -203,8 +203,8 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             return @('-d', "${Name}Url=$($File.url)", '-d', "${Name}Hash=$($File.hash)", '-d', "${Name}Size=$((Get-Item $local).Length)")
         }
 
-        function Write-UserComponents([string]$Source, [string]$Destination) {
-            # Windows Installer requires HKCU key paths for components in a user's profile.
+        function Write-ApplicationComponents([string]$Source, [string]$Destination) {
+            # Machine components have distinct identities from legacy per-user components.
             $namespace = 'http://wixtoolset.org/schemas/v4/wxs'
             $settings = [Xml.XmlWriterSettings]::new()
             $settings.Indent = $true
@@ -216,17 +216,28 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             }
             function Add-Directory([IO.DirectoryInfo]$Directory) {
                 $relative = [IO.Path]::GetRelativePath($Source, $Directory.FullName).ToLowerInvariant()
-                $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('RokoRAG.Application:' + $relative))
-                $id = 'User' + [Convert]::ToHexString($hash).Substring(0,32)
+                $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('RokoRAG.MachineApplication:' + $relative))
+                $id = 'Machine' + [Convert]::ToHexString($hash).Substring(0,32)
                 $guid = [guid]::new([byte[]]$hash[0..15]).ToString()
                 if ($relative -ne '.') { Element 'Directory' @{Id="Dir$id";Name=$Directory.Name} }
                 Element 'Component' @{Id=$id;Guid=$guid}
                 foreach ($file in Get-ChildItem -LiteralPath $Directory.FullName -File -Force | Sort-Object Name) {
-                    Element 'File' @{Source=$file.FullName}
+                    if ($relative -eq '.' -and $file.Name -eq 'RokoRAG.Setup.exe') {
+                        Element 'File' @{Source=$file.FullName;KeyPath='yes'}
+                        Element 'Shortcut' @{Id='ControlShortcut';Directory='RokoRAGMenu';Name='RokoRAG';Advertise='yes';Arguments='--control';WorkingDirectory='AppPrograms'}
+                        $writer.WriteEndElement()
+                    } else {
+                        Element 'File' @{Source=$file.FullName}
+                    }
                     $writer.WriteEndElement()
                 }
-                Element 'RegistryValue' @{Root='HKCU';Key='Software\Context B\RokoRAG\Installer Components';Name=$id;Value='1';Type='integer';KeyPath='yes'}
-                $writer.WriteEndElement()
+                if ($relative -ne '.') {
+                    Element 'RegistryValue' @{Root='HKLM';Key='Software\Context B\RokoRAG\Installer Components';Name=$id;Value='1';Type='integer';KeyPath='yes'}
+                    $writer.WriteEndElement()
+                } else {
+                    Element 'RemoveFolder' @{Id='RemoveMenu';Directory='RokoRAGMenu';On='uninstall'}
+                    $writer.WriteEndElement()
+                }
                 Element 'RemoveFolder' @{Id="Remove$id";On='uninstall'}
                 $writer.WriteEndElement()
                 $writer.WriteEndElement()
@@ -368,11 +379,10 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
         $unsigned = Join-Path $stage 'unsigned-bundle.exe'
         & $Wix build -arch x64 -d "Version=$Version" -d "SetupBuild=$fileVersion" -d "Stage=$machine" -out (Join-Path $stage 'Native.msi') (Join-Path $installer 'Native.wxs')
         $components = Join-Path $stage 'ApplicationFiles.wxs'
-        Write-UserComponents $app $components
+        Write-ApplicationComponents $app $components
         & $Wix build -arch x64 -d "Version=$Version" -out (Join-Path $stage 'Application.msi') (Join-Path $installer 'Application.wxs') $components
         & $Wix msi validate (Join-Path $stage 'Native.msi')
-        # The application MSI is always per-user, so ICE91's per-machine warning does not apply.
-        & $Wix msi validate -sice ICE91 (Join-Path $stage 'Application.msi')
+        & $Wix msi validate (Join-Path $stage 'Application.msi')
         Sign-WindowsFile (Join-Path $stage 'Native.msi')
         Sign-WindowsFile (Join-Path $stage 'Application.msi')
         $setupDllSha256 = (Get-FileHash -LiteralPath (Join-Path $app 'RokoRAG.Setup.dll')).Hash

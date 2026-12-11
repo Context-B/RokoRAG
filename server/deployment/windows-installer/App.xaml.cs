@@ -56,6 +56,18 @@ public partial class App : Application
             Shutdown(2);
             return;
         }
+        using var currentAccount = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var deploymentSid = MaintenanceStop.DeploymentSid;
+        if (MaintenanceStop.Removing || deploymentSid == null || deploymentSid != currentAccount.User?.Value)
+        {
+            if (ElevatedLaunch.IsInteractive(e.Args))
+                MessageBox.Show(MaintenanceStop.Removing ? "Uninstall is in progress. Reopen the installer to finish removal." :
+                    deploymentSid == null ? "The installation registration is missing. Run RokoRAG Setup to repair it."
+                    : $"The deployment belongs to Windows account {deploymentSid}. Use that account for maintenance. An administrator can remove RokoRAG from Installed apps or the setup bundle.",
+                    "RokoRAG Setup");
+            Shutdown(1);
+            return;
+        }
         if (e.Args is ["--run-host"] or ["--run-upgrade-host"])
         {
             // The wizard owns the write side of this anonymous pipe. No secrets are

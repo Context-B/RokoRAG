@@ -119,3 +119,87 @@ try {
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
 Write-Output 'Verified low-space purge, interrupted update, missing launcher, locked-disk retry and both backup choices.'
+
+# Exercise the same handle-based deletion used by the elevated cross-account helper.
+$owned = $assembly.GetType('RokoRAG.Bootstrap.OwnedRemoval',$true).GetMethod('Delete',[Reflection.BindingFlags]'Static,NonPublic')
+$fixture = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))).FullName
+try {
+    $state = Join-Path $fixture 'state'
+    $exports = [IO.Directory]::CreateDirectory((Join-Path $state 'backup-exports')).FullName
+    $backup = Join-Path $exports 'test.age'
+    $index = Join-Path $state 'index'
+    [IO.File]::WriteAllText($index,'index')
+    [IO.File]::WriteAllText($backup,'backup')
+    $owned.Invoke($null,@([string]$state,$true,[string]$exports))
+    if ((Test-Path $index) -or !(Test-Path $backup)) { throw 'Incorrect export retention.' }
+    $documents = [IO.Directory]::CreateDirectory((Join-Path $fixture 'documents')).FullName
+    $document = Join-Path $documents 'original'
+    [IO.File]::WriteAllText($document,'keep')
+    $link = Join-Path $state 'link'
+    New-Item -ItemType Junction -Path $link -Target $documents | Out-Null
+    try {
+        try { $owned.Invoke($null,@([string]$link,$true,$null)); throw 'Accepted a junction.' }
+        catch { if ($_.Exception.ToString() -notlike '*Linked uninstall target*') { throw } }
+        if (!(Test-Path $document)) { throw 'Original document removed.' }
+    } finally { [IO.Directory]::Delete($link) }
+    $lease = [IO.File]::OpenRead($backup)
+    try {
+        try { $owned.Invoke($null,@([string]$state,$true,$null)); throw 'Accepted a locked file.' }
+        catch { if ($_.Exception.ToString() -notlike '*Cannot open*') { throw } }
+    } finally { $lease.Dispose() }
+    $owned.Invoke($null,@([string]$state,$true,$null))
+    if (Test-Path $state) { throw 'Retry left deployment files.' }
+} finally {
+    if ([IO.Path]::GetDirectoryName($fixture) -ne [IO.Path]::GetTempPath().TrimEnd('\')) { throw 'Unexpected fixture path.' }
+    [IO.Directory]::Delete($fixture,$true)
+}
+Write-Output 'Verified machine removal preserves exports, rejects junctions, and retries locked files.'
+
+# Use an isolated surrogate for the recorded owner's hive. The caller's real
+# RunOnce and certificate stores are never opened by this fixture.
+$fixtureKey = 'Software\RokoRAG-test-' + [guid]::NewGuid().ToString('N')
+$fixtureHive = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureKey)
+try {
+    $mount = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\' + $fixtureKey
+    $fakeVendor = 'C:\RokoRAG-uninstall-fixture'
+    $run = $fixtureHive.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\RunOnce')
+    $certs = $fixtureHive.CreateSubKey('Software\Microsoft\SystemCertificates\Root\Certificates')
+    try {
+        $ownedThumb = '1' * 40
+        $otherThumb = '2' * 40
+        $certs.CreateSubKey($ownedThumb).Dispose()
+        $certs.CreateSubKey($otherThumb).Dispose()
+        $run.SetValue('RokoRAGSetup','"' + $fakeVendor + '\Programs\RokoRAG.Setup.exe"')
+        $run.SetValue('Unrelated','untouched')
+        $removeEntries = $assembly.GetType('RokoRAG.Bootstrap.OwnerIntegration',$true).GetMethod('RemoveEntries',[Reflection.BindingFlags]'Static,NonPublic')
+        $removeEntries.Invoke($null,@($mount,$fakeVendor,[string[]]@($ownedThumb)))
+        if ($run.GetValue('RokoRAGSetup') -or $run.GetValue('Unrelated') -ne 'untouched' -or
+            $certs.GetSubKeyNames() -contains $ownedThumb -or $certs.GetSubKeyNames() -notcontains $otherThumb) {
+            throw 'Cleanup did not respect the recorded owner and certificate selection.'
+        }
+    } finally { $run.Dispose(); $certs.Dispose() }
+} finally {
+    $fixtureHive.Dispose()
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($fixtureKey)
+}
+Write-Output 'Verified owner-hive cleanup preserves unrelated sign-in entries and certificates.'
+
+# Simulate an administrator who did not install the product. A different active
+# pairing must stop removal before any service, credential, or package mutation.
+& {
+    . (Join-Path $PSScriptRoot '../deployment/windows-bootstrapper/NativeConsumers.ps1')
+    $ownerSid = 'S-1-5-21-11-22-33-1001'
+    $adminSid = 'S-1-5-21-11-22-33-1002'
+    $registeredController = [guid]::NewGuid()
+    $receipt = @{ AccountSid=$ownerSid; Controller=$registeredController.ToString(); Cleaned=0 }
+    function New-Object { param($ComObject) return @{} }
+    function Get-ItemProperty { param($LiteralPath,$ErrorAction) return $receipt }
+    function Get-NativeConsumerDisposition($Installer,$DepartingSid,$Controller,$ProgramRoot) {
+        if ($DepartingSid -ne $ownerSid -or $Controller -ne $registeredController) { throw 'Inspected the wrong deployment.' }
+        return 25
+    }
+    if ((Remove-LastNative $adminSid ([guid]::Empty) -Purge) -ne 20) { throw 'Native cleanup preceded deployment cleanup.' }
+    $receipt.Cleaned = 1
+    if ((Remove-LastNative $adminSid ([guid]::Empty) -Purge) -ne 24) { throw 'A foreign active pairing allowed destructive cleanup.' }
+}
+Write-Output 'Verified cross-account Native cleanup uses the recorded owner and refuses a foreign pairing.'

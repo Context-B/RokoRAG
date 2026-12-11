@@ -222,6 +222,7 @@ internal static partial class UpgradeCoordinator
         var approved = offline ? [] : ReviewRuns(IndexingRuns(engine, null), confirmStop);
         using var machine = requestApproval("update the Native file service");
         machine.Run(new { operation = "native-upgrade-check", controller });
+        machine.Run(new { operation = "register-deployment", disk = storage, controller });
         Transaction update;
         using (var startLock = new FileStream(Path.Combine(SetupInstallation.Root, "start.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))

@@ -25,6 +25,7 @@ internal static partial class UpgradeCoordinator
             installation.CheckUpgradeImages(progress, offline: true);
         }
         var (_, storage) = Storage();
+        machine.Run(new { operation = "register-deployment", disk = storage });
         CheckSpace(installation.State, storage, 0, checked(4 * (long)review["database_bytes"]!));
         release.Verify();
         Transaction transaction;

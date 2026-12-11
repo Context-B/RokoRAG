@@ -38,10 +38,7 @@ internal static class ElevatedLaunch
         if (desktop is null || hwnd == 0 || StandardUser((IntPtr)hwnd) is not string sid)
             throw new InvalidOperationException("Windows could not find a standard Explorer desktop in this session.");
         dynamic shell = desktop.Document.Application;
-        // CSIDL_LOCAL_APPDATA is resolved by the desktop user's shell. An
-        // administrator's own LocalAppData may refer to a different account.
-        string local = shell.NameSpace(28).Self.Path;
-        return (sid, Path.Combine(local, "RokoRAG", "Programs", "RokoRAG.Setup.exe"), (object)shell);
+        return (sid, MaintenanceStop.Launcher, (object)shell);
     }
 
     internal static string Launch(string[] args, CancellationToken cancellation)
