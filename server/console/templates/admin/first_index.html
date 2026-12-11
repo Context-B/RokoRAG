@@ -56,7 +56,11 @@
     {% elif step == 'provider' %}
     <label>Provider <select name="provider" required>{% for provider in providers %}<option value="{{ provider.id }}" {% if provider.id|string == choices.provider %}selected{% endif %}>{{ provider.label }}</option>{% endfor %}</select></label>
     {% elif step == 'model' and choices.route == 'local_fastembed' %}
-    <label>Local model <select name="model" required>{% for model in models %}<option value="{{ model.model_name }}" {% if model.model_name == choices.get('model', default_model) %}selected{% endif %}>{{ model.model_name }} · {{ 'Downloaded' if model.downloaded else ('%.2f GB'|format(model.size_gb)) }}</option>{% endfor %}</select></label>
+    <label class="block">Local model
+      <select name="model" required class="mt-1 block w-full">
+        {% for model in models %}<option value="{{ model.model_name }}" {% if model.model_name == choices.get('model', default_model) %}selected{% endif %}>{{ model.model_name }} · {{ 'Downloaded' if model.downloaded else ('%.2f GB'|format(model.size_gb)) }}</option>{% endfor %}
+      </select>
+    </label>
     <p>Downloaded models are reused on this machine.</p>
     {% elif step == 'model' %}
     <label>Embedding model for {{ choices.provider_label }} <select name="model" required>{% for model in models %}<option value="{{ model.model_id }}" {% if model.model_id|string == choices.model %}selected{% endif %}>{{ model.model_name }}</option>{% endfor %}</select></label>

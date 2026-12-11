@@ -2,5 +2,13 @@
 /* Copyright (c) 2026 Context B LLC */
 
 @tailwind base;
+
+@layer base {
+  /* Keep the native arrow and size inline pickers to their contents. */
+  select:where(:not([multiple])):where(:not([size]), [size="1"]) {
+    @apply max-w-full rounded-md border border-slate-400 bg-white px-2 py-1;
+  }
+}
+
 @tailwind components;
 @tailwind utilities;
