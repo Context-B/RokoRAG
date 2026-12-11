@@ -53,6 +53,18 @@ class FastEmbedModelService:
     def delete_model(self, model_name: str) -> None:
         self._request("DELETE", f"/models/{quote(model_name, safe='')}")
 
+    def download_status(self, name: str) -> dict:
+        """Read the wizard transfer snapshot, including optional received and total bytes."""
+        return self._request('GET', '/downloads/' + quote(name, safe=''), timeout_seconds=5)
+
+    def start_download(self, name: str) -> dict:
+        """Start or join an isolated wizard transfer and return its initial snapshot."""
+        return self._request('POST', '/downloads/start', {'model_name': name}, timeout_seconds=5)
+
+    def stop_download(self, name: str) -> dict:
+        """Request cancellation and return without waiting for partial files to be removed."""
+        return self._request('POST', '/downloads/stop', {'model_name': name}, timeout_seconds=5)
+
     def resolve_preparation(self, model_name: str) -> dict:
         return self._request('POST', '/preparation/resolve', {'model_name': model_name})
 

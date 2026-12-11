@@ -36,20 +36,20 @@ def test_storage_wizard_opens_creation_forms(step):
         assert '*.pdf</textarea>' in html
     assert re.search(r'<button id="wizard-primary"[^>]*disabled\s*>', html)
 
-@pytest.mark.parametrize(('ready', 'error'), [(False, ''), (False, 'Download interrupted'), (True, '')])
-def test_download_page_navigation(ready, error):
-    """GIVEN a pending, failed or ready model WHEN setup renders THEN only a ready model enables Continue."""
+@pytest.mark.parametrize('status', ['waiting', 'downloading', 'verifying', 'stopping', 'stopped', 'failed', 'complete'])
+@pytest.mark.parametrize('total', [None, 2000])
+def test_download_page_navigation(status, total):
+    """GIVEN a transfer snapshot WHEN the wizard renders THEN controls and progress reflect verified state."""
     html = wizard.templates.get_template('admin/first_index.html').render(
-        step='download', revision=1, choices={'model_label': wizard.DEFAULT_MODEL},
-        can_edit=True, model_ready=ready, error=error)
-    button = re.search(r'<button[^>]*value="continue"[^>]*>', html)
-    assert button and ('disabled' in button.group()) == (not ready)
-    assert html.index('value="back"') < button.start()
-    if not ready:
-        assert html.index('<progress') < html.index('value="back"')
-    assert ('hx-trigger="load, submit"' in html) == (not ready and not error)
-    assert ('Retry download' in html) == bool(error)
-    assert ('Download complete' in html) == ready
+        step='download', revision=1, choices={'model_label': wizard.DEFAULT_MODEL}, can_edit=True,
+        download=dict(state=status, received=1000, total=total, error='Connection lost'))
+    for action, enabled in [('continue', status == 'complete'), ('back', status in ('failed', 'complete', 'stopped'))]:
+        button = re.search(fr'<button[^>]*value="{action}"[^>]*>', html)
+        assert ('disabled ' not in button.group()) == enabled
+    assert ('value="stop"' in html) == (status in ('waiting','downloading','verifying'))
+    assert ('Retry download' in html) == (status in ('failed','stopped'))
+    assert ('max="2000"' in html) == (status == 'downloading' and total is not None)
+    assert ('Connection lost' in html) == (status == 'failed')
 
 
 @pytest.mark.parametrize('cloud', [False, True])
@@ -76,9 +76,9 @@ def test_model_branch_prepares_a_reviewable_selection(cloud):
             assert step == 'download' and choices['model'] == name
             with pytest.raises(ValueError, match='before continuing'):
                 wizard._pipeline(step, choices, {'action': 'continue'}, req, None)
-            local.return_value.download_model.return_value = SimpleNamespace(downloaded=True)
+            local.return_value.start_download.return_value = SimpleNamespace(downloaded=True)
             assert wizard._pipeline(step, choices, {'action': 'download'}, req, None) == 'download'
-            local.return_value.get_model.return_value.downloaded = True
+            local.return_value.download_status.return_value = {'state': 'complete'}
             step = wizard._pipeline(step, choices, {'action': 'continue'}, req, None)
         assert step == 'docling'
         assert choices['dimensions'] == 384 and choices['model'] == name
@@ -305,6 +305,7 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
         identity.return_value.get_state.return_value.setup_required = False
         auth.return_value.authenticate.return_value = principal
         auth.return_value.csrf_is_valid.return_value = True
+        local.return_value.download_status.return_value = {'state': 'waiting'}
         local.return_value.get_model.return_value = local_model
         local.return_value.list_models.return_value = [local_model]
         store.return_value.list_sources.return_value = [SimpleNamespace(id=provider, label='Example')]
@@ -320,14 +321,15 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
             visit('provider', provider=provider)
         visit('model', model=model_id)
         if not cloud:
-            local.return_value.download_model.side_effect = RuntimeError('Model download interrupted')
+            local.return_value.start_download.side_effect = RuntimeError('Model download interrupted')
             failed = client.post(wizard.URL, data={'revision':state.read_state()[1], 'action':'download'}, headers={'X-CSRF-Token':'test'})
             assert 'Model download interrupted' in failed.text
             assert state.read_state()[0] == 'download' and state.read_state()[2]['model'] == model_id
-            local.return_value.download_model.side_effect = None
-            local.return_value.download_model.return_value = SimpleNamespace(downloaded=True)
+            local.return_value.start_download.side_effect = None
+            local.return_value.start_download.return_value = SimpleNamespace(downloaded=True)
             visit('download', action='download')
             local_model.downloaded = True
+            local.return_value.download_status.return_value = {'state': 'complete'}
             visit('download', action='continue')
         visit('docling', ocr='on')
         if cloud:

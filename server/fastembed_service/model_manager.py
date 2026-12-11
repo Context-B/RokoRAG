@@ -60,12 +60,18 @@ class ModelManager:
             raise ModelManagerError("The selected model is not supported by this FastEmbed version.")
         return model
 
-    def download_model(self, model_name: str) -> ModelRecord:
+    def download_model(self, model_name: str, *, verifying=None) -> ModelRecord:
+        """Download a catalog model and publish readiness after a dimension-checked probe.
+
+        An optional no-argument callback reports the transition to verification.
+        """
         model = self.get_model(model_name)
         cache_dir = model_cache_directory(self.cache_root, model_name)
         cache_dir.mkdir(parents=True, exist_ok=True)
         try:
             embedding_model = TextEmbedding(model_name=model_name, cache_dir=str(cache_dir), cuda=self.cuda)
+            if verifying:
+                verifying()
             from fastembed_service.preparation import resolve
             resolve(model_name, embedding_model.model, cache_dir, fetch_metadata=True)
             self.preparation.cache_clear()

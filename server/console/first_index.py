@@ -59,7 +59,7 @@ def _context(step, choices):
     if step == 'provider':
         return {'providers': ModelSourceStore().list_sources()}
     if step == 'download':
-        return {'model_ready': FastEmbedModelService.from_environment().get_model(choices['model']).downloaded}
+        return {'download': FastEmbedModelService.from_environment().download_status(choices['model'])}
     if step == 'model':
         if choices['route'] == 'local_fastembed':
             return {'models': FastEmbedModelService.from_environment().list_models()}
@@ -122,14 +122,14 @@ def _pipeline(step, choices, form, request, api, conn=None):
         return 'model'
     if step == 'download':
         service = FastEmbedModelService.from_environment()
-        model = service.get_model(choices['model'])
+        name = choices['model']
         if form.get('action') == 'download':
-            if not model.downloaded:
-                model = change('download_embedding_model', lambda: service.download_model(model.model_name))
-                if not model.downloaded:
-                    raise ValueError('The download did not finish. Retry the download.')
+            change('download_embedding_model', lambda: service.start_download(name))
             return 'download'
-        if form.get('action') == 'continue' and model.downloaded:
+        if form.get('action') == 'stop':
+            change('stop_embedding_download', lambda: service.stop_download(name))
+            return 'download'
+        if form.get('action') == 'continue' and service.download_status(name)['state'] == 'complete':
             return 'docling'
         raise ValueError('Download the selected model before continuing.')
     if step == 'model':
@@ -138,7 +138,10 @@ def _pipeline(step, choices, form, request, api, conn=None):
             service = FastEmbedModelService.from_environment()
             model = service.get_model(name)
             choices.update(model=name, model_label=name, dimensions=model.dimensions)
-            return 'docling' if model.downloaded else 'download'
+            if model.downloaded:
+                return 'docling'
+            change('download_embedding_model', lambda: service.start_download(name))
+            return 'download'
         else:
             model = next((m for m in _models(choices['provider']) if str(m.model_id) == name), None)
             if model is None:
@@ -261,6 +264,9 @@ def submit(request, form):
         if not allowed(request.state.principal, step):
             raise HTTPException(403, 'This setup step requires another administrator role.')
         if form.get('action') == 'back':
+            if step == 'download' and FastEmbedModelService.from_environment().download_status(
+                    choices['model'])['state'] not in ('failed', 'stopped', 'complete'):
+                raise ValueError('Stop the download before returning to model selection.')
             previous = {'provider': 'embedding', 'model': 'provider' if choices['route'] == 'cloud_bifrost' else 'embedding',
                         'download': 'model', 'docling': 'model', 'review': 'docling', 'location': 'review', 'folder': 'location', 'schedule': 'folder',
                         'index': 'schedule'}

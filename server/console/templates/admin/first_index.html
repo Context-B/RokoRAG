@@ -23,28 +23,29 @@
   {% endif %}
   <div id="wizard-controls">
   {% if step == 'download' %}
-  <p>{{ choices.model_label }}</p>
-  {% if model_ready %}
-  <p role="status">Download complete</p>
-  {% else %}
-  <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML"
-        hx-disabled-elt="#download-navigation, #download-action" {% if not error %}hx-trigger="load, submit"{% endif %}>
-    <input type="hidden" name="revision" value="{{ revision }}">
-    <input type="hidden" name="action" value="download">
-    <fieldset id="download-action">
-      {% if error %}<button type="submit" class="rounded border px-4 py-2">Retry download</button>{% endif %}
-      <progress aria-label="Downloading the selected embedding model" class="htmx-indicator"></progress>
-    </fieldset>
-  </form>
-  {% endif %}
-  <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#download-navigation">
-    <input type="hidden" name="revision" value="{{ revision }}">
-    <fieldset id="download-navigation" class="flex items-center justify-between">
-      <button type="submit" name="action" value="back" class="rounded border px-4 py-2">Back</button>
-      <button type="submit" name="action" value="continue" {% if not model_ready %}disabled{% endif %}
-              class="rounded-md px-4 py-2 {{ 'bg-blue-700 text-white' if model_ready else 'bg-slate-200 text-slate-600' }}">Continue</button>
-    </fieldset>
-  </form>
+  {% set status = download.state if download else 'unavailable' %}
+  {% set active = status in ('waiting', 'downloading', 'verifying') %}
+  <section id="download-panel" class="space-y-4"
+    {% if active or status in ('stopping', 'unavailable') %}hx-get="/admin/first-index" hx-trigger="load delay:1s" hx-select="#download-panel" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    <p>{{ choices.model_label }}</p>
+    <p role="status">{{ {'waiting':'Waiting for the download to start', 'downloading':'Downloading', 'verifying':'Verifying model', 'stopping':'Stopping and removing partial files…', 'stopped':'Download stopped', 'failed':'Download failed', 'complete':'Download complete', 'unavailable':'Checking download status…'}[status] }}</p>
+    {% if status == 'downloading' %}
+      <progress aria-label="Model download progress" {% if download.total %}value="{{ download.received }}" max="{{ download.total }}"{% endif %}></progress>
+      {% if download.received is number %}<span>{{ download.received | filesizeformat }}{% if download.total %} of {{ download.total | filesizeformat }}{% endif %} received</span>{% endif %}
+    {% elif status in ('waiting', 'verifying', 'stopping') %}
+      <progress aria-label="Model download activity"></progress>
+    {% endif %}
+    {% if status == 'failed' %}<p role="alert">{{ download.error }}</p>{% endif %}
+    <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-sync="#download-panel:replace" hx-disabled-elt="#download-navigation">
+      <input type="hidden" name="revision" value="{{ revision }}">
+      <fieldset id="download-navigation" class="flex items-center justify-between">
+        <button type="submit" name="action" value="back" {% if status not in ('stopped','failed','complete') %}disabled{% endif %} class="rounded border px-4 py-2 disabled:opacity-50">Back</button>
+        {% if active %}<button type="submit" name="action" value="stop" class="rounded border px-4 py-2">Stop</button>{% endif %}
+        {% if status in ('stopped','failed') %}<button type="submit" name="action" value="download" class="rounded border px-4 py-2">Retry download</button>{% endif %}
+        <button type="submit" name="action" value="continue" {% if status != 'complete' %}disabled{% endif %} class="rounded-md px-4 py-2 {{ 'bg-blue-700 text-white' if status == 'complete' else 'bg-slate-200 text-slate-600' }}">Continue</button>
+      </fieldset>
+    </form>
+  </section>
   {% else %}
   <form id="wizard-answer" {% if step in ['location','folder'] %}oninput="this.querySelector('#wizard-primary').disabled = !this.checkValidity()"{% endif %} hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-disabled-elt="#wizard-navigation"
     {% if step == 'schedule' %}hx-trigger="submit, sync-schedule-changed from:body"{% endif %} class="space-y-4">

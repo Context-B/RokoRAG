@@ -56,6 +56,9 @@ class EmbedResponse(BaseModel):
 
 
 model_manager = ModelManager(settings.cache_path)
+from fastembed_service.downloads import Downloads
+
+downloads = Downloads(model_manager)
 runtime_failure: ModelInferenceError | None = None
 
 
@@ -197,9 +200,36 @@ def list_models() -> list[ModelRecord]:
 @app.post("/models/download", response_model=ModelRecord)
 def download_model(request: DownloadRequest) -> ModelRecord:
     try:
-        return model_manager.download_model(request.model_name)
-    except ModelManagerError as error:
+        with downloads.cache_operation(request.model_name):
+            return model_manager.download_model(request.model_name)
+    except (ValueError, ModelManagerError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/downloads/start")
+def start_download(request: DownloadRequest):
+    """Start or join the selected wizard transfer without waiting for model readiness."""
+    try:
+        downloads.start(request.model_name)
+        return downloads.status(request.model_name)
+    except (ValueError, ModelManagerError) as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@app.post("/downloads/stop")
+def stop_download(request: DownloadRequest):
+    """Stop a wizard transfer and return its current cleanup state."""
+    downloads.stop(request.model_name)
+    return download_status(request.model_name)
+
+
+@app.get("/downloads/{model_name:path}")
+def download_status(model_name: str):
+    """Return the current transfer snapshot or the model's durable readiness state."""
+    try:
+        return downloads.status(model_name)
+    except ModelManagerError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @app.get("/models/{model_name:path}", response_model=ModelRecord)
@@ -213,7 +243,8 @@ def get_model(model_name: str) -> ModelRecord:
 @app.delete("/models/{model_name:path}")
 def delete_model(model_name: str) -> dict[str, str]:
     try:
-        model_manager.delete_model(model_name)
-    except ModelManagerError as error:
+        with downloads.cache_operation(model_name):
+            model_manager.delete_model(model_name)
+    except (ValueError, ModelManagerError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     return {"status": "removed", "model_name": model_name}
