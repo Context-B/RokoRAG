@@ -3,6 +3,8 @@
 <section id="first-index-page" class="mx-auto max-w-3xl space-y-5 rounded-lg border bg-white p-6">
   <header><p class="text-sm text-slate-600">First indexing setup</p><h1 class="text-2xl font-semibold">{{ title }}</h1></header>
   <a href="/" class="button-link inline-block rounded border px-3 py-2">Exit the wizard</a>
+  <span class="sr-only" role="status" data-forward-status></span>
+  <p role="alert" data-forward-error hidden></p>
   {% if error %}<p role="alert" class="rounded bg-red-50 p-3 text-red-900">{{ error }}</p>{% endif %}
   {% if not can_edit %}
   <p>Ask a {{ 'pipeline' if step in ['embedding','provider','model','download','docling','review'] else 'folder and indexing' }} administrator to complete this step.</p>
@@ -43,7 +45,7 @@
         <button type="submit" name="action" value="back" {% if status not in ('stopped','failed','complete') %}disabled{% endif %} class="rounded border px-4 py-2 disabled:opacity-50">Back</button>
         {% if active %}<button type="submit" name="action" value="stop" class="rounded border px-4 py-2">Stop</button>{% endif %}
         {% if status in ('stopped','failed') %}<button type="submit" name="action" value="download" class="rounded border px-4 py-2">Retry download</button>{% endif %}
-        <button type="submit" name="action" value="continue" {% if status != 'complete' %}disabled{% endif %} class="rounded-md px-4 py-2 {{ 'bg-blue-700 text-white' if status == 'complete' else 'bg-slate-200 text-slate-600' }}">Continue</button>
+        <button type="submit" name="action" value="continue" data-pending-label="Continuing…" {% if status != 'complete' %}disabled{% endif %} class="rounded-md px-4 py-2 {{ 'bg-blue-700 text-white' if status == 'complete' else 'bg-slate-200 text-slate-600' }}">Continue</button>
       </fieldset>
     </form>
   </section>
@@ -127,7 +129,7 @@
       {% if step in ('schedule', 'index') %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"skip"}' class="rounded border px-4 py-2">Skip for now</button>
       {% endif %}
-    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start index and continue'}.get(step,'Continue') }}</button>
+    <button id="wizard-primary" data-pending-label="{{ {'model':'Preparing model…','review':'Testing pipeline…','location':'Verifying location…','folder':'Verifying folder…','index':'Starting index…'}.get(step,'Continuing…') }}" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start index and continue'}.get(step,'Continue') }}</button>
       </div>
     </fieldset>
   </form>
