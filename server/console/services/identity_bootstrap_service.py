@@ -82,6 +82,25 @@ class IdentityBootstrapRepository:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
 
+    def install_password_pending(self) -> bool:
+        """Return whether the initial local administrator still owes a password change.
+
+        Keycloak removes UPDATE_PASSWORD when the credential is replaced, even if
+        MFA enrollment or the first Console callback is still outstanding. Read
+        only the required action and setup state, never the credential itself.
+        """
+        with psycopg.connect(self.database_url) as connection:
+            return connection.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM admin.identity_bootstrap AS setup
+                    JOIN keycloak.user_required_action AS action
+                      ON action.user_id = setup.initial_identity_subject
+                    WHERE setup.singleton AND setup.identity_mode = 'local'
+                      AND setup.status = 'awaiting_login_verification'
+                      AND action.required_action = 'UPDATE_PASSWORD'
+                )
+            """).fetchone()[0]
+
     def get(self) -> IdentityBootstrapState:
         query = """
             SELECT status, identity_mode, issuer_url, provider_alias,
@@ -691,6 +710,7 @@ class KeycloakAdminClient:
             "webOrigins": [origin],
             "attributes": {
                 "post.logout.redirect.uris": f"{origin}/*",
+                "login_theme": "console-login",
                 "pkce.code.challenge.method": "S256",
                 "access.token.lifespan": "60",
             },

@@ -84,7 +84,8 @@ def live_keycloak(tmp_path):
     def docker(*args):
         return subprocess.check_output(command + list(args), text=True, stderr=subprocess.STDOUT, timeout=180).strip()
 
-    image = 'quay.io/keycloak/keycloak:26.7.2@sha256:831330513f55695572286e521f94fcd3c7e285250ed5b848090265a33192f669'
+    image = os.environ.get('ROKORAG_TEST_KEYCLOAK_IMAGE',
+        'quay.io/keycloak/keycloak:26.7.2@sha256:831330513f55695572286e521f94fcd3c7e285250ed5b848090265a33192f669')
     try:
         docker('network', 'create', name)
         docker('run', '-d', '--name', name+'-db', '--network', name, '--network-alias', 'postgres',

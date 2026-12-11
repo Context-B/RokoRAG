@@ -362,6 +362,10 @@ def test_live_identity_permissions_sso_upgrade_and_retry(live_keycloak):
     assert state.initial_identity_subject and state.identity_admin_granted_at
     _, initial = admin._request('GET', '/admin/realms/rokorag/users/' + state.initial_identity_subject, expected={200})
     assert 'CONFIGURE_TOTP' in initial['requiredActions']
+    assert repository.install_password_pending()
+    admin._request('PUT', '/admin/realms/rokorag/users/' + state.initial_identity_subject + '/reset-password',
+                   {'type': 'password', 'value': 'replacement-password-12345', 'temporary': False}, expected={204})
+    assert not repository.install_password_pending()
     repository.save(status='failed', identity_mode='local', last_error='Simulated lost setup response')
     assert provision(service, 'status')['status'] == 'awaiting_login_verification'
     # Enterprise completion chooses one verified account, not its entire group.

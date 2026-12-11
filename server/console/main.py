@@ -27,7 +27,7 @@ from console.services.windows_export_service import windows_runtime
 from shared.console_request_context import console_storage_headers
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -721,6 +721,17 @@ async def require_identity_setup(request: Request, call_next: Any) -> Any:
 @app.get("/setup", response_class=HTMLResponse)
 def identity_setup(request: Request) -> HTMLResponse:
     return setup_response(request)
+
+
+@app.get("/setup/install-password")
+def install_password_prompt() -> JSONResponse:
+    """Supply the Console login theme with the installation-wide password prompt flag.
+
+    The public response accepts no account identifier and must be refreshed on
+    each sign-in so replacing the temporary credential takes effect immediately.
+    """
+    pending = identity_bootstrap_service().repository.install_password_pending()
+    return JSONResponse(pending, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/auth/login")
