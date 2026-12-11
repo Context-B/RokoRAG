@@ -75,6 +75,36 @@ internal static class SetupPageAcceptance
         }
     }
 
+    static void CheckRestart(string directory)
+    {
+        // Drive the real button and process reader without requesting a Windows reboot.
+        var window = new SetupWindow(false);
+        string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        int attempts = 0;
+        var button = window.AddRestartButton(() => ++attempts switch
+        {
+            1 => SetupWindow.RequestRestart(cmd, "/d /c \"echo Test policy denied restart 1>&2 & exit /b 5\""),
+            2 => SetupWindow.RequestRestart(cmd, "/d /c exit 17"),
+            3 => SetupWindow.RequestRestart(Path.Combine(directory, "missing-restart.exe"), ""),
+            _ => SetupWindow.RequestRestart(cmd, "/d /c exit 0")
+        });
+        foreach (string outcome in new[] { "Test policy denied restart", "exit code 17", "missing-restart.exe", "Restart requested" })
+        {
+            int previous = attempts;
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (button.IsEnabled || window.Feedback.Text != "Requesting a Windows restart…")
+                throw new Exception("Restart did not immediately acknowledge the pending request.");
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while (window.Feedback.Text.StartsWith("Requesting") && wait.Elapsed < TimeSpan.FromSeconds(5))
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            if (attempts != previous + 1 || !window.Feedback.Text.Contains(outcome) ||
+                button.IsEnabled != (attempts < 4) || (attempts < 4 && !window.Feedback.Text.Contains("Start → Power → Restart")))
+                throw new Exception("Unexpected restart result: " + window.Feedback.Text);
+        }
+        window.Close();
+    }
+
     static void CheckPages(string directory, Exception readinessFailure)
     {
         var host = new WindowsHost(2, 8UL << 30, (ulong)(5.3 * (1L << 30)));
@@ -86,6 +116,7 @@ internal static class SetupPageAcceptance
             !small.Contains("Windows currently has") || !resumed.Contains($"{4353:N0} MiB") || !resumed.Contains("WSL default"))
             throw new Exception("Host capacity and selected WSL settings were not reported separately.");
 
+        CheckRestart(directory);
         var window = new SetupWindow(false);
         CheckProcessorEditor(window);
         const BindingFlags instance = BindingFlags.DeclaredOnly | BindingFlags.NonPublic | BindingFlags.Instance;

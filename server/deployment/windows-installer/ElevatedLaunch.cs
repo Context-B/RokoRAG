@@ -25,7 +25,18 @@ internal static class ElevatedLaunch
     // execution verbs, program paths and arbitrary command lines are never inputs.
     internal static string Navigation(string[] args) => string.Join(" ", args.Where(arg => arg is
         "--control" or "--from-control" or "--from-bootstrapper" or "--installer-maintenance" or
-        "--review-quick" or "--review-advanced"));
+        "--review-quick" or "--review-advanced" || PrerequisiteResume(arg)));
+
+    internal static bool PrerequisiteResume(string arg) =>
+        arg is "--resume-prerequisites" or "--resume-prerequisites-advanced" or "--resume-prerequisites-restore";
+
+    internal static bool IsSetupRunOnce(string? command, string executable)
+    {
+        string launcher = "\"" + executable + "\"";
+        return string.Equals(command, launcher, StringComparison.OrdinalIgnoreCase) ||
+            (command != null && command.StartsWith(launcher + " ", StringComparison.OrdinalIgnoreCase) &&
+             PrerequisiteResume(command.Substring(launcher.Length + 1)));
+    }
 
     internal static (string Sid, string Launcher, object Shell) ResolveDesktop()
     {

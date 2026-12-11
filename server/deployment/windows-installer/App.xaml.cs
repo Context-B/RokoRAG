@@ -100,7 +100,8 @@ public partial class App : Application
         }
         var window = new SetupWindow(showControl: control,
             openUpdateReview: Array.Exists(e.Args, arg => arg is "--review-quick" or "--review-advanced"),
-            reviewSettings: Array.IndexOf(e.Args, "--review-advanced") >= 0);
+            reviewSettings: Array.IndexOf(e.Args, "--review-advanced") >= 0,
+            prerequisiteResume: Array.Find(e.Args, ElevatedLaunch.PrerequisiteResume));
         window.SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(window).Handle;

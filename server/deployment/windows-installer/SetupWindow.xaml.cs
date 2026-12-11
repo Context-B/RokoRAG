@@ -59,7 +59,9 @@ public partial class SetupWindow : Window
     Func<Task>? primaryAction;
     (SetupInstallation.Status Status, bool Locked, bool NeedsSetup, bool NeedsSettings)? displayedControl;
 
-    public SetupWindow(bool showControl, bool openUpdateReview = false, bool reviewSettings = false)
+    bool resumeBackupSelection;
+
+    public SetupWindow(bool showControl, bool openUpdateReview = false, bool reviewSettings = false, string? prerequisiteResume = null)
     {
         Environment.SetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC", null);
         InitializeComponent();
@@ -123,6 +125,14 @@ public partial class SetupWindow : Window
                 }
                 await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
                 Restore();
+                if (prerequisiteResume != null)
+                {
+                    step = 1;
+                    advanced = prerequisiteResume == "--resume-prerequisites-advanced";
+                    resumeBackupSelection = prerequisiteResume == "--resume-prerequisites-restore";
+                    useGeneratedCertificate = !advanced && !File.Exists(SetupInstallation.ProfilePath);
+                    openingRoute = "Resuming the prerequisite check after restart";
+                }
                 Render();
             }
             catch (Exception error) { Feedback.Text = error.Message; }
@@ -275,7 +285,7 @@ public partial class SetupWindow : Window
                 AddButton("_Restore from backup…", async () => await ReviewBackup());
                 collect = () =>
                 {
-                    if (!File.Exists(SetupInstallation.ProfilePath)) { replacementInput = null; BackupReview.ClearReplacement(); }
+                    if (!File.Exists(SetupInstallation.ProfilePath)) { replacementInput = null; resumeBackupSelection = false; BackupReview.ClearReplacement(); }
                     advanced = custom.IsChecked == true;
                     if (!advanced) { suppliedCertificate = null; acmeSelection = null; certificateSummary = null; useGeneratedCertificate = !File.Exists(SetupInstallation.ProfilePath); }
                 };
@@ -474,10 +484,10 @@ public partial class SetupWindow : Window
                     message => Dispatcher.Invoke(() => Report(message))));
                 if ((bool?)result["restart"] == true)
                 {
-                    SetupInstallation.ResumeAtSignIn();
+                    SetupInstallation.ResumeAtSignIn(advanced, replacementInput.HasValue || resumeBackupSelection);
                     var reason = (string?)result["reason"] ?? "Windows reported that a prerequisite needs a restart.";
                     Feedback.Text = $"{reason} RokoRAG Setup will reopen at sign-in.";
-                    AddButton("_Restart now", () => Process.Start(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0"));
+                    AddRestartButton(() => RequestRestart(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0"));
                     return;
                 }
                 Report("Verifying WSL Containers after the update");
@@ -510,6 +520,44 @@ public partial class SetupWindow : Window
     }
 
     sealed class FieldValidationException : Exception { }
+
+    internal static async Task RequestRestart(string executable, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(executable, arguments)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        }) ?? throw new IOException("Windows could not start the restart command.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(output, error, process.WaitForExitAsync());
+        if (process.ExitCode == 0) return;
+        string diagnostic = string.Join(" ", new[] { error.Result.Trim(), output.Result.Trim() }.Where(s => s.Length != 0));
+        throw new IOException($"Windows exit code {process.ExitCode}. {diagnostic}".TrimEnd());
+    }
+
+    internal Button AddRestartButton(Func<Task> request)
+    {
+        var restart = new Button { Content = "_Restart now", HorizontalAlignment = HorizontalAlignment.Left };
+        restart.Click += async (_, _) =>
+        {
+            if (!restart.IsEnabled) return;
+            restart.IsEnabled = Back.IsEnabled = false;
+            Feedback.Text = "Requesting a Windows restart…";
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                await request();
+                Feedback.Text = "Restart requested. RokoRAG Setup will resume when you sign back in.";
+            }
+            catch (Exception error)
+            {
+                Feedback.Text = $"Windows could not restart this PC. {error.Message}\n\nTry again, or choose Start → Power → Restart and sign back in to resume Setup.";
+                restart.IsEnabled = Back.IsEnabled = true;
+            }
+        };
+        Fields.Children.Add(restart);
+        return restart;
+    }
 
     (Func<SetupInstallation.Resources> Read, Func<bool> IsValid) ResourceFields(Panel panel,
         SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null,
@@ -823,7 +871,7 @@ public partial class SetupWindow : Window
             if (primaryAction != null) { await primaryAction(); return; }
             if (control || step == 8) { await OpenConsole(); return; }
             collect();
-            if (step == 2 && replacementInput.HasValue && !File.Exists(SetupInstallation.ProfilePath))
+            if (step == 2 && (replacementInput.HasValue || resumeBackupSelection) && !File.Exists(SetupInstallation.ProfilePath))
             {
                 if (!await ReviewBackup()) return;
             }

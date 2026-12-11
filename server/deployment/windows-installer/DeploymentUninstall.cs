@@ -42,7 +42,7 @@ internal static class DeploymentUninstall
         // Leave any entry with a different executable or arguments untouched.
         using var runOnce = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce", true);
         string? queued = runOnce?.GetValue("RokoRAGSetup") as string;
-        if (string.Equals(queued, $"\"{MaintenanceStop.Launcher}\"", StringComparison.OrdinalIgnoreCase))
+        if (ElevatedLaunch.IsSetupRunOnce(queued, MaintenanceStop.Launcher))
             runOnce!.DeleteValue("RokoRAGSetup", false);
         SetupInstallation.RemoveAddedTrust();
         // Keep ownership records for a retry if a worker still holds its lock.

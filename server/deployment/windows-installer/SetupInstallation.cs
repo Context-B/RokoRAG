@@ -185,10 +185,11 @@ internal static class SetupInstallation
         Installation.Write(ResumePath, JsonSerializer.Serialize(state));
     }
 
-    internal static void ResumeAtSignIn()
+    internal static void ResumeAtSignIn(bool advanced, bool restoreBackup)
     {
         using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce");
-        run.SetValue("RokoRAGSetup", $"\"{Exe}\"");
+        string mode = restoreBackup ? "--resume-prerequisites-restore" : advanced ? "--resume-prerequisites-advanced" : "--resume-prerequisites";
+        run.SetValue("RokoRAGSetup", $"\"{Exe}\" {mode}");
     }
 
     internal static void SetStartAtSignIn(bool enable)

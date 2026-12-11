@@ -75,7 +75,7 @@ internal static class OwnerIntegration
         using var run = Open(mount, @"Software\Microsoft\Windows\CurrentVersion\RunOnce");
         var command = run?.GetValue("RokoRAGSetup") as string;
         if (new[] { MaintenanceStop.Launcher, Path.Combine(vendor, "Programs", "RokoRAG.Setup.exe") }
-            .Any(path => string.Equals(command, "\"" + path + "\"", StringComparison.OrdinalIgnoreCase)))
+            .Any(path => ElevatedLaunch.IsSetupRunOnce(command, path)))
             run!.DeleteValue("RokoRAGSetup", false);
         using var certificates = Open(mount, @"Software\Microsoft\SystemCertificates\Root\Certificates");
         foreach (var thumb in thumbs) certificates?.DeleteSubKey(thumb, false);
