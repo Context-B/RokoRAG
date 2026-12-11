@@ -193,11 +193,11 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             {
                 activity?.Invoke($"Running {service}");
                 string name = Name(service);
-                var previous = commands.Inspect("container", name);
-                if ((string?)previous?["State"]?["Status"] == "exited" && (int?)previous["State"]?["ExitCode"] != 0)
-                    RemoveOwned(name, previous);
-                Start(service, services[service]!, name, true);
-                Wait(name, service, true);
+                var since = DateTimeOffset.UtcNow;
+                var started = Start(service, services[service]!, name, true, retryFailedJob: true);
+                if (service == "one-time-signoz-schema-migrator")
+                    WaitForSigNoz(name, started, since, services[service]!);
+                else Wait(name, service, true);
                 continue;
             }
             RunService(service);
@@ -220,6 +220,24 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 helper("verify-gateway", null);
             }
         }
+    }
+
+    void WaitForSigNoz(string name, (string Id, int? Exit) started, DateTimeOffset since, JsonNode spec)
+    {
+        int exit = started.Exit ?? MigrationEvents.Wait(profile.Name, started.Id, since, activity);
+        if (exit != 0)
+        {
+            string reason = $"SigNoz migration exited with code {exit}.";
+            throw ReadinessFailure.Capture(profile, commands, name, reason, DateTimeOffset.UtcNow - since,
+                new JsonObject { ["Status"] = "exited", ["ExitCode"] = exit }, new InvalidOperationException(reason));
+        }
+        // Use the same collector image and connection settings for its read-only schema checks.
+        activity?.Invoke("Verifying the SigNoz schema");
+        var verify = new List<string> { "run", "--rm", "--pull=never", "--network", Network("rokorag") };
+        foreach (var (key, value) in spec["environment"]!.AsObject()) verify.AddRange(["-e", $"{key}={value}"]);
+        verify.AddRange(["--entrypoint", "/bin/sh", (string)spec["image"]!, "-ec",
+            "/signoz-otel-collector migrate sync check && /signoz-otel-collector migrate async check"]);
+        commands.Wsl(verify.ToArray());
     }
 
     internal void PublishIngress()
@@ -386,10 +404,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         {
             progress?.Invoke("migration");
             string name = Name("one-time-db-migrate");
-            var previous = commands.Inspect("container", name);
-            if (previous != null && (string?)previous["State"]?["Status"] == "exited" &&
-                (int?)previous["State"]?["ExitCode"] != 0) RemoveOwned(name, previous);
-            Start("one-time-db-migrate", job, name, true);
+            Start("one-time-db-migrate", job, name, true, retryFailedJob: true);
             Wait(name, "database migration", true);
             VerifyDatabase();
             ledger["migration"] = migration;
@@ -487,7 +502,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         commands.Wsl("remove", "-f", name);
     }
 
-    void Start(string service, JsonNode spec, string name, bool job, int replica = 1)
+    (string Id, int? Exit) Start(string service, JsonNode spec, string name, bool job, int replica = 1, bool retryFailedJob = false)
     {
         // v2 containers start only under the deployment host when a session opens.
         // The engine restarts crashed services while that host is running.
@@ -498,12 +513,19 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         if (DirectHealthCommand(spec) != null) hash += "-direct-health";
         if (maintenancePort.HasValue && service == "traefik") hash += $"-loopback-{maintenancePort}";
         var current = commands.Inspect("container", name);
+        if (retryFailedJob && (string?)current?["State"]?["Status"] == "exited" && (int?)current["State"]?["ExitCode"] is int failed && failed != 0)
+        {
+            RemoveOwned(name, current);
+            current = null;
+        }
         if (current != null)
         {
             if ((string?)current["Config"]?["Labels"]?["rokorag.installation"] == owner &&
                 (string?)current["Config"]?["Labels"]?["rokorag.spec"] == hash)
             {
-                if ((bool?)current["State"]?["Running"] == true || job && (string?)current["State"]?["Status"] == "exited") return;
+                if ((bool?)current["State"]?["Running"] == true) return ((string)current["Id"]!, null);
+                if (job && (string?)current["State"]?["Status"] == "exited")
+                    return ((string)current["Id"]!, (int)current["State"]!["ExitCode"]!);
                 if ((string?)current["State"]?["Status"] == "created")
                 {
                     // Creation may have been interrupted before all private networks were attached.
@@ -513,7 +535,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 {
                     commands.Wsl("start", name);
                     if (!job) commands.Wsl("system", "session", "run", "docker", "update", "--restart=always", name);
-                    return;
+                    return ((string)current["Id"]!, null);
                 }
             }
             else RemoveOwned(name, current);
@@ -581,11 +603,12 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         args.Add((string)spec["image"]!);
         args.AddRange(entry.Skip(1));
         args.AddRange(command);
-        commands.Wsl(args.ToArray());
+        var id = commands.Wsl(args.ToArray());
         foreach (string network in networks.Skip(1)) commands.Wsl(["network", "connect", "--network-alias", service, .. Aliases(network), Network(network), name]);
         using var container = session.OpenContainer(name, ProcessOutputMode.Discard);
         container.Start();
         if (!job) commands.Wsl("system", "session", "run", "docker", "update", "--restart=always", name);
+        return (id, null);
     }
 
     // WSL's health flag wraps commands in /bin/sh. The release's distroless

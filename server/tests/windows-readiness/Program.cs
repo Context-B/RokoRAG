@@ -13,6 +13,11 @@ var commands = new Commands(name);
 var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
 try
 {
+    if (args is ["--migration-reconnect"])
+    {
+        MigrationEventAcceptance.Reconnect();
+        return;
+    }
     if (args is ["--deployment-wait"])
     {
         // Exercise replacement on a real Windows filesystem while the wizard holds its snapshot.
@@ -146,6 +151,12 @@ try
     }
     using var session = new Session(settings);
     session.Start();
+    if (args is ["--migration-events", var probeImage])
+    {
+        try { await MigrationEventAcceptance.Live(name, commands, probeImage); }
+        finally { commands.Wsl("system", "session", "terminate"); }
+        return;
+    }
     if (args is ["--measure-image-upgrade", var catalog, var before, var after])
     {
         try

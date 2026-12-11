@@ -74,6 +74,7 @@ public partial class SetupWindow : Window
             if (cancelDecision != null) cancelDecision();
             else Close();
         };
+        Closed += (_, _) => migrationTimer?.Stop();
         Closing += async (_, args) =>
         {
             if (cancelDecision != null)
@@ -252,7 +253,7 @@ public partial class SetupWindow : Window
 
     void Render()
     {
-        ShowPullLayers("");
+        ShowActivity("");
         primaryAction = null;
         Rail.Text = string.Join('\n', steps.Select((name, index) => $"{(step == index ? "›" : index < step ? "✓" : "·")} {name}"));
         Heading.Text = steps[step];
@@ -943,7 +944,7 @@ public partial class SetupWindow : Window
                     }
                     var selected = replacementInput.Value;
                     string identityKey = BackupReview.ReadIdentity(selected.Key);
-                    var progress = new Progress<string>(message => Feedback.Text = message);
+                    var progress = new Progress<string>(message => Feedback.Text = ShowActivity(message));
                     string summary = await Task.Run(() => UpgradeCoordinator.RestoreBackup(selected.Package, identityKey, recovery,
                         progress, ChooseRestoreSync, machine, inputs));
                     replacementInput = null;
@@ -967,7 +968,7 @@ public partial class SetupWindow : Window
                     "_Create recovery copy and continue"))
                     throw new OperationCanceledException("Database recovery was deferred. The saved migration is preserved.");
                 Report("Recovering the incomplete installation");
-                var progress = new Progress<string>(message => Feedback.Text = message);
+                var progress = new Progress<string>(message => Feedback.Text = ShowActivity(message));
                 await Task.Run(() => UpgradeCoordinator.RunIncomplete(reviewed, inputs, progress));
             }
             administratorSecret = null;
@@ -1000,7 +1001,7 @@ public partial class SetupWindow : Window
 
     void ShowInstallFailure(string operation, Exception error)
     {
-        ShowPullLayers("");
+        ShowActivity("");
         installError = error;
         lastFailure = $"{operation} failed. {error.Message}";
         Heading.Text = "Installation failed";
@@ -1055,13 +1056,41 @@ public partial class SetupWindow : Window
             "administrator" => "Verifying the Console administrator…",
             "services" => "Starting and checking application services…", "verifying" => "Checking the Console address…", _ => "Starting RokoRAG…"
         };
-        string activity = ShowPullLayers(status.Activity ?? "");
+        string activity = ShowActivity(status.Activity ?? "");
         var message = activity.Length == 0 ? stage : $"{stage}\n{activity}";
         if (Feedback.Text != message) Feedback.Text = message;
     }
 
-    string ShowPullLayers(string message)
+    void CheckMigrationAgain(object sender, RoutedEventArgs e) => MigrationEvents.CheckAgain(SetupInstallation.Name);
+    void SaveMigrationDiagnostics(object sender, RoutedEventArgs e) => SaveDiagnostics();
+
+    readonly Stopwatch migrationElapsed = new();
+    DispatcherTimer? migrationTimer;
+
+    void UpdateMigrationClock(bool monitoring)
     {
+        if (monitoring == migrationElapsed.IsRunning) return;
+        MigrationDuration.Visibility = monitoring ? Visibility.Visible : Visibility.Collapsed;
+        if (!monitoring)
+        {
+            migrationTimer?.Stop();
+            migrationElapsed.Reset();
+            return;
+        }
+        migrationElapsed.Start();
+        MigrationDuration.Text = "0:00 elapsed";
+        migrationTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
+            (_, _) => MigrationDuration.Text = $"{(int)migrationElapsed.Elapsed.TotalMinutes}:{migrationElapsed.Elapsed.Seconds:00} elapsed",
+            Dispatcher);
+        migrationTimer.Start();
+    }
+
+    string ShowActivity(string message)
+    {
+        var monitoring = MigrationEvents.IsMonitoring(message);
+        UpdateMigrationClock(monitoring);
+        MigrationActions.Visibility = message.StartsWith(MigrationEvents.Unavailable) || message.StartsWith(MigrationEvents.Reconnecting)
+            ? Visibility.Visible : Visibility.Collapsed;
         // The activity channel is also consumed by older wizards as plain text.
         // The first line stays visible while the layer window follows new output.
         int split = message.StartsWith("Pulling ", StringComparison.Ordinal) ? message.IndexOf('\n') : -1;
@@ -1314,7 +1343,7 @@ public partial class SetupWindow : Window
                     {
                         using var machine = pending.Phase is "candidate" or "restoring" or "roots"
                             ? await RequestWindowsApproval("reload the paired Native service during rollback") : null;
-                        var progress = new Progress<string>(message => Feedback.Text = message);
+                        var progress = new Progress<string>(message => Feedback.Text = ShowActivity(message));
                         await Task.Run(() => UpgradeCoordinator.ResumeBackupRestore(pending, progress, machine));
                         if (pending.Previous == null && pending.Phase != "committed")
                         {
@@ -1607,7 +1636,7 @@ public partial class SetupWindow : Window
         {
             using var heldPackage = File.Open(package, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var heldIdentity = File.Open(key, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var progress = new Progress<string>(message => Feedback.Text = message);
+            var progress = new Progress<string>(message => Feedback.Text = ShowActivity(message));
             var review = await Task.Run(() => BackupReview.Verify(package, key, destination, progress));
             Feedback.Text = $"Backup verified. Created {review["created_at"]}.\nSource installation {review["installation_id"]}.\nPostgreSQL {review["postgres_version"]}.";
             if (SetupRelease.Active == null && !File.Exists(SetupInstallation.ProfilePath))
@@ -1973,8 +2002,8 @@ public partial class SetupWindow : Window
         var progress = new Progress<string>(message =>
         {
             if (!timer.IsEnabled) return;
-            string heading = ShowPullLayers(message);
-            elapsed.Visibility = heading.StartsWith("Pulling ", StringComparison.Ordinal) ? Visibility.Collapsed : Visibility.Visible;
+            string heading = ShowActivity(message);
+            elapsed.Visibility = migrationElapsed.IsRunning || heading.StartsWith("Pulling ", StringComparison.Ordinal) ? Visibility.Collapsed : Visibility.Visible;
             if (detail.Text == heading) return;
             detail.Text = heading;
             detail.ToolTip = heading;

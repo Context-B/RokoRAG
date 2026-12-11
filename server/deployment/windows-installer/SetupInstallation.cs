@@ -397,7 +397,10 @@ internal static class SetupInstallation
         Resources? saved = null;
         try { saved = Resources.FromProfile(DeploymentProfile.Read(profilePath)); }
         catch (Exception) { /* The captured session evidence survives an unreadable profile. */ }
-        Installation.Write(statePath, JsonSerializer.Serialize(new Status("failed", failure.Message, activity,
+        string message = failure.Message;
+        if (failure.Evidence.Container.EndsWith("-one-time-signoz-schema-migrator") && failure.Evidence.LogExcerpt is string logs)
+            message += $" Recent container logs: {logs}";
+        Installation.Write(statePath, JsonSerializer.Serialize(new Status("failed", message, activity,
             Readiness: failure.Evidence, SavedResources: saved, ImageReferences: imageReferences)));
     }
 

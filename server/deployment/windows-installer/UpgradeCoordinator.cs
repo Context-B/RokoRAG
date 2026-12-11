@@ -548,6 +548,9 @@ internal static partial class UpgradeCoordinator
         {
             var status = SetupInstallation.CurrentStatus();
             if (status.Stage == expected) return;
+            // The migration owns its completion signal. A quiet event stream
+            // or a disconnected listener must never initiate candidate rollback.
+            if (MigrationEvents.IsMonitoring(status.Activity)) deadline = DateTime.UtcNow.AddMinutes(45);
             if (status.Stage is "failed" or "stopped") throw new InvalidOperationException(status.Error ?? "The WSL deployment stopped before it was ready.");
             var detail = status.Activity ?? (status.Stage switch
                 {

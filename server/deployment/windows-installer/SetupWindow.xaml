@@ -38,6 +38,11 @@
         </TextBlock>
         <StackPanel x:Name="Fields"/>
         <TextBlock x:Name="Feedback" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,12,0,8"/>
+        <TextBlock x:Name="MigrationDuration" Visibility="Collapsed" Margin="0,4,0,4"/>
+        <StackPanel x:Name="MigrationActions" Orientation="Horizontal" Visibility="Collapsed">
+          <Button Content="_Check again" Click="CheckMigrationAgain" Margin="0,0,8,0"/>
+          <Button Content="Save _diagnostics" Click="SaveMigrationDiagnostics"/>
+        </StackPanel>
         <TextBox x:Name="PullLayers" AutomationProperties.Name="Image layer progress" Visibility="Collapsed"
                  IsReadOnly="True" TextWrapping="Wrap" MaxLines="6" VerticalScrollBarVisibility="Auto"/>
       </StackPanel>

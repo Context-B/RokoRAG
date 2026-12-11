@@ -95,7 +95,15 @@ internal static class SetupPageAcceptance
         if (!window.Feedback.Text.Contains("(2 of 4)") || !window.Feedback.Text.Contains("0:12 elapsed") ||
             window.PullLayers.Visibility != Visibility.Visible || !window.PullLayers.Text.EndsWith("layer B: Extracting"))
             throw new Exception("Setup did not display the pull heading and rolling layer output.");
+        Call("ShowDeploymentProgress", new SetupInstallation.Status("services", Activity: MigrationEvents.Waiting));
+        if (window.MigrationDuration.Visibility != Visibility.Visible || window.MigrationActions.Visibility != Visibility.Collapsed)
+            throw new Exception("A quiet migration should show elapsed time without requesting intervention.");
+        Call("ShowDeploymentProgress", new SetupInstallation.Status("services", Activity: MigrationEvents.Unavailable));
+        if (window.MigrationActions.Visibility != Visibility.Visible || window.MigrationActions.Children.OfType<Button>().Count() != 2)
+            throw new Exception("Missing migration reconnect or diagnostics action.");
         Call("ShowDeploymentProgress", new SetupInstallation.Status("database"));
+        if (window.MigrationActions.Visibility != Visibility.Collapsed || window.MigrationDuration.Visibility != Visibility.Collapsed)
+            throw new Exception("Migration status remained visible after the worker continued.");
         if (window.PullLayers.Visibility != Visibility.Collapsed)
             throw new Exception("Stale layer output remained visible after the image stage.");
         typeof(SetupWindow).GetField("draftResources", instance)!.SetValue(window, fresh);
