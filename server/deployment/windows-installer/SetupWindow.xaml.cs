@@ -776,6 +776,7 @@ public partial class SetupWindow : Window
 
     async void UninstallClick(object sender, RoutedEventArgs e)
     {
+        if (busy) return;
         Uninstall.IsEnabled = false;
         try
         {
@@ -833,6 +834,12 @@ public partial class SetupWindow : Window
         }
     }
 
+    void SetInstalling(bool active)
+    {
+        busy = active;
+        Uninstall.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     async Task Install()
     {
         if (busy) return;
@@ -844,7 +851,8 @@ public partial class SetupWindow : Window
             installSteps.Add((DateTimeOffset.UtcNow, operation));
             Feedback.Text = operation + "…";
         }
-        busy = true; step = 7; Render();
+        SetInstalling(true);
+        step = 7; Render();
         Next.IsEnabled = false; Cancel.IsEnabled = false;
         var inputs = new InstallInputs { Username = administrator, Email = email, Password = administratorSecret, InstanceName = instanceName };
         try
@@ -964,7 +972,7 @@ public partial class SetupWindow : Window
         }
         finally
         {
-            busy = false;
+            SetInstalling(false);
             if (Fields.Children.OfType<ProgressBar>().FirstOrDefault() is { } bar)
                 bar.Visibility = Visibility.Collapsed;
             Cancel.IsEnabled = true; Next.IsEnabled = true;

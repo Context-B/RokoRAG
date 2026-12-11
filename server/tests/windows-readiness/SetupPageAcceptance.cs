@@ -108,11 +108,18 @@ internal static class SetupPageAcceptance
         }
         Page(0);
         CheckUninstall();
-        Set("busy", true);
+        Call("SetInstalling", true);
         Page(7);
-        CheckUninstall();
-        Set("busy", false);
+        if (window.Uninstall.Visibility != Visibility.Collapsed)
+            throw new Exception("Uninstall was available during installation.");
+        // A queued activation must return before resolving the uninstall bundle.
+        // Invalid fixture metadata makes a missed guard observable without starting a process.
+        Set("launchingBundle", "invalid fixture metadata");
+        Activate(window.Uninstall);
+        if (window.Feedback.Text.Length != 0)
+            throw new Exception("An uninstall activation was handled during installation.");
         Page(8);
+        Call("SetInstalling", false);
         CheckUninstall();
         var finishActions = window.Fields.Children.OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
         if (!finishActions.Contains("_Copy diagnostics") || !finishActions.Contains("Save _diagnostics"))
@@ -195,10 +202,14 @@ internal static class SetupPageAcceptance
         var area = new Size(780, 600);
         void CheckFailure(string operation, Exception error)
         {
+            Call("SetInstalling", true);
             Call("Render");
+            if (window.Uninstall.Visibility != Visibility.Collapsed)
+                throw new Exception("Retry exposed the Uninstall action.");
             if (window.Heading.Text != "Install" || window.Feedback.Text.Length != 0 ||
                 window.Fields.Children.OfType<Button>().Any()) throw new Exception("Retry retained the previous failure.");
             Call("ShowInstallFailure", operation, error);
+            Call("SetInstalling", false);
             CheckUninstall();
             layout.Measure(area);
             layout.Arrange(new Rect(area));
