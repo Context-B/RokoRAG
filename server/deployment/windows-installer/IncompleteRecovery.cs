@@ -32,7 +32,10 @@ internal static partial class UpgradeCoordinator
         if (!CanReview(reviewed) || Pending != null || AdvancedConfiguration.Pending || MaintenanceStop.Pending)
             throw new InvalidOperationException("The installation changed. Reopen Setup and review recovery again.");
         var (installation, storage) = Storage();
-        var target = SetupRelease.Incoming.Stage();
+        var target = SetupRelease.Incoming;
+        WindowsDisk.Require(SetupInstallation.Root, InstallationSpace.StagingRequirement(target, 0));
+        target.Stage();
+        var candidate = SetupInstallation.Open(target.Payload);
         var review = reviewed.Migration!;
         Transaction update;
         using (MaintenanceStop.StartLock())
@@ -41,13 +44,21 @@ internal static partial class UpgradeCoordinator
                 throw new InvalidOperationException("The installation is no longer stopped at the reviewed migration. Refresh Setup before retrying.");
             SetupInstallation.CheckSessionName();
             CheckIdentity(review, JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "runtime.json")))!.AsObject());
-            CheckSpace(installation.State, storage, 0, 0);
+            candidate.CheckUpgradeImages(progress, offline: true,
+                (count, bytes) => Require(Budget(installation.State, storage, 0, count, bytes, volumeBytes: candidate.RecoveryBytes())),
+                estimateOnly: true);
             update = Save(new(Guid.NewGuid(), null, target, "quiescing", ReviewedMigration: review));
         }
         try
         {
             progress.Report("Copying and verifying the stopped database, deployment state and settings…");
             TakeSnapshot(update, installation.State, storage);
+            // The snapshot is already reflected in free space. Recheck the live
+            // cache under the startup lock and pull exactly the remaining images.
+            using (MaintenanceStop.StartLock())
+                candidate.CheckUpgradeImages(progress, offline: true, (count, bytes) =>
+                    Require(PlanDrives(Path.GetPathRoot(installation.State)!, Path.GetPathRoot(storage)!,
+                        0, 0, 0, count, bytes, root => new DriveInfo(root).AvailableFreeSpace)));
             update = Save(update with { Phase = "candidate" });
             SetupInstallation.Start(inputs, target, maintenance: true);
             WaitFor("candidate-ready", progress);

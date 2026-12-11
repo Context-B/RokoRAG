@@ -121,6 +121,14 @@ try
         UpgradeSpaceAcceptance.Run(directory.FullName);
         return;
     }
+    if (args is ["--measure-release-staging", var applicationFiles])
+    {
+        long bytes = RecoveryFiles.Files(new DirectoryInfo(applicationFiles)).Sum(file => file.Length);
+        Console.WriteLine($"Release staging estimate before buffer: {bytes} bytes.");
+        UpgradeSpaceAcceptance.Measure(directory.FullName, "Release staging", () =>
+            RecoveryFiles.CopyTree(applicationFiles, Path.Combine(directory.FullName, "incoming")));
+        return;
+    }
     if (args is ["--settings"])
     {
         SettingsAcceptance.Run(directory.FullName);
@@ -138,6 +146,25 @@ try
     }
     using var session = new Session(settings);
     session.Start();
+    if (args is ["--measure-image-upgrade", var catalog, var before, var after])
+    {
+        try
+        {
+            var manifest = JsonNode.Parse(File.ReadAllText(catalog))!.AsObject();
+            void Acquire(string path, string phase)
+            {
+                var plan = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                UpgradeSpaceAcceptance.Measure(directory.FullName, phase, () =>
+                    Installation.AcquireRegistryImages(commands, plan, manifest, null, (count, bytes) =>
+                        Console.WriteLine($"{phase}: {count} missing images, {bytes} estimated bytes before buffer.")));
+            }
+            Acquire(before, "Baseline");
+            Acquire(after, "Upgrade");
+            Acquire(after, "Cached retry");
+        }
+        finally { commands.Wsl("system", "session", "terminate"); }
+        return;
+    }
     if (args is ["--registry-pull", var reference])
     {
         // Exercise the real installer acquisition path twice in an empty disposable session.

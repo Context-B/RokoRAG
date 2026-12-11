@@ -246,7 +246,7 @@ internal static class SetupPageAcceptance
             {
                 if (!releaseCheck.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Review did not render.");
                 if (outcome == "failure") throw new IOException("Image cache unavailable.");
-                return ("Review details", [new UpgradeCoordinator.DriveBudget(@"C:\", outcome == "ready" ? 2 : 0, 1, 0, 0, 0, 0)]);
+                return ("Review details", [new UpgradeCoordinator.DriveBudget(@"C:\", outcome == "ready" ? UpgradeCoordinator.DriveBudget.Buffer + 1 : 0, 1, 0, 0, 0, 0)]);
             });
             var minimum = new Size(window.MinWidth - 16, window.MinHeight - 40);
             layout.Measure(minimum);

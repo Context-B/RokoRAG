@@ -63,7 +63,7 @@ internal sealed partial class Installation
         foreach (string name in OwnedVolumes(commands, profile.Name).Keys)
         {
             // Include tar headers, padding, and two end blocks; du alone misses small files.
-            string usage = commands.Wsl("run", "--rm", "--network", "none", "-u", "0", "-v", name + ":/rokorag-recovery-data:ro",
+            string usage = commands.Wsl("run", "--rm", "--pull=never", "--network", "none", "-u", "0", "-v", name + ":/rokorag-recovery-data:ro",
                 "--entrypoint", "/bin/sh", image, "-ec", "du -sb /rokorag-recovery-data && du --inodes -s /rokorag-recovery-data");
             var sizes = usage.Split('\n').Select(line => long.Parse(line.Split('\t')[0])).ToArray();
             bytes = checked(bytes + sizes[0] + sizes[1] * 1024 + 10240);

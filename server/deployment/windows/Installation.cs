@@ -221,7 +221,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
     }
 
     internal void CheckUpgradeImages(IProgress<string>? progress, bool offline,
-        Action<long, long, long>? checkSpace = null, bool estimateOnly = false)
+        Action<int, long>? checkSpace = null, bool estimateOnly = false)
     {
         if (!estimateOnly) Helper("capture-image-sources");
         var plan = Plan();
@@ -319,14 +319,11 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
     }
 
     internal static void AcquireRegistryImages(Commands commands, JsonObject plan, JsonObject manifest, Action<string>? activity,
-        Action<long, long, long>? checkSpace = null, bool estimateOnly = false, WaitHandle? stop = null)
+        Action<int, long>? checkSpace = null, bool estimateOnly = false, WaitHandle? stop = null)
     {
         if ((string?)manifest["imageDelivery"] != "registry-v1" || manifest["imageArchive"] != null)
             throw new InvalidDataException("This installer requires a registry-based release.");
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
-        var sizes = manifest["images"]!.AsObject().SelectMany(s => s.Value!.AsObject())
-            .Select(v => v.Value!).ToLookup(v => ((string)v["reference"]!).Split('@').Last());
-        var verified = new Dictionary<string, string>();
         string? Inspect(string reference, bool justPulled = false)
         {
             try
@@ -340,27 +337,59 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
             }
             catch (InvalidOperationException) { return null; }
         }
-        foreach (var reference in selected)
+        var images = ResolveRegistryImages(selected, reference =>
         {
-            if (!Regex.IsMatch(reference, "@sha256:[a-f0-9]{64}$")) throw new InvalidDataException($"Missing release digest: {reference}");
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             activity?.Invoke($"Checking cached {ImageName(reference)} image");
-            if (Inspect(reference) is string id) verified[reference] = id;
-        }
-        var missing = selected.Except(verified.Keys).ToArray();
-        checkSpace?.Invoke(0, 0, missing.Sum(r => (long)sizes[r.Split('@').Last()].First()["sizeBytes"]!));
+            return Inspect(reference);
+        });
+        var missing = images.Values.Where(image => image.Id == null).Select(image => image.Reference).ToArray();
+        checkSpace?.Invoke(missing.Length, MissingImageBytes(missing, manifest));
         if (estimateOnly) return;
         foreach (var reference in missing)
         {
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
             PullRegistryImage(commands, reference, $"Pulling {ImageName(reference)} image", activity);
-            verified[reference] = Inspect(reference, justPulled: true) ?? throw new InvalidDataException($"Expected linux/amd64 image after pull: {reference}");
+            var id = Inspect(reference, justPulled: true) ?? throw new InvalidDataException($"Expected linux/amd64 image after pull: {reference}");
+            images[reference.Split('@').Last()] = (reference, id);
         }
         foreach (var (_, service) in plan["services"]!.AsObject())
         {
-            service!["labels"] ??= new JsonObject();
-            service["labels"]!["rokorag.image.id"] = verified[(string)service["image"]!];
+            string digest = ((string)service!["image"]!).Split('@').Last();
+            service["image"] = images[digest].Reference;
+            service["labels"] ??= new JsonObject();
+            service["labels"]!["rokorag.image.id"] = images[digest].Id;
         }
+    }
+
+    internal static Dictionary<string, (string Reference, string? Id)> ResolveRegistryImages(IEnumerable<string> selected,
+        Func<string, string?> inspect)
+    {
+        var images = new Dictionary<string, (string Reference, string? Id)>();
+        foreach (string reference in selected.Distinct())
+        {
+            if (!Regex.IsMatch(reference, @"\A[^@]+@sha256:[a-f0-9]{64}\z"))
+                throw new InvalidDataException($"Missing release digest: {reference}");
+            string digest = reference.Split('@')[1];
+            // Another selected registry alias may already bind the same digest locally.
+            if (images.TryGetValue(digest, out var first) && first.Id != null) continue;
+            var id = inspect(reference);
+            if (id != null || !images.ContainsKey(digest)) images[digest] = (reference, id);
+        }
+        return images;
+    }
+
+    internal static long MissingImageBytes(string[] missing, JsonObject manifest)
+    {
+        if (missing.Length == 0) return 0;
+        var sizes = (manifest["images"] as JsonObject ?? new JsonObject()).SelectMany(service => service.Value!.AsObject())
+            .Select(variant => variant.Value!).ToLookup(image => ((string)image["reference"]!).Split('@').Last());
+        return missing.Sum(reference =>
+        {
+            foreach (var entry in sizes[reference.Split('@').Last()])
+                if (entry["sizeBytes"] is JsonValue size && size.TryGetValue<long>(out var bytes) && bytes > 0) return bytes;
+            throw new InvalidDataException($"Cannot estimate disk space. The release has no usable image size for {reference}.");
+        });
     }
 
     internal static void TrustDevelopmentRegistry(Commands commands, string release, JsonObject manifest, JsonObject registry, string[] references)

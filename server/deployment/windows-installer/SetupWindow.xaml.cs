@@ -1449,7 +1449,11 @@ public partial class SetupWindow : Window
                 $"Free another {Math.Ceiling((d.Peak - d.Available) / 1e7) / 100:N2} GB on {d.Drive}.").ToArray();
             SetReviewStatus(string.Join(" ", shortages));
             Next.IsEnabled = shortages.Length == 0;
-            if (!Next.IsEnabled) AddButton("Save _diagnostics", SaveDiagnostics);
+            if (!Next.IsEnabled)
+            {
+                AddButton("_Recheck disk space", () => _ = ReviewUpdate(versions, resources, inspect));
+                AddButton("Save _diagnostics", SaveDiagnostics);
+            }
         }
         catch (Exception error)
         {

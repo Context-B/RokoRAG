@@ -366,13 +366,13 @@ internal sealed class Bootstrapper : BootstrapperApplication
                     bool fresh = !File.Exists(Path.Combine(MaintenanceStop.Root, "ready"));
                     if (fresh)
                     {
-                        // The verified release and archive are staged on the profile drive.
+                        // Reserve the staged release even when an incomplete install already owns its data.
                         var stageDrive = Path.GetPathRoot(MaintenanceStop.Root);
                         volumes.TryGetValue(stageDrive, out long reserved);
                         volumes[stageDrive] = reserved + engine.GetVariableNumeric("RokoAppBytes") + engine.GetVariableNumeric("RokoArchiveBytes");
                     }
                     foreach (var volume in volumes) WindowsDisk.Require(volume.Key, volume.Value);
-                    if (fresh)
+                    if (fresh && !File.Exists(Path.Combine(MaintenanceStop.Vendor, "deployments", "rokorag", "runtime.json")))
                     {
                         long data = engine.GetVariableNumeric("RokoDataBytes");
                         long Required(DriveInfo drive) => Math.Max(WindowsDisk.MinimumFree,

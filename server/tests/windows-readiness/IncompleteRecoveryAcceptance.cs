@@ -91,9 +91,12 @@ internal static class IncompleteRecoveryAcceptance
             var stoppedWorker = commands.Inspect("container", worker);
             if ((bool?)stoppedWorker?["State"]?["Running"] != false)
                 throw new Exception($"Worker quiesce failed: {stoppedWorker?["State"]?["Status"] ?? "missing"}.");
-            if (new Installation(profile, profilePath, "", "").RecoveryBytes(commands, archiveImage) <= 0)
+            var predicted = new Installation(profile, profilePath, "", "").RecoveryBytes(commands, archiveImage);
+            if (predicted <= 0)
                 throw new Exception("The volume backup estimate missed the seeded database.");
-            Installation.TransferVolumes(commands, name, archiveImage, copy, restore: false, ledger);
+            Console.WriteLine($"Cached volume backup estimate before buffer: {predicted} bytes.");
+            UpgradeSpaceAcceptance.Measure(copy, "Cached volume backup", () =>
+                Installation.TransferVolumes(commands, name, archiveImage, copy, restore: false, ledger));
             if (Directory.EnumerateFiles(copy, "*.vhdx", SearchOption.AllDirectories).Any())
                 throw new Exception("Recovery copied the deployment disk.");
             commands.Wsl("system", "session", "terminate");

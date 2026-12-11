@@ -55,15 +55,16 @@ internal static partial class UpgradeCoordinator
             throw new InvalidOperationException($"Release {installed} is already installed. To update, open a setup package newer than {installed} (this package is {incoming}).");
     }
 
-    internal sealed record DriveBudget(string Drive, long Available, long Staging, long Temporary, long Images, long Pulls, long Snapshot)
+    internal sealed record DriveBudget(string Drive, long Available, long Staging, int MissingImages, long PullBytes, long Snapshot, long Candidate)
     {
-        // Release staging persists. The filtered archive has been removed by the time
-        // the stopped volumes are archived for rollback.
-        internal long Peak => checked(Staging + Images + Math.Max(Temporary, Pulls + Snapshot));
-        internal string Report => $"{Drive}  {Available / 1e9:N2} GB free, {Peak / 1e9:N2} GB peak during " +
-            (Temporary > Pulls + Snapshot ? "image import" : "rollback preparation") +
-            $"\nRelease staging {Staging / 1e9:N2} GB · temporary import {Temporary / 1e9:N2} GB · " +
-            $"estimated image growth {(Images + Pulls) / 1e9:N2} GB · volume and configuration backups {Snapshot / 1e9:N2} GB" +
+        // Pulls remain in the VHDX throughout rollback preparation. Count each persistent
+        // allocation once, with one decimal 2 GB allowance per participating volume.
+        internal const long Buffer = 2_000_000_000;
+        internal long Peak => checked(Staging + PullBytes + Snapshot + Candidate + Buffer);
+        internal string Report => $"{Drive}  {Available / 1e9:N2} GB free, {Peak / 1e9:N2} GB required at estimated peak" +
+            $"\nRelease staging {Staging / 1e9:N2} GB · {MissingImages} missing images ({PullBytes / 1e9:N2} GB) · " +
+            $"rollback backups {Snapshot / 1e9:N2} GB · buffer 2.00 GB" +
+            (Candidate > 0 ? $" · database restore {Candidate / 1e9:N2} GB" : "") +
             (Peak > Available ? $"\nFree another {Math.Ceiling((Peak - Available) / 1e7) / 100:N2} GB."
                 : $"\nRemaining at estimated peak: {(Available - Peak) / 1e9:N2} GB.");
     }
@@ -82,11 +83,11 @@ internal static partial class UpgradeCoordinator
 
     static long TreeSize(string path) => RecoveryFiles.Files(new DirectoryInfo(path)).Sum(file => file.Length);
 
-    static DriveBudget[] Budget(string state, string storage, long staging, long temporary, long growth, long pulls, long candidate = 0, long volumeBytes = 0)
+    static DriveBudget[] Budget(string state, string storage, long staging, int missing, long pulls, long candidate = 0, long volumeBytes = 0)
     {
         return PlanDrives(Path.GetPathRoot(state)!, Path.GetPathRoot(storage)!,
             checked(TreeSize(state) + new FileInfo(SetupInstallation.ProfilePath).Length), volumeBytes,
-            staging, temporary, growth, pulls, root =>
+            staging, missing, pulls, root =>
             {
                 var drive = new DriveInfo(root);
                 if (!drive.IsReady || drive.DriveType != DriveType.Fixed)
@@ -96,15 +97,15 @@ internal static partial class UpgradeCoordinator
     }
 
     internal static DriveBudget[] PlanDrives(string stateDrive, string dataDrive, long stateBytes, long dataBytes,
-        long staging, long temporary, long growth, long pulls, Func<string, long> available, long candidate = 0)
+        long staging, int missing, long pulls, Func<string, long> available, long candidate = 0)
     {
         return new[] { stateDrive, dataDrive }.Distinct(StringComparer.OrdinalIgnoreCase).Select(root =>
         {
             bool data = root.Equals(dataDrive, StringComparison.OrdinalIgnoreCase);
             bool setup = root.Equals(stateDrive, StringComparison.OrdinalIgnoreCase);
             long snapshot = setup ? checked(stateBytes + dataBytes) : 0;
-            return new DriveBudget(root, available(root), setup ? staging : 0, data ? temporary : 0,
-                data ? growth : 0, data ? pulls + candidate : 0, snapshot);
+            return new DriveBudget(root, available(root), setup ? staging : 0, data ? missing : 0,
+                data ? pulls : 0, snapshot, data ? candidate : 0);
         }).ToArray();
     }
 
@@ -115,7 +116,7 @@ internal static partial class UpgradeCoordinator
     }
 
     static void CheckSpace(string state, string storage, long staging, long candidate) =>
-        Require(Budget(state, storage, staging, 0, 0, 0, candidate));
+        Require(Budget(state, storage, staging, 0, 0, candidate));
 
     internal static DriveBudget[] ReviewSpace(SetupInstallation.Resources? resources)
     {
@@ -142,7 +143,7 @@ internal static partial class UpgradeCoordinator
             if (offline) SetupInstallation.CheckSessionName();
             DriveBudget[] drives = [];
             new Installation(DeploymentProfile.Read(preview), preview, source, source).CheckUpgradeImages(null, offline,
-                (temporary, growth, pulls) => drives = Budget(installation.State, storage, staging, temporary, growth, pulls, volumeBytes: installed.RecoveryBytes()),
+                (count, bytes) => drives = Budget(installation.State, storage, staging, count, bytes, volumeBytes: installed.RecoveryBytes()),
                 estimateOnly: true);
             return drives;
         }
@@ -185,11 +186,9 @@ internal static partial class UpgradeCoordinator
             reportSpace?.Invoke(drives);
             Require(drives);
         }
-        Check(EstimateUpdate(resources));
+        WindowsDisk.Require(SetupInstallation.Root, InstallationSpace.StagingRequirement(incoming, 0));
         previous.Verify();
         var priorInstallation = SetupInstallation.Open(previous.Payload);
-        using (offline ? MaintenanceStop.StartLock() : null)
-            priorInstallation.CheckUpgradeImages(progress, offline);
         progress.Report("Staging and verifying the incoming release files…");
         incoming.Stage();
         var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
@@ -212,7 +211,7 @@ internal static partial class UpgradeCoordinator
             {
                 Installation.Write(preview, candidateProfile);
                 new Installation(DeploymentProfile.Read(preview), preview, incoming.Payload, incoming.Payload).CheckUpgradeImages(progress, offline,
-                    (temporary, growth, pulls) => Check(Budget(installation.State, storage, 0, temporary, growth, pulls)));
+                    (count, bytes) => Check(Budget(installation.State, storage, 0, count, bytes, volumeBytes: priorInstallation.RecoveryBytes())));
             }
             finally { File.Delete(preview); }
         }
@@ -289,17 +288,15 @@ internal static partial class UpgradeCoordinator
     static (string State, string Volumes, string Profile) TakeSnapshot(Transaction update, string state, string storage)
     {
         var snapshot = ApplicationSnapshot(update);
-        CheckSpace(state, storage, 0, 0);
         var hashes = new Dictionary<string, string>();
-        Installation.EnsurePrivateState(Path.GetDirectoryName(snapshot.Profile)!);
-        RecoveryFiles.CopyTree(state, snapshot.State, (file, hash) =>
-            hashes.Add("state/" + Path.GetRelativePath(snapshot.State, file), hash));
-        Installation.EnsurePrivateState(snapshot.Volumes);
         var deployment = SetupInstallation.Open((update.Previous ?? update.Target).Payload);
         deployment.WithRecoverySession((commands, image) =>
         {
-            Require(PlanDrives(Path.GetPathRoot(state)!, Path.GetPathRoot(storage)!, 0, deployment.RecoveryBytes(commands, image),
-                0, 0, 0, 0, root => new DriveInfo(root).AvailableFreeSpace));
+            Require(Budget(state, storage, 0, 0, 0, volumeBytes: deployment.RecoveryBytes(commands, image)));
+            Installation.EnsurePrivateState(Path.GetDirectoryName(snapshot.Profile)!);
+            RecoveryFiles.CopyTree(state, snapshot.State, (file, hash) =>
+                hashes.Add("state/" + Path.GetRelativePath(snapshot.State, file), hash));
+            Installation.EnsurePrivateState(snapshot.Volumes);
             string ledger = Path.Combine(snapshot.State, "runtime.json");
             var identity = File.Exists(ledger) ? JsonNode.Parse(File.ReadAllText(ledger)) : null;
             if (update.Previous != null && identity?["database"] == null)

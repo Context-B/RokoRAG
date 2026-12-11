@@ -1,14 +1,53 @@
 using RokoRAG.Setup;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using RokoRAG.Deploy;
 
 // Exercise the upgrade admission decision and the filesystem layout left after
 // retrying rollback. The fixture owns all paths and requires no installed service.
 internal static class UpgradeSpaceAcceptance
 {
+    // Sample host free space while WSLC grows its VHDX and Windows writes backup files.
+    internal static void Measure(string path, string phase, Action work)
+    {
+        var drive = new DriveInfo(Path.GetPathRoot(path)!);
+        long start = drive.AvailableFreeSpace, minimum = start;
+        using var stop = new ManualResetEvent(false);
+        var sampler = Task.Run(() =>
+        {
+            while (!stop.WaitOne(100)) minimum = Math.Min(minimum, drive.AvailableFreeSpace);
+        });
+        try { work(); }
+        finally
+        {
+            stop.Set();
+            sampler.GetAwaiter().GetResult();
+            Console.WriteLine($"{phase}: {drive.Name} started with {start} bytes free, observed peak growth {start - Math.Min(minimum, drive.AvailableFreeSpace)} bytes.");
+        }
+    }
+
     internal static void Run(string directory)
     {
         const long gb = 1_000_000_000;
+        string cpu = "parser@sha256:" + new string('1', 64), gpu = "parser@sha256:" + new string('2', 64);
+        string audio = "audio@sha256:" + new string('3', 64), alias = "mirror/" + gpu;
+        var manifest = new JsonObject { ["images"] = new JsonObject {
+            ["parser"] = new JsonObject { ["cpu"] = Entry(cpu, gb), ["gpu"] = Entry(gpu, 2 * gb) },
+            ["audio"] = new JsonObject { ["gpu"] = Entry(audio, 3 * gb) } } };
+        static JsonObject Entry(string reference, long size) => new() { ["reference"] = reference, ["sizeBytes"] = size };
+        foreach (var (selected, cachedRefs, count, bytes) in new (string[], string[], int, long)[] {
+            ([cpu], [cpu], 0, 0), ([gpu, alias, audio], [cpu], 2, 5 * gb),
+            ([gpu, alias, audio], [alias], 1, 3 * gb), ([gpu, audio], [audio, gpu], 0, 0) })
+        {
+            var images = Installation.ResolveRegistryImages(selected, r => cachedRefs.Contains(r) ? "verified-id" : null);
+            var missing = images.Values.Where(i => i.Id == null).Select(i => i.Reference).ToArray();
+            if (missing.Length != count || Installation.MissingImageBytes(missing, manifest) != bytes)
+                throw new Exception("Unexpected disk charge for selected or cached image digests.");
+        }
+        manifest["images"]!["audio"]!["gpu"]!.AsObject().Remove("sizeBytes");
+        try { Installation.MissingImageBytes([audio], manifest); throw new Exception("Accepted a missing image size."); }
+        catch (InvalidDataException error) when (error.Message.Contains(audio)) { }
         var run = new UpgradeCoordinator.IndexRun("folder-job/2", "Docs · full index (running)");
         if (UpgradeCoordinator.ReviewRuns([], _ => throw new Exception("Asked for consent with no jobs.")).Length != 0)
             throw new Exception("An idle deployment reported approved runs.");
@@ -33,20 +72,19 @@ internal static class UpgradeSpaceAcceptance
             throw new Exception("Setup accepted an unfinished disk-copy transaction.");
         }
         catch (InvalidDataException error) when (error.Message.Contains("setup version that started it")) { }
-        var local = UpgradeCoordinator.PlanDrives(@"C:\", @"c:\", gb, 18 * gb, 11 * gb, 9 * gb, gb, 0,
-            _ => 39_580_000_000).Single();
-        if (local.Peak != 31 * gb || local.Peak > local.Available)
-            throw new Exception("A single-drive upgrade counted recovery or temporary import space twice.");
-        var split = UpgradeCoordinator.PlanDrives(@"C:\", @"D:\", gb, 18 * gb, 11 * gb, 9 * gb, gb, 0,
-            root => root == @"C:\" ? 12 * gb : 20 * gb);
-        if (split.Length != 2 || split[0].Peak != 30 * gb || split[1].Peak != 10 * gb)
-            throw new Exception("An upgrade charged space to the wrong volume.");
-        var staged = UpgradeCoordinator.PlanDrives(@"C:\", @"C:\", gb, 18 * gb, 0, 0, 0, 0, _ => 19 * gb).Single();
-        if (staged.Peak != staged.Snapshot)
+        var local = UpgradeCoordinator.PlanDrives(@"C:\", @"c:\", gb, 18 * gb, 11 * gb, 2, 9 * gb,
+            _ => 41 * gb).Single();
+        if (local.Peak != local.Available || local.Report.Contains("Free another") || !local.Report.Contains("2 missing images"))
+            throw new Exception("Staging, rollback, pulls and the shared-drive buffer must fit at exact equality.");
+        if (!(local with { Available = local.Peak - 1 }).Report.Contains("Free another"))
+            throw new Exception("A one-byte shortfall was accepted.");
+        var split = UpgradeCoordinator.PlanDrives(@"C:\", @"D:\", gb, 18 * gb, 11 * gb, 2, 9 * gb,
+            _ => 40 * gb);
+        if (split.Length != 2 || split[0].Peak != 32 * gb || split[1].Peak != 11 * gb || split[0].MissingImages != 0)
+            throw new Exception("The upgrade charged storage or a buffer to the wrong drive.");
+        var cached = UpgradeCoordinator.PlanDrives(@"C:\", @"C:\", gb, 18 * gb, 0, 0, 0, _ => 21 * gb).Single();
+        if (cached.Peak != cached.Snapshot + 2 * gb)
             throw new Exception("Already staged files or cached images consumed additional space.");
-        var import = local with { Temporary = 25 * gb, Pulls = 2 * gb };
-        if (import.Peak != 37 * gb || !(import with { Available = 30 * gb }).Report.Contains($"{7:N2} GB"))
-            throw new Exception("The import peak or disk shortfall was incorrect.");
 
         string source = Directory.CreateDirectory(Path.Combine(directory, "snapshot")).FullName;
         string target = Directory.CreateDirectory(Path.Combine(directory, "live")).FullName;

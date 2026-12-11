@@ -82,6 +82,13 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
         try
         {
             CheckStaging();
+            // A recoverable database already has a WSLC disk and image cache.
+            // RunIncomplete checks the selected images and backup volumes together.
+            if (UpgradeCoordinator.CanReview(SetupInstallation.CurrentStatus()))
+            {
+                WindowsDisk.Require(path, 0);
+                return null;
+            }
             long needed = WindowsDisk.RequiredData(SetupInstallation.Root, path, staging, DataBytes(doclingGpu, fastEmbedGpu, installAudio));
             WindowsDisk.Require(path, needed);
             return null;
