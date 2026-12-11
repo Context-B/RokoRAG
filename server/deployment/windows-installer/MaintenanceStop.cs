@@ -48,6 +48,67 @@ internal static class MaintenanceStop
     internal static FileStream StartLock() => new(Path.Combine(Root, "start.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     internal static FileStream UpdateLock() => new(Path.Combine(Root, "update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
+    // Both sides hold this only for a synchronous stage transition or stop decision.
+    // The kernel releases ownership if either process exits during the transition.
+    internal static IDisposable StageLock()
+    {
+        var mutex = new Mutex(false, EventName + ".stage");
+        try { mutex.WaitOne(); }
+        catch (AbandonedMutexException) { }
+        return new StageLease(mutex);
+    }
+
+    sealed class StageLease(Mutex mutex) : IDisposable
+    {
+        public void Dispose() { mutex.ReleaseMutex(); mutex.Dispose(); }
+    }
+
+    [DataContract]
+    internal sealed class WorkerStatus
+    {
+        [DataMember] public int? WorkerPid { get; set; }
+        [DataMember] public string? Stage { get; set; }
+        [DataMember] public string? Activity { get; set; }
+        public DateTime ObservedUtc { get; set; }
+    }
+
+    internal static WorkerStatus ReadWorkerStatus()
+    {
+        try
+        {
+            string path = Path.Combine(Root, "status.json");
+            // Take the timestamp first so replacement can only underestimate freshness.
+            var observed = File.GetLastWriteTimeUtc(path);
+            using var stream = new FileStream(path, FileMode.Open,
+                FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var status = (WorkerStatus?)new DataContractJsonSerializer(typeof(WorkerStatus)).ReadObject(stream) ?? new WorkerStatus();
+            status.ObservedUtc = observed;
+            return status;
+        }
+        catch (Exception ex) when (ex is IOException or SerializationException) { return new WorkerStatus(); }
+    }
+
+    internal static Process? ObserveWorker(WorkerStatus status)
+    {
+        if (status.WorkerPid is int pid) return OpenReleaseHost(pid);
+        // Earlier releases publish their stage without a PID. WSLC reports the
+        // session creator; verify its staged executable before identifying it.
+        if (!File.Exists(Wslc)) return null;
+        var session = FindSession(Wslc);
+        return session.Success ? OpenReleaseHost(int.Parse(session.Groups["pid"].Value)) : null;
+    }
+
+    internal static bool CanStopWorker(Process? worker, WorkerStatus status)
+    {
+        if (worker == null || worker.HasExited || status.ObservedUtc < worker.StartTime.ToUniversalTime()) return false;
+        if (status.WorkerPid == worker.Id) return status.Stage is "images" or "ready";
+        // Legacy hosts do not synchronize the transition from images to migration.
+        // Ready is terminal until shutdown. Reject a snapshot from a previous host.
+        return status.WorkerPid == null && status.Stage == "ready";
+    }
+
+    static string Wslc => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
+
     internal static bool OperationInProgress()
     {
         try { using var probe = new FileStream(Path.Combine(Root, "update.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None); return false; }
@@ -83,6 +144,29 @@ internal static class MaintenanceStop
     {
         if (!EventWaitHandle.TryOpenExisting(EventName, out var handle)) return false;
         handle.Dispose();
+        return true;
+    }
+
+    internal static bool StopRequested()
+    {
+        if (!EventWaitHandle.TryOpenExisting(EventName, out var handle)) return false;
+        using (handle) return handle.WaitOne(0);
+    }
+
+    // Caller holds start.lock throughout confirmation. Pin the owner event
+    // before checking the process so a late click cannot signal its successor.
+    internal static bool TryStopObserved(Process worker, Action beforeSignal)
+    {
+        using var stage = StageLock();
+        if (!EventWaitHandle.TryOpenExisting(EventName, out var handle)) return false;
+        using (handle) return SignalIfSafe(worker, ReadWorkerStatus(), handle, beforeSignal);
+    }
+
+    internal static bool SignalIfSafe(Process worker, WorkerStatus current, EventWaitHandle ownerEvent, Action beforeSignal)
+    {
+        if (!CanStopWorker(worker, current) || ownerEvent.WaitOne(0)) return false;
+        beforeSignal();
+        ownerEvent.Set();
         return true;
     }
 
@@ -125,12 +209,17 @@ internal static class MaintenanceStop
         }
         if (EventWaitHandle.TryOpenExisting(EventName, out var handle))
             using (handle) handle.Set();
+        WaitForStopped();
+    }
+
+    internal static void WaitForStopped()
+    {
         // Control and upgrade stops allow PostgreSQL to drain before the deployment is reused.
         var timeout = Stopwatch.StartNew();
         while (Running() && timeout.Elapsed < TimeSpan.FromMinutes(5)) Thread.Sleep(250);
         if (Running()) throw new TimeoutException("RokoRAG is still stopping. Retry setup after it stops.");
 
-        if (FindSession(wslc).Success)
+        if (FindSession(Wslc).Success)
             throw new IOException("The RokoRAG WSL session is still active. Setup cannot continue until the session stops.");
     }
 

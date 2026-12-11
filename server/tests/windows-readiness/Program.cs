@@ -13,6 +13,45 @@ var commands = new Commands(name);
 var settings = new SessionSettings(name, directory.FullName) { MemorySizeInMB = profile.Memory, CpuCount = 2 };
 try
 {
+    if (args is ["--installer-stop"])
+    {
+        // Exercise the confirmation boundary with a private event so this check
+        // never signals an installed deployment or writes its recovery marker.
+        using var worker = System.Diagnostics.Process.GetCurrentProcess();
+        using var signal = new EventWaitHandle(false, EventResetMode.ManualReset);
+        var status = new MaintenanceStop.WorkerStatus { WorkerPid = worker.Id, Stage = "images", ObservedUtc = DateTime.UtcNow };
+        int records = 0;
+        void Expect(bool accepted)
+        {
+            int previous = records;
+            bool result = MaintenanceStop.SignalIfSafe(worker, status, signal, () => records++);
+            if (result != accepted || signal.WaitOne(0) != accepted || records != previous + (accepted ? 1 : 0))
+                throw new Exception("Installer signalled or recorded a different stop decision for " + status.Stage);
+            signal.Reset();
+        }
+        Expect(true); // No active-release record is needed for an image pull.
+        status.Stage = "migration";
+        Expect(false);
+        status.Stage = "ready";
+        status.WorkerPid = worker.Id + 1;
+        Expect(false); // Status now belongs to the successor.
+        status.WorkerPid = null;
+        Expect(true); // Legacy staged worker first identified through WSLC.
+        status.Stage = "images";
+        Expect(false);
+        status.Stage = "ready";
+        status.ObservedUtc = worker.StartTime.ToUniversalTime().AddSeconds(-1);
+        Expect(false);
+        using var exited = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c exit 0")
+            { UseShellExecute = false, CreateNoWindow = true })!;
+        exited.WaitForExit();
+        status.WorkerPid = exited.Id;
+        status.ObservedUtc = DateTime.UtcNow;
+        if (MaintenanceStop.SignalIfSafe(exited, status, signal, () => throw new Exception("Recorded an exited worker")) || signal.WaitOne(0))
+            throw new Exception("A delayed confirmation signalled a successor.");
+        Console.WriteLine("Verified staged, migrating, legacy, stale, and exited worker stop decisions.");
+        return;
+    }
     if (args is ["--migration-reconnect"])
     {
         MigrationEventAcceptance.Reconnect();

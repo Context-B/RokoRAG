@@ -439,17 +439,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
                     bool coordinatedInstall = action == LaunchAction.Install && MaintenanceStop.ActiveRelease() != null;
                     if (!coordinatedInstall && MaintenanceStop.Running())
                     {
-                        if (Interactive && updateMode == null && !await Confirm("RokoRAG is currently running. Stop now?\n\nThe Console and search will be unavailable during maintenance.", "Stop now"))
-                        { Finish(1602); return; }
-                        engine.Log(LogLevel.Standard, Interactive ? "User confirmed the RokoRAG shutdown." : "Stopping RokoRAG for unattended maintenance.");
-                        if (!ownsStop)
-                        {
-                            var active = MaintenanceStop.ActiveRelease() ?? throw new InvalidOperationException("Setup could not identify the running RokoRAG release.");
-                            MaintenanceStop.Record(active.Id);
-                            ownsStop = true;
-                        }
-                        window.SetStatus("Stopping RokoRAG…", working: true);
-                        await Task.Run(MaintenanceStop.Stop);
+                        if (!await StopObservedWorker()) { Finish(1602); return; }
                     }
                 }
                 window.SetStatus("Closing RokoRAG Setup and Control…", working: true);
@@ -523,6 +513,46 @@ internal sealed class Bootstrapper : BootstrapperApplication
         using var helper = Process.Start(new ProcessStartInfo(Application.ExecutablePath, $"--release-setup-windows {caller.Id}")
         { UseShellExecute = true, Verb = "runas" });
         return helper != null && helper.WaitForExit(30000) && helper.ExitCode == 0 && LauncherLocks.Find(MaintenanceStop.Launcher).Length == 0;
+    }
+
+    async Task<bool> StopObservedWorker()
+    {
+        while (MaintenanceStop.Running())
+        {
+            if (MaintenanceStop.StopRequested()) break;
+            var status = MaintenanceStop.ReadWorkerStatus();
+            using var worker = await Task.Run(() => MaintenanceStop.ObserveWorker(status));
+            if (worker?.HasExited == true) continue;
+            var release = worker == null ? null : Path.GetFileName(Path.GetDirectoryName(worker.MainModule!.FileName));
+            string operation = status.Activity ?? status.Stage ?? "Waiting for a worker status report";
+            string observed = status.ObservedUtc == default ? "" : " at " + status.ObservedUtc.ToLocalTime().ToString("g");
+            string description = (release == null ? "RokoRAG" : "RokoRAG " + release.Substring(release.IndexOf('-') + 1)) +
+                " — last reported" + observed + ": " + operation + ".";
+            if (!MaintenanceStop.CanStopWorker(worker, status))
+            {
+                string message = description + "\n\nSetup cannot safely stop this worker yet. Refresh to check its progress.";
+                if (!Interactive) throw new InvalidOperationException(message);
+                if (!await Confirm(message, "Refresh", "Close")) return false;
+                continue;
+            }
+            if (Interactive && !await Confirm(description + "\n\nStop this worker to continue maintenance?", "Stop now")) return false;
+            if (!MaintenanceStop.TryStopObserved(worker!, () =>
+            {
+                // Only a previously active release has a runtime to restore on rollback.
+                // An interrupted first install resumes through the normal setup wizard.
+                if (!ownsStop && MaintenanceStop.ActiveRelease()?.Id == release)
+                {
+                    MaintenanceStop.Record(release!);
+                    ownsStop = true;
+                }
+            })) continue;
+            window.SetStatus("Stopping RokoRAG…", working: true);
+            await Task.Run(MaintenanceStop.WaitForStopped);
+            return true;
+        }
+        // The worker already stopped or another client requested its shutdown.
+        await Task.Run(MaintenanceStop.WaitForStopped);
+        return true;
     }
 
     async Task<bool> Confirm(string message, string accept, string decline = "Cancel")

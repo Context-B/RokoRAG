@@ -38,7 +38,7 @@ internal static class SetupInstallation
     internal sealed record Status(string Stage, string? Error = null, string? Activity = null, string? ImagePullDetails = null,
         ReadinessEvidence? Readiness = null, Resources? SavedResources = null, MigrationConflict? Migration = null,
         bool? ActiveReleasePresent = null, bool? ReadyMarkerPresent = null, string? GuardRelease = null,
-        Dictionary<string, string>? ImageReferences = null);
+        Dictionary<string, string>? ImageReferences = null, int? WorkerPid = null);
     internal sealed record ReleaseRequirements(string WslMinimumVersion, string DotNetMinimumVersion,
         string? InstallerVersion, string? UpgradeFrom, string? UpgradeFromId);
 
@@ -312,7 +312,7 @@ internal static class SetupInstallation
         }, null, Timeout.Infinite, true);
         void Set(string value, string? error = null, string? imagePullDetails = null) =>
             Installation.Write(StatePath, JsonSerializer.Serialize(new Status(value, error, activity, imagePullDetails,
-                ImageReferences: installation?.ImageReferences)));
+                ImageReferences: installation?.ImageReferences, WorkerPid: Environment.ProcessId)));
         Set(stage);
         try
         {
@@ -320,9 +320,15 @@ internal static class SetupInstallation
             installation = Open(Source);
             installation.Execute(true, inputs, value =>
             {
-                activity = null;
-                stage = value is "ready" or "published" ? "verifying" : value;
-                Set(stage);
+                // Serialize leaving an interruptible stage with the installer's final
+                // check. A stop accepted during image pulls must precede database work.
+                using (MaintenanceStop.StageLock())
+                {
+                    activity = null;
+                    stage = value is "ready" or "published" ? "verifying" : value;
+                    Set(stage);
+                    if (value == "database" && stop.WaitOne(0)) throw new OperationCanceledException();
+                }
                 if (value == "ready" && maintenance)
                 {
                     CheckConsole(maintenancePort).GetAwaiter().GetResult();
