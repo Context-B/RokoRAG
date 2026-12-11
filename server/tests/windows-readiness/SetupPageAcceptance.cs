@@ -262,6 +262,7 @@ internal static class SetupPageAcceptance
             layout.UpdateLayout();
             double statusTop = window.ReviewStatus.TranslatePoint(new Point(), layout).Y;
             double installTop = window.Next.TranslatePoint(new Point(), layout).Y;
+            if (window.Uninstall.Visibility != Visibility.Collapsed) throw new Exception("Update review exposed Uninstall while checking.");
             if (review.IsCompleted || window.Next.IsEnabled || window.ReviewStatus.Visibility != Visibility.Visible ||
                 !window.ReviewProgress.IsIndeterminate || window.ReviewProgress.ActualHeight <= 0 ||
                 statusTop < 0 || statusTop + window.ReviewStatus.ActualHeight > installTop || installTop >= minimum.Height)
@@ -271,12 +272,48 @@ internal static class SetupPageAcceptance
             review.GetAwaiter().OnCompleted(() => frame.Continue = false);
             Dispatcher.PushFrame(frame);
             review.GetAwaiter().GetResult();
+            CheckUninstall();
             if (window.ReviewProgress.IsIndeterminate || window.Next.IsEnabled != (outcome == "ready") ||
                 window.ReviewStatus.Visibility != (outcome == "ready" ? Visibility.Collapsed : Visibility.Visible) ||
                 (outcome == "space" && !window.ReviewStatusText.Text.Contains("Free another")) ||
                 (outcome == "failure" && !window.ReviewStatusText.Text.Contains("Image cache unavailable")))
                 throw new Exception($"Unexpected update review result for {outcome}.");
+            if (outcome == "space")
+            {
+                releaseCheck.Reset();
+                Activate(window.Fields.Children.OfType<Button>().Single(b => Equals(b.Content, "_Recheck disk space")));
+                if (window.Uninstall.Visibility != Visibility.Collapsed)
+                    throw new Exception("Disk-space recheck exposed Uninstall.");
+                releaseCheck.Set();
+                var timeout = System.Diagnostics.Stopwatch.StartNew();
+                while (window.Uninstall.Visibility != Visibility.Visible && timeout.Elapsed < TimeSpan.FromSeconds(5))
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                CheckUninstall();
+            }
         }
+        // Finish a superseded check while the newer visit still owns the wizard.
+        using var oldGate = new ManualResetEventSlim();
+        using var currentGate = new ManualResetEventSlim();
+        Task Check(ManualResetEventSlim gate) => window.ReviewUpdate((new("previous", "1", "previous"), new("target", "2", "target")), null, () =>
+        {
+            if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Review fixture stalled.");
+            return ("Review details", []);
+        });
+        void FinishCheck(Task task, ManualResetEventSlim gate)
+        {
+            var frame = new DispatcherFrame();
+            task.GetAwaiter().OnCompleted(() => frame.Continue = false);
+            gate.Set();
+            Dispatcher.PushFrame(frame);
+            task.GetAwaiter().GetResult();
+        }
+        var old = Check(oldGate);
+        var current = Check(currentGate);
+        FinishCheck(old, oldGate);
+        if (window.Uninstall.Visibility != Visibility.Collapsed)
+            throw new Exception("A superseded check exposed Uninstall during the current review.");
+        FinishCheck(current, currentGate);
+        CheckUninstall();
         window.Close();
     }
 }

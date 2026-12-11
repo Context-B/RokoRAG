@@ -845,6 +845,12 @@ public partial class SetupWindow : Window
         Uninstall.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    void SetUpdating(bool active)
+    {
+        updating = active;
+        SetInstalling(active);
+    }
+
     async Task Install()
     {
         if (busy) return;
@@ -1462,7 +1468,7 @@ public partial class SetupWindow : Window
         SetReviewStatus("Checking cached images and available disk space…", checking: true);
         // Inspecting a stopped installation temporarily owns its WSL session.
         // Let it close before Back or Cancel can restart the installed release.
-        busy = updating = true;
+        SetUpdating(true);
         Back.IsEnabled = Cancel.IsEnabled = false;
         Back.Focus();
         try
@@ -1498,7 +1504,7 @@ public partial class SetupWindow : Window
         {
             if (updateReview == review)
             {
-                busy = updating = false;
+                SetUpdating(false);
                 Back.IsEnabled = Cancel.IsEnabled = true;
             }
         }
@@ -1958,7 +1964,9 @@ public partial class SetupWindow : Window
 
     async Task<bool> RestoreInstallerStop()
     {
-        busy = updating = true;
+        // Recovery can also run inside an update that still owns the wizard.
+        bool wasUpdating = updating;
+        SetUpdating(true);
         Feedback.Text = "Restarting the installed release…";
         try
         {
@@ -1974,7 +1982,7 @@ public partial class SetupWindow : Window
             lastFailure = string.IsNullOrEmpty(lastFailure) ? error.Message : lastFailure + "\n\n" + error.Message;
             return false;
         }
-        finally { busy = updating = false; }
+        finally { SetUpdating(wasUpdating); }
     }
 
     (IProgress<string>, DispatcherTimer) ShowProgress(string initialActivity)
@@ -2020,7 +2028,7 @@ public partial class SetupWindow : Window
         SetupRelease? finishedTarget = null;
         try
         {
-            busy = updating = true;
+            SetUpdating(true);
             SetupRelease target;
             if (!resume)
             {
@@ -2058,17 +2066,23 @@ public partial class SetupWindow : Window
         }
         finally
         {
-            if (MaintenanceStop.Pending && UpgradeCoordinator.Pending == null) await RestoreInstallerStop();
-            updating = busy = false;
-            if (finishedTarget == null || lastFailure != null) ShowInstalledSetup();
-            else if (SetupRelease.Active == finishedTarget)
-                ShowSetupCompletion("Update complete", $"RokoRAG {finishedTarget.Version} is running. Open RokoRAG Control from the Start menu to manage it.");
-            else if (SetupRelease.Active == null)
+            bool incomplete = false;
+            try
             {
-                await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
+                if (MaintenanceStop.Pending && UpgradeCoordinator.Pending == null) await RestoreInstallerStop();
+                incomplete = finishedTarget != null && lastFailure == null && SetupRelease.Active == null;
+                if (incomplete)
+                    await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
+            }
+            finally { SetUpdating(false); }
+            if (finishedTarget == null || lastFailure != null) ShowInstalledSetup();
+            else if (incomplete)
+            {
                 Restore(); Render();
                 Feedback.Text = "The incomplete installation was preserved. Review the saved settings to retry.";
             }
+            else if (SetupRelease.Active == finishedTarget)
+                ShowSetupCompletion("Update complete", $"RokoRAG {finishedTarget.Version} is running. Open RokoRAG Control from the Start menu to manage it.");
             else
                 ShowSetupCompletion("The previous release was restored", $"RokoRAG {SetupRelease.Active?.Version} is running. You can reopen Setup to retry the update.");
         }
