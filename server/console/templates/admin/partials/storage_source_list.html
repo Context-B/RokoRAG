@@ -12,7 +12,7 @@
           <p class="mt-2 text-sm leading-6 text-slate-600">The Native Agent could not authenticate to this share. Open its protected Windows credential dialog to continue. RokoRAG will not receive the username or password.</p>
           <div class="mt-5 flex flex-wrap justify-end gap-3">
             <button type="button" hx-get="/admin/storage-sources/list" hx-target="#storage-source-list" hx-swap="outerHTML" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700">Cancel</button>
-            <a href="{{ credential_authorization.launchUri }}" class="rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Open Native Agent</a>
+            <a href="{{ credential_authorization.launchUri }}" class="button-link rounded-md bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Open Native Agent</a>
           </div>
           <p class="mt-4 text-xs text-slate-500">This request expires at {{ credential_authorization.expiresAt }}.</p>
         </div>

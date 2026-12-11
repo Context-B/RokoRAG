@@ -39,7 +39,7 @@
         <td class="px-4 py-4 text-right"><a href="/admin/folders/{{ folder.folder_id }}" class="text-lg font-semibold text-slate-900 hover:text-blue-700"><span id="folder-indexed-{{ folder.folder_id }}" data-folder-live>{{ folder.indexed_files }}</span></a></td>
         <td class="px-5 py-4">
           <div class="flex justify-end gap-2">
-            <a href="/admin/indexing#folder-job-{{ folder.folder_id }}" class="rounded-md border border-blue-300 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">Index tasks</a>
+            <a href="/admin/indexing#folder-job-{{ folder.folder_id }}" class="button-link rounded-md border border-blue-300 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50">Index tasks</a>
             <button type="button" hx-get="/admin/folders/{{ folder.folder_id }}/edit" hx-target="#folder-dialog-host" hx-swap="innerHTML" class="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-white">Edit</button>
           </div>
         </td>

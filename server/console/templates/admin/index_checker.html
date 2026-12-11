@@ -75,9 +75,9 @@
 
     {% if result.has_previous_page or result.has_next_page %}
     <nav aria-label="Index checker result pages" class="flex items-center justify-between">
-      {% if result.has_previous_page %}<a href="/admin/index-diagnostics/files?q={{ result.query | urlencode }}&page={{ result.page - 1 }}" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Previous</a>{% else %}<span></span>{% endif %}
+      {% if result.has_previous_page %}<a href="/admin/index-diagnostics/files?q={{ result.query | urlencode }}&page={{ result.page - 1 }}" class="button-link rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Previous</a>{% else %}<span></span>{% endif %}
       <span class="text-xs text-slate-500">Page {{ result.page }}</span>
-      {% if result.has_next_page %}<a href="/admin/index-diagnostics/files?q={{ result.query | urlencode }}&page={{ result.page + 1 }}" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Next</a>{% endif %}
+      {% if result.has_next_page %}<a href="/admin/index-diagnostics/files?q={{ result.query | urlencode }}&page={{ result.page + 1 }}" class="button-link rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Next</a>{% endif %}
     </nav>
     {% endif %}
     {% else %}

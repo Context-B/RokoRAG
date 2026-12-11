@@ -10,6 +10,9 @@
     {% if request is defined and request.state.csrf_token %}<meta name="csrf-token" content="{{ request.state.csrf_token }}">{% endif %}
     <script src="https://unpkg.com/htmx.org@2.0.4"></script>
     <link rel="stylesheet" href="/static/tailwind.css">
+    <link rel="stylesheet" href="/static/button-feedback.css">
+    <script src="/static/button-feedback.js" defer></script>
+    <script src="/static/download-stop.js" defer></script>
     <script src="/static/token_fields.js" defer></script>
   </head>
   <body class="bg-slate-100 text-slate-900">

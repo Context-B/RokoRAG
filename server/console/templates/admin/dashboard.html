@@ -59,32 +59,32 @@
       <p class="mt-1 text-sm text-slate-600">Configuration and index visibility provided by the Console.</p>
     </div>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {% if request.state.principal.is_pipeline_administrator %}<a href="/services/backups" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/services/backups" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <p class="text-sm font-semibold text-blue-700">Backup exports</p>
         <p class="mt-2 text-sm text-slate-600">Optional local encrypted exports, rollover and email alerts.</p>
         <p id="backup-export-status" class="mt-2 text-sm" role="status">Checking export status...</p>
       </a>{% endif %}
-      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/folders" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/folders" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Watched folders</p>
         <p class="mt-2 text-sm text-slate-600">Manage file locations, watched folders, and indexing rules.</p>
       </a>{% endif %}
-      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/indexing" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/indexing" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Indexing</p>
         <p class="mt-2 text-sm text-slate-600">Start, monitor, and cancel indexing jobs for each watched folder.</p>
       </a>{% endif %}
-      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/ai" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/ai" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Pipeline Config</p>
         <p class="mt-2 text-sm text-slate-600">Configure model deployments and embedding routes.</p>
       </a>{% endif %}
-      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/chat-clients" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      {% if request.state.principal.is_pipeline_administrator %}<a href="/admin/chat-clients" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
         <p class="text-sm font-semibold text-blue-700">Chat clients</p>
         <p class="mt-2 text-sm text-slate-600">Manage ChatGPT tunnels, credentials, and connection status.</p>
       </a>{% endif %}
-      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/index-diagnostics" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      {% if request.state.principal.is_indexing_administrator %}<a href="/admin/index-diagnostics" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Index diagnostics</p>
         <p class="mt-2 text-sm text-slate-600">Search indexed content or check a file by name or path.</p>
       </a>{% endif %}
-      <a href="/admin/native-agent" class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      <a href="/admin/native-agent" class="button-link rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <p class="text-sm font-semibold text-blue-700">Native Agent diagnostics</p>
         <p class="mt-2 text-sm text-slate-600">Test the authenticated Agent boundary and inspect published storage-source health.</p>
       </a>
@@ -99,7 +99,7 @@
     </div>
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {% for service in service_links %}
-      <a href="{{ service.url }}" class="group rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
+      <a href="{{ service.url }}" class="button-link group rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-300 hover:shadow-md">
         <div class="flex items-start justify-between gap-4">
           <div>
             <p class="text-sm font-semibold text-slate-900 group-hover:text-blue-700">{{ service.name }}</p>

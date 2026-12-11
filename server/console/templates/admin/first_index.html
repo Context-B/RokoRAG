@@ -2,7 +2,7 @@
 {% block content %}
 <section id="first-index-page" class="mx-auto max-w-3xl space-y-5 rounded-lg border bg-white p-6">
   <header><p class="text-sm text-slate-600">First indexing setup</p><h1 class="text-2xl font-semibold">{{ title }}</h1></header>
-  <a href="/" class="inline-block rounded border px-3 py-2">Exit the wizard</a>
+  <a href="/" class="button-link inline-block rounded border px-3 py-2">Exit the wizard</a>
   {% if error %}<p role="alert" class="rounded bg-red-50 p-3 text-red-900">{{ error }}</p>{% endif %}
   {% if not can_edit %}
   <p>Ask a {{ 'pipeline' if step in ['embedding','provider','model','download','docling','review'] else 'folder and indexing' }} administrator to complete this step.</p>
@@ -25,8 +25,9 @@
   {% if step == 'download' %}
   {% set status = download.state if download else 'unavailable' %}
   {% set active = status in ('waiting', 'downloading', 'verifying') %}
+  <p id="download-request-error" role="alert" hidden></p>
   <section id="download-panel" class="space-y-4"
-    {% if active or status in ('stopping', 'unavailable') %}hx-get="/admin/first-index" hx-trigger="load delay:1s" hx-select="#download-panel" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    {% if active or status in ('stopping', 'unavailable') %}hx-get="/admin/first-index" hx-trigger="load delay:1s, refreshDownload" hx-select="#download-panel" hx-target="this" hx-swap="outerHTML"{% endif %}>
     <p>{{ choices.model_label }}</p>
     <p role="status">{{ {'waiting':'Waiting for the download to start', 'downloading':'Downloading', 'verifying':'Verifying model', 'stopping':'Stopping and removing partial files…', 'stopped':'Download stopped', 'failed':'Download failed', 'complete':'Download complete', 'unavailable':'Checking download status…'}[status] }}</p>
     {% if status == 'downloading' %}

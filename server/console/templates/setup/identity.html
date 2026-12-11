@@ -10,12 +10,12 @@
     {% if state.status == 'awaiting_login_verification' and state.identity_mode == 'local' %}
       <p class="mt-3 text-sm text-slate-600">Keycloak will guide you through the required password change and authenticator-app MFA setup.</p>
     {% endif %}
-    <a href="/auth/login" class="mt-5 inline-block rounded-lg bg-indigo-600 px-5 py-2.5 font-medium text-white">Sign in</a>
+    <a href="/auth/login" class="button-link mt-5 inline-block rounded-lg bg-indigo-600 px-5 py-2.5 font-medium text-white">Sign in</a>
   {% else %}
     <h2 class="text-2xl font-semibold">Finish server setup</h2>
     <p class="mt-3 text-slate-600">Run the normal server setup command on the RokoRAG server to create your administrator account. Then return here to sign in.</p>
     <p class="mt-3 text-sm text-slate-600">Standalone accounts use Keycloak. Active Directory or Entra federation is not required.</p>
-    <a href="/setup" class="mt-5 inline-block rounded-lg border border-slate-300 px-5 py-2.5 font-medium">Refresh</a>
+    <a href="/setup" class="button-link mt-5 inline-block rounded-lg border border-slate-300 px-5 py-2.5 font-medium">Refresh</a>
   {% endif %}
 </div>
 {% endblock %}
