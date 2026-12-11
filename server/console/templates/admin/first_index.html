@@ -115,7 +115,7 @@
     {% if items and not existing %}<a class="text-blue-700 underline" href="?mode=existing">Use an existing {{ 'location' if location else 'watched folder' }}</a>{% endif %}
     {% if existing or saved %}<a class="text-blue-700 underline" href="?mode=new">Add a different {{ 'location' if location else 'watched folder' }}</a>{% endif %}
     {% elif step == 'index' %}
-    <p>Index <strong>{{ choices.source_label }} / {{ choices.folder_label }}</strong> now. Future sync schedule: {{ 'saved' if choices.scheduled else 'skipped' }}.</p>
+    <p>Index <strong>{{ choices.source_label }} / {{ choices.folder_label }}</strong> now, or skip this step and start a full index later from Indexing. Future sync schedule: {{ 'saved' if choices.scheduled else 'skipped' }}.</p>
     {% endif %}
     <span role="status" class="htmx-indicator">{{ 'Preparing the model…' if step == 'model' else 'Verifying pipeline…' if step == 'review' else 'Working…' }}</span>
     <fieldset id="wizard-navigation" class="flex items-center gap-4">
@@ -123,10 +123,10 @@
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"back"}' class="rounded border px-4 py-2">Back</button>
       {% endif %}
       <div class="ml-auto flex items-center gap-4">
-      {% if step == 'schedule' %}
+      {% if step in ('schedule', 'index') %}
       <button type="button" hx-post="/admin/first-index" hx-vals='{"action":"skip"}' class="rounded border px-4 py-2">Skip for now</button>
       {% endif %}
-    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start full index now'}.get(step,'Continue') }}</button>
+    <button id="wizard-primary" class="rounded-md bg-blue-700 px-4 py-2 text-white disabled:opacity-50" type="submit" {% if (step == 'docling' and not options) or (step in ['location','folder'] and not saved and not existing and (not values.folder_path if not location else not (values.display_name and values.source_location))) %}disabled{% endif %}>{{ {'model':'Download model and continue' if choices.route == 'local_fastembed' else 'Use this model','review':'Confirm and test pipeline','location':storage_action,'folder':storage_action,'schedule':'Continue with saved schedule','index':'Start index and continue'}.get(step,'Continue') }}</button>
       </div>
     </fieldset>
   </form>

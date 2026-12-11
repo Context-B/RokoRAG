@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -99,8 +99,10 @@ def test_navigation_uses_primary_action_for_implicit_submit(step):
         assert '>Back</button>' not in navigation
     else:
         assert navigation.index('>Back</button>') < navigation.index('ml-auto')
-    if step == 'schedule':
+    if step in ('schedule', 'index'):
         assert navigation.index('ml-auto') < navigation.index('>Skip for now</button>') < primary
+    if step == 'index':
+        assert 'Start index and continue' in navigation
 
 
 @pytest.mark.parametrize('bad_stage', ['parser', 'embedding', None])
@@ -256,9 +258,9 @@ def test_persisted_resume_and_successful_empty_full_index(fresh_install):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize('cloud', [False, True])
-def test_console_resumes_first_index_through_authenticated_routes(fresh_install, cloud):
-    """GIVEN an installed Console WHEN an administrator revisits each step THEN verified choices lead to one full job."""
+@pytest.mark.parametrize(('cloud', 'skip_index'), [(False, False), (True, False), (True, True)])
+def test_console_resumes_first_index_through_authenticated_routes(fresh_install, cloud, skip_index):
+    """GIVEN verified setup WHEN the administrator skips or starts indexing THEN the dashboard opens with zero or one job."""
     from console import main
     principal = Principal('tester', 'Tester', None, frozenset({PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE}),
                           'test-issuer', str(uuid4()))
@@ -393,11 +395,32 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
                 conn.execute('INSERT INTO indexing.sync_schedules VALUES (%s, now())', (folder,))
         else:
             visit('schedule', action='skip')
+        revision = state.read_state()[1]
+        if skip_index:
+            visit('index', action='skip')
+            step, _, choices = state.read_state()
+            assert step == 'complete' and choices['scheduled'] and choices['folder'] == folder
+            assert client.get(wizard.URL).headers['location'] == '/'
+            assert 'First full index completed' not in client.get('/?first_index=finished').text
+            with psycopg.connect(fresh_install) as conn:
+                assert conn.execute('SELECT count(*) FROM indexing.bulk_index_jobs').fetchone() == (0,)
+                assert conn.execute('SELECT folder_id FROM indexing.sync_schedules').fetchone() == (UUID(folder),)
+            return
+        api.start_first_index.side_effect = RuntimeError('Index queue unavailable')
+        failed = client.post(wizard.URL, data={'revision':revision}, headers={'X-CSRF-Token':'test'})
+        assert 'Index queue unavailable' in failed.text and 'Start index and continue' in failed.text
+        api.start_first_index.side_effect = start_job
         visit('index')
+        client.post(wizard.URL, data={'revision':revision}, headers={'X-CSRF-Token':'test'})
         assert state.read_state()[0] == 'progress'
         assert client.get(wizard.URL).headers['location'] == '/'
         assert 'View indexing' in client.get('/').text
+        assert 'Indexing will continue in the background while you finish setup.' in client.get('/').text
+        assert client.get('/admin/folders/new').status_code == 200
         with psycopg.connect(fresh_install) as conn:
             assert conn.execute('SELECT count(*) FROM indexing.bulk_index_jobs').fetchone() == (1,)
+            conn.execute('UPDATE indexing.bulk_index_jobs SET indexed_count=1051')
+        assert '1051 indexed' in client.get('/').text
+        with psycopg.connect(fresh_install) as conn:
             conn.execute("UPDATE indexing.bulk_index_jobs SET status='completed'")
         assert client.get(wizard.URL).headers['location'] == '/?first_index=finished'

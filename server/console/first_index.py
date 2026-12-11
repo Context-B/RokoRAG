@@ -208,6 +208,8 @@ def _storage(step, choices, form, api, audit=None):
         choices.update(scheduled=scheduled, job=str(uuid4()))
         return 'index'
     if step == 'index':
+        if form.get('action') == 'skip':
+            return 'complete'
         api.start_first_index(choices['folder'], choices['job'])
         return 'progress'
     # Old browser tabs can submit the former retry action after an upgrade.
