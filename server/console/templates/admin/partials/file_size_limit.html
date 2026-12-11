@@ -1,0 +1,8 @@
+<form hx-post="/admin/indexing/file-size-limit" hx-target="#file-size-limit">
+  <label for="max-file-size" class="block font-semibold">Maximum file size (MB)</label>
+  <p id="size-help" class="my-2 text-sm text-slate-600">Larger files are skipped and their previous content is removed from search when encountered. Run a folder scan to apply the limit to existing files now. Each MB is 1,000,000 bytes.</p>
+  <input id="max-file-size" type="number" name="max_file_size_mb" min="1" max="2147483647" step="1" required
+    value="{{ value if value is not none else '' }}" aria-describedby="size-help" class="w-36 rounded border border-slate-300 px-3 py-2">
+  <button type="submit" class="rounded bg-blue-700 px-3 py-2 text-sm font-medium text-white">Save limit</button>
+  {% if error %}<p role="alert" class="mt-2 text-sm text-red-700">{{ error }}</p>{% elif message %}<p role="status" class="mt-2 text-sm">{{ message }}</p>{% endif %}
+</form>

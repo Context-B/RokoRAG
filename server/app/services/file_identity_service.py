@@ -1,3 +1,8 @@
+"""Identify source files before indexing.
+
+FileIdentityService evaluates metadata and hashes local or Native content,
+updating stored identity via PostgreSQL.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -11,6 +16,7 @@ from typing import Any, Callable
 from datetime import datetime, timezone
 
 from app.services.persistence_service import PersistenceService
+from shared.file_size_policy import check_size
 
 
 _MIME_TYPES = {
@@ -39,6 +45,7 @@ class FileChangedDuringHashError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class CalculatedFileIdentity:
+    """Hold the digest, byte length, MIME type and timestamp of one stable source."""
     file_hash: str
     file_size: int
     mime_type: str | None
@@ -46,15 +53,19 @@ class CalculatedFileIdentity:
 
 
 class FileIdentityService:
+    """Compare live source metadata and bounded hashes with the persisted document fingerprint."""
     def __init__(
         self,
         persistence: PersistenceService | None = None,
         heartbeat: Callable[[int], None] | None = None,
+        max_bytes: int | None = None,
     ) -> None:
         self.persistence = persistence or PersistenceService()
         self.heartbeat = heartbeat
+        self.max_bytes = max_bytes
 
     def evaluate(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Return an unchanged, deferred or process decision for an authorized source event."""
         file_path = str(event["file_path"])
         path = Path(file_path)
         from app.services.native_file_service import NativeFileService, split_native_path
@@ -67,6 +78,7 @@ class FileIdentityService:
             before = path.stat()
             modified_ns = before.st_mtime_ns
             size_bytes = before.st_size
+        check_size(size_bytes, self.max_bytes)
         mime_type = _MIME_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(file_path)[0]
         stored = self.persistence.get_document_identity(file_path)
 
@@ -143,13 +155,16 @@ class FileIdentityService:
         return {"status": "process", "event": enriched}
 
     def calculate(self, path: Path) -> CalculatedFileIdentity:
+        """Hash a stable local or Native file, rejecting size changes beyond the configured cap."""
         from app.services.native_file_service import NativeFileService, split_native_path
         if split_native_path(str(path)):
-            with NativeFileService().materialize(str(path), progress=self.heartbeat) as local:
+            with NativeFileService().materialize(str(path), progress=self.heartbeat, max_bytes=self.max_bytes) as local:
                 return self.calculate(Path(local))
         before = path.stat()
+        check_size(before.st_size, self.max_bytes)
         digest = self._sha256(path)
         after = path.stat()
+        check_size(after.st_size, self.max_bytes)
         if after.st_mtime_ns != before.st_mtime_ns or after.st_size != before.st_size:
             raise FileChangedDuringHashError(
                 f"File changed while calculating SHA-256: {path}"
@@ -163,10 +178,19 @@ class FileIdentityService:
         )
 
     def _sha256(self, path: Path) -> str:
+        """Hash a local stream incrementally, reporting byte progress and stopping at the first excess byte."""
         digest = hashlib.sha256()
         bytes_hashed = 0
         with path.open("rb") as source:
-            for block in iter(lambda: source.read(1024 * 1024), b""):
+            while True:
+                # A single extra byte distinguishes a file at the limit from a growing file.
+                length = 1024 * 1024
+                if self.max_bytes is not None:
+                    length = min(length, self.max_bytes - bytes_hashed + 1)
+                block = source.read(length)
+                if not block:
+                    break
+                check_size(bytes_hashed + len(block), self.max_bytes)
                 digest.update(block)
                 bytes_hashed += len(block)
                 if self.heartbeat is not None:

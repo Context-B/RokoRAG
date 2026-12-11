@@ -152,6 +152,8 @@ class FileRetryWaitTests(unittest.IsolatedAsyncioTestCase):
 
 class RetryLimitTests(unittest.TestCase):
     def setUp(self):
+        """Provide the persisted size setting while retry tests isolate the database."""
+        self.enterContext(patch.object(runner, 'read_limit_mb', return_value=100))
         rebuild = patch('app.services.embedding_rebuild_service.EmbeddingRebuildService')
         rebuild_mock = rebuild.start()
         rebuild_mock.return_value.active.return_value = False
@@ -193,7 +195,7 @@ class RetryLimitTests(unittest.TestCase):
                 persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
                 persistence.preparation_stale.return_value = False
                 persistence.finish_generation.return_value = {'status': 'indexed'}
-                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 1}))
                 stack.enter_context(patch.object(runner, '_resolve_file_type', return_value={'supported': True, 'parser_candidates': []}))
                 identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
                 identity.evaluate.return_value = {'status': 'changed', 'event': event}
@@ -317,7 +319,7 @@ class RetryLimitTests(unittest.TestCase):
                 stack.enter_context(patch.object(runner, 'ActivityProgress'))
                 persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
                 persistence.finish_generation.return_value = {'status': 'indexed'}
-                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 1}))
                 stack.enter_context(patch.object(runner, '_resolve_file_type', return_value={'supported': True, 'parser_candidates': []}))
                 identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
                 identity.evaluate.return_value = {'status': 'changed', 'event': event}
@@ -402,7 +404,7 @@ class RetryLimitTests(unittest.TestCase):
                 stack.enter_context(patch.object(runner, 'ActivityProgress'))
                 persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
                 persistence.finish_generation.return_value = {'status': 'indexed'}
-                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+                stack.enter_context(patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 1}))
                 stack.enter_context(patch.object(runner, '_resolve_file_type', return_value={'supported': True, 'parser_candidates': ['docling']}))
                 identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
                 identity.evaluate.return_value = {'status': 'changed', 'event': event}
@@ -450,7 +452,7 @@ class RetryLimitTests(unittest.TestCase):
             jobs.get_message_result.return_value = None
             stack.enter_context(patch.object(runner, 'ActivityProgress'))
             persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
-            stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+            stack.enter_context(patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 1}))
             stack.enter_context(patch.object(runner, 'audio_enabled', return_value=False))
             result = runner.run_file(event, threading.Event())
         self.assertEqual((result['status'], result['reason']), ('skipped', 'audio_disabled'))
@@ -471,7 +473,7 @@ class RetryLimitTests(unittest.TestCase):
             jobs.get_message_result.return_value = None
             stack.enter_context(patch.object(runner, 'ActivityProgress'))
             persistence = stack.enter_context(patch.object(runner, 'PersistenceService')).return_value
-            stack.enter_context(patch.object(runner, '_normalize_file_change', return_value=event))
+            stack.enter_context(patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 1}))
             stack.enter_context(patch.object(runner, '_resolve_file_type', return_value={'supported': True, 'parser_candidates': ['docling']}))
             identity = stack.enter_context(patch.object(runner, 'FileIdentityService')).return_value
             identity.evaluate.return_value = {'status': 'changed', 'event': event}
@@ -514,7 +516,7 @@ class RunnerPostgresTests(unittest.TestCase):
             'preparation_id':'test', 'chunks':[{'text':text} for text in body['texts']]}))
         self.stack.enter_context(patch.object(runner, 'settings', replace(runner.settings, database_url=self.url)))
         self.stack.enter_context(patch.object(runner, 'ActivityProgress'))
-        self.stack.enter_context(patch.object(runner, '_normalize_file_change', side_effect=lambda e: e))
+        self.stack.enter_context(patch.object(runner, '_normalize_file_change', side_effect=lambda e: {**e, 'source_size_bytes': 1}))
         self.stack.enter_context(patch.object(runner, '_resolve_file_type', return_value={'supported': True, 'parser_candidates': ['text']}))
         identity = self.stack.enter_context(patch.object(runner, 'FileIdentityService'))
         identity.return_value.evaluate.side_effect = lambda e: {'status': 'changed', 'event': e}
@@ -711,6 +713,103 @@ class RunnerPostgresTests(unittest.TestCase):
         jobs.backoff(identifier, 1, 1, 600)
         jobs.cancel(identifier)
         self.assertEqual(jobs.get(identifier).status, 'cancelled')
+
+    def test_console_persists_limit(self):
+        """GIVEN a migrated installation WHEN an administrator saves a limit THEN subsequent requests show only the last valid value."""
+        from fastapi.testclient import TestClient
+        from console.main import app
+        from shared.file_size_policy import read_limit_mb, save_limit_mb
+        from tests.console_auth_fixtures import administrator_session, confirmed_native_audit
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(read_limit_mb(conn), 100)
+        route = '/admin/indexing/file-size-limit'
+        try:
+            with (patch.dict(os.environ, DATABASE_URL=self.url, CONSOLE_PUBLIC_URL='https://testserver'),
+                  administrator_session(), confirmed_native_audit(),
+                  patch('console.main.read_state', return_value=('complete', 1, {})),
+                  patch('console.main.identity_bootstrap_service') as bootstrap):
+                bootstrap.return_value.get_state.return_value.setup_required = False
+                with TestClient(app) as client:
+                    self.assertIn('value="100"', client.get(route).text)
+                    self.assertIn('File size limit saved', client.post(route, data={'max_file_size_mb': '123'}).text)
+                    self.assertIn('positive whole number', client.post(route, data={'max_file_size_mb': '-1'}).text)
+                    self.assertIn('value="123"', client.get(route).text)
+        finally:
+            with psycopg.connect(self.url) as conn:
+                save_limit_mb(conn, '100')
+
+    def test_growth_discards_partial_chunks_and_retry_state(self):
+        """GIVEN a file with staged chunks WHEN the source exceeds its cap THEN cleanup leaves a durable skip without partial search results."""
+        from shared.file_size_policy import FileTooLarge
+        def grows(*args):
+            """Deliver enough text to persist a chunk before signaling source growth."""
+            yield 'first'
+            yield 'second'
+            raise FileTooLarge(100_000_001, 100_000_000)
+        self.chunks.side_effect = grows
+        result = runner.run_file(self.event, self.stop)
+        self.assertEqual(result['reason'], 'file_too_large')
+        self.assertGreater(self.embed.call_count, 0)
+        self.assertEqual(self.rows(), [])
+        with psycopg.connect(self.url) as conn:
+            self.assertIsNone(conn.execute('SELECT 1 FROM indexing.file_retry_state WHERE file_path=%s',
+                                           (self.event['file_path'],)).fetchone())
+        self.assertEqual(runner.run_file(self.event, self.stop), result)
+
+    def test_oversize_skip_removes_search_results_and_a_smaller_file_returns(self):
+        """GIVEN indexed text and a queued forced update
+        WHEN the limit is lowered before delivery, then the file shrinks
+        THEN the skip removes old chunks once and a later event indexes it again.
+        """
+        from tempfile import TemporaryDirectory
+        from app.services.pipeline_steps import _normalize_file_change
+        from shared.file_size_policy import read_limit_mb, save_limit_mb
+        with TemporaryDirectory() as directory, patch.object(runner, '_normalize_file_change', _normalize_file_change):
+            source = Path(directory) / 'large.txt'
+            self.event['file_path'] = str(source)
+            source.write_bytes(b'small')
+            self.assertEqual(runner.run_file(self.event, self.stop)['status'], 'indexed')
+            with source.open('ab') as output:
+                output.truncate(1_000_001)
+            queued = {**self.event, 'message_id': str(uuid4()), 'force_reindex': True}
+            with psycopg.connect(self.url) as conn:
+                original = read_limit_mb(conn)
+                save_limit_mb(conn, '1')
+            try:
+                with patch.object(runner, '_resolve_file_type', side_effect=AssertionError('parsed oversized file')):
+                    result = runner.run_file(queued, self.stop)
+                    self.assertEqual((result['status'], result['size_bytes'], result['limit_bytes']),
+                                     ('skipped', 1_000_001, 1_000_000))
+                    self.assertEqual(runner.run_file(queued, self.stop), result)
+                self.assertEqual(source.stat().st_size, 1_000_001)
+                self.assertEqual(self.rows(), [])
+                self.assertEqual(self.embed.call_count, 2)
+                source.write_text('small again')
+                update = {**self.event, 'message_id': str(uuid4())}
+                self.assertEqual(runner.run_file(update, self.stop)['status'], 'indexed')
+                source.unlink()
+                result = runner.run_file({**update, 'message_id': str(uuid4())}, self.stop)
+                self.assertEqual(result['status'], 'failed')
+                self.assertTrue(self.rows())
+            finally:
+                with psycopg.connect(self.url) as conn:
+                    save_limit_mb(conn, str(original))
+
+    def test_oversize_skip_completes_folder_job_once(self):
+        """GIVEN the last file in a forced scan WHEN its size exceeds the limit THEN two deliveries yield one completed skip."""
+        job, scan = uuid4(), uuid4()
+        with psycopg.connect(self.url) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,scan_id,mode,status,roots,glob_patterns,upsert_count,discovery_completed_at) "
+                         "VALUES (%s,%s,'force','running','[]','[]',1,now())", (job, scan))
+        event = {**self.event, 'bulk_job_id': str(job), 'bulk_scan_id': str(scan), 'bulk_run_number': 1}
+        with patch.object(runner, '_normalize_file_change', return_value={**event, 'source_size_bytes': 100_000_001}):
+            first = runner.run_file(event, self.stop)
+            self.assertEqual(first['reason'], 'file_too_large')
+            runner.run_file(event, self.stop)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute("SELECT status,completed_count,skipped_count,failed_count FROM indexing.bulk_index_jobs "
+                                          "WHERE id=%s", (job,)).fetchone(), ('completed', 1, 1, 0))
+        self.embed.assert_not_called()
 
     def test_commit_then_redelivery_skips_all_stages(self):
         """

@@ -26,7 +26,7 @@ from console.services.file_type_service import supported_include_patterns
 from console.services.windows_export_service import windows_runtime
 from shared.console_request_context import console_storage_headers
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -1448,6 +1448,46 @@ def close_model_editor(request: Request) -> HTMLResponse:
 @app.get("/admin/indexing", response_class=HTMLResponse)
 def indexing_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request=request, name="admin/indexing.html", context={})
+
+
+def _file_limit_panel(request, value=None, message='', error=''):
+    """Render the current policy or submitted invalid value without replacing the indexing page."""
+    if value is None:
+        from shared.file_size_policy import read_limit_mb
+        try:
+            with psycopg.connect(os.environ['DATABASE_URL']) as conn:
+                value = read_limit_mb(conn)
+        except (psycopg.Error, KeyError):
+            error = 'File size setting unavailable. Check database connectivity and migrations.'
+    return templates.TemplateResponse(request=request, name='admin/partials/file_size_limit.html',
+        context={'value': value, 'message': message, 'error': error}, headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/admin/indexing/file-size-limit', response_class=HTMLResponse)
+def indexing_file_limit(request: Request):
+    """Read the global whole-MB limit for the administrator's indexing page."""
+    return _file_limit_panel(request)
+
+
+@app.post('/admin/indexing/file-size-limit', response_class=HTMLResponse)
+def configure_indexing_file_limit(request: Request, max_file_size_mb: str = Form('')):
+    """Authorize and audit the submitted whole-MB policy, returning inline validation feedback."""
+    from shared.file_size_policy import save_limit_mb
+    principal = getattr(request.state, 'principal', None)
+    if not principal or not principal.is_indexing_administrator:
+        return HTMLResponse('Administrator sign-in is required.', status_code=403)
+
+    def save():
+        """Commit the setting before the audit records a successful change."""
+        with psycopg.connect(os.environ['DATABASE_URL']) as conn:
+            save_limit_mb(conn, max_file_size_mb)
+    try:
+        audit_call(request.state.audit_context, 'configuration.change', 'indexing_file_size', save)
+    except ValueError as error:
+        return _file_limit_panel(request, max_file_size_mb, error=str(error))
+    except (psycopg.Error, KeyError):
+        return _file_limit_panel(request, max_file_size_mb, error='Could not save the limit. Check database connectivity.')
+    return _file_limit_panel(request, message='File size limit saved.')
 
 
 def embedding_overflow_response(request, *, reset=False):

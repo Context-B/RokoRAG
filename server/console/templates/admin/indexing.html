@@ -18,6 +18,8 @@
     <a href="/admin/folders" class="text-sm font-medium text-blue-700 hover:underline">Manage watched folders →</a>
   </div>
   <div id="indexing-error" role="alert"></div>
+  <section id="file-size-limit" hx-get="/admin/indexing/file-size-limit" hx-trigger="load"
+    class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">Loading file size limit…</section>
   <section id="database-indexes" hx-get="/admin/indexing/database-indexes" hx-trigger="load, every 10s"
     hx-target="this" hx-swap="innerHTML" hx-sync="this:queue last"
     hx-on::before-swap="if(event.detail.requestConfig.verb === 'get' &amp;&amp; this.querySelector('form[data-dirty]')) event.detail.shouldSwap = false">

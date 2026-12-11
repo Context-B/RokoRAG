@@ -1,7 +1,11 @@
+"""Resolve and materialize Native sources.
+
+NativeFileService reads remote metadata and streams files into temporary
+parse snapshots, removing them when the caller finishes.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
-"""Native source-relative file access; virtual paths identify documents, never local mounts."""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +15,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from uuid import UUID
+
+from shared.file_size_policy import check_size
 
 from app.services.native_storage_service import NativeStorageService, NativeStorageError
 from app.services.mount_identity_service import normalize_relative_path, MountIdentityError
@@ -121,7 +127,7 @@ class NativeFileService:
             raise ValueError('A Native source path is required.')
         return self.request(*location[:1], 'stat', location[1])
 
-    def is_file(self, path: str) -> bool:
+    def is_file(self, path: str, *, max_bytes=None) -> bool:
         """Ask the Native Agent whether a virtual document path is still a file."""
         metadata = self.stat(path)
         exists = metadata.get('exists')
@@ -133,13 +139,35 @@ class NativeFileService:
             return False
         if not isinstance(metadata.get('directory'), bool):
             raise NativeStorageError('The Native Agent returned invalid file metadata.')
+        if not metadata['directory'] and max_bytes is not None:
+            check_size(metadata.get('size'), max_bytes)
         return not metadata['directory']
 
     @contextmanager
-    def materialize(self, path: str, *, expected_hash=None, progress=None):
+    def materialize(self, path: str, *, expected_hash=None, progress=None, max_bytes=None):
+        """Yield a local parse path; size-limited reads use a bounded snapshot removed on exit."""
         location = split_native_path(path)
         if location is None:
-            yield path
+            if max_bytes is None:
+                yield path
+                return
+            # Parsers may reopen their input or read the entire file. Give them
+            # a private bounded snapshot even when the watched file keeps growing.
+            with tempfile.TemporaryDirectory(prefix='rokorag-index-content-') as directory:
+                temporary = Path(directory) / ('document' + Path(path).suffix)
+                digest = hashlib.sha256()
+                with open(path, 'rb') as source, temporary.open('wb') as destination:
+                    check_size(os.fstat(source.fileno()).st_size, max_bytes)
+                    while block := source.read(min(1024 * 1024, max_bytes - destination.tell() + 1)):
+                        check_size(destination.tell() + len(block), max_bytes)
+                        destination.write(block)
+                        digest.update(block)
+                    check_size(os.fstat(source.fileno()).st_size, max_bytes)
+                if expected_hash and digest.hexdigest() != expected_hash:
+                    raise RuntimeError('File changed after hashing. Retry indexing.')
+                yield str(temporary)
+                # Discard staged chunks if the original outgrew the cap during parsing.
+                check_size(Path(path).stat().st_size, max_bytes)
             return
         source_id, relative = location
         metadata = self.stat(path)
@@ -150,6 +178,14 @@ class NativeFileService:
                 not isinstance(metadata.get('etag'), str) or
                 re.fullmatch(r'[0-9a-f]{64}', metadata['etag']) is None):
             raise NativeStorageError('The Native Agent returned invalid file metadata.')
+        check_size(metadata['size'], max_bytes)
+
+        def transferred(count):
+            """Enforce the cumulative byte cap across resumed downloads and forward heartbeat progress."""
+            check_size(count, max_bytes)
+            if progress:
+                progress(count)
+
         with tempfile.TemporaryDirectory(prefix='rokorag-native-content-') as directory:
             temporary = Path(directory) / ('document' + PurePosixPath(relative).suffix)
             with temporary.open('wb') as destination:
@@ -158,8 +194,12 @@ class NativeFileService:
                 while offset < metadata['size']:
                     try:
                         transfer = self.client.download_content(source_id, relative, metadata['etag'], destination,
-                                                                offset=offset, progress=progress)
-                    except NativeStorageError:
+                                                                offset=offset, progress=transferred)
+                    except NativeStorageError as error:
+                        if max_bytes is not None and error.status == 412:
+                            current = self.stat(path)
+                            if current.get('exists') and not current.get('directory'):
+                                check_size(current['size'], max_bytes)
                         resumed_offset = destination.tell()
                         if resumed_offset <= offset or resumptions >= 2:
                             raise
@@ -175,6 +215,11 @@ class NativeFileService:
                 raise NativeStorageError('The Native file changed after hashing. Retry indexing.')
             os.utime(temporary, ns=(metadata['modifiedNs'], metadata['modifiedNs']))
             yield str(temporary)
+            if max_bytes is not None and expected_hash is not None:
+                current = self.stat(path)
+                if current.get("exists") is not True or current.get("directory") is not False:
+                    raise NativeStorageError("The Native file is unavailable.")
+                check_size(current.get("size"), max_bytes)
 
     @staticmethod
     def _file_hash(path: Path) -> str:

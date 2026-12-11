@@ -64,6 +64,7 @@
     {% endif %}
     <p><strong>{{ 'Full rebuild' if rebuild_job.operation == 'full' else 'Re-index' }} {{ rebuild_job.status }}:</strong>
       {{ rebuild_job.completed_count }} ready / {{ rebuild_job.total_count }} documents;
+      {% if rebuild_job.size_skipped_count %}<strong>Skipped for size:</strong> {{ rebuild_job.size_skipped_count }} (latest: {{ rebuild_job.last_size_skip }});{% endif %}
       <strong>Deleted files removed:</strong> {{ rebuild_job.deleted_count | default(0) }};
       {{ rebuild_job.failed_count | default(0) }} failed;
       {{ rebuild_job.waiting_count | default(0) }} waiting for source;
@@ -78,7 +79,7 @@
       {% endif %}
       {% if rebuild_job.status == 'review' and rebuild_job.completed_count and not rebuild_job.waiting_count %}
       <form hx-post="/admin/ai/embedding/rebuild/{{ rebuild_job.id }}/activate" hx-target="#embedding-config" hx-swap="innerHTML"
-            hx-confirm="Use the chosen model with {{ rebuild_job.completed_count }} of {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) }} remaining documents? {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) - rebuild_job.completed_count }} documents will be excluded from searches until repaired.">
+            hx-confirm="Use the chosen model with {{ rebuild_job.completed_count }} of {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) - (rebuild_job.size_skipped_count | default(0)) }} remaining documents? {{ rebuild_job.total_count - (rebuild_job.deleted_count | default(0)) - (rebuild_job.size_skipped_count | default(0)) - rebuild_job.completed_count }} documents will be excluded from searches until repaired.">
         <input type="hidden" name="confirm" value="yes"><button type="submit" class="rounded border px-3 py-2">Use chosen model with reduced coverage</button>
       </form>
       {% endif %}

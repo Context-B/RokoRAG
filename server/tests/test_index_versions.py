@@ -173,6 +173,10 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(connection.execute(
                 "SELECT target_profile,target_space,status FROM indexing.embedding_rebuild_jobs WHERE id=%s",
                 (job_id,)).fetchone(), (profile(), 'fixture-space', 'paused'))
+            # Bring the fixture up to the schema used by the current service.
+            for later in sorted(migration.parent.glob("*.sql")):
+                if later.name > migration.name:
+                    connection.execute(later.read_text().split("-- migrate:down")[0])
         resumed = self.service.resume(job_id)
         self.assertEqual((resumed['id'], resumed['status']), (str(job_id), 'running'))
 
@@ -385,7 +389,7 @@ class IndexVersionDatabaseTests(unittest.TestCase):
         missing, surviving = self.seed(2)
         job=self.service.schedule(profile('B')); self.complete(job); self.service.work_once()
         replacement=self.service.schedule(profile('C'))
-        self.file_exists.side_effect=lambda path: str(missing) not in path
+        self.file_exists.side_effect=lambda path, limit: str(missing) not in path
         with psycopg.connect(self.url) as c:
             c.execute("INSERT INTO indexing.embedding_rebuild_deferred(file_path,event) VALUES (%s,'{}')",
                       (f'/fixture/{missing}',))
@@ -403,6 +407,20 @@ class IndexVersionDatabaseTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM indexing.embedding_rebuild_deferred').fetchone()[0],0)
         self.versions.restore(self.active)
         self.assertEqual(self.versions.overview()['versions'][0]['documents'],1)
+
+    def test_size_policy_removes_document_from_rebuild_without_retry(self):
+        """GIVEN a searchable document WHEN a rebuild observes oversized metadata THEN all versions drop it and the job counts a skip."""
+        from shared.file_size_policy import FileTooLarge
+        self.seed()
+        self.service.schedule(profile('B'))
+        self.file_exists.side_effect = FileTooLarge(150_000_000, 100_000_000)
+        with patch.object(self.service, '_source', side_effect=AssertionError('read oversized source')):
+            self.service.work_once()
+            self.service.work_once()
+        result = self.service.latest()
+        self.assertEqual((result['size_skipped_count'], result['failed_count'], result['total_count']), (1, 0, 1))
+        self.assertIn('150 MB', result['last_size_skip'])
+        self.assertTrue(all(version['documents'] == 0 for version in self.versions.overview()['versions']))
 
     def test_all_missing_finishes_empty_and_does_not_double_count(self):
         """

@@ -11,7 +11,7 @@
   {% for item in items %}
     <tr class="border-b border-slate-100 align-top">
       <td class="max-w-lg break-all p-2"><span>{{ item.file_path }}</span><div class="mt-1 text-xs text-slate-500">{{ 'Manual job' if item.bulk_job_id else 'Automatic indexing' }} · Attempt {{ item.attempt }}{% if item.parser %} · {{ item.parser }}{% endif %}</div></td>
-      <td class="p-2"><span class="font-medium {{ 'text-amber-800' if item.stale or item.stage == 'Attempt failed' else 'text-slate-800' }}">{{ 'No recent update' if item.stale else item.stage }}</span>{% if item.stale %}<div class="text-xs text-slate-500">Last stage: {{ item.stage }}. Worker may be stopped or retrying.</div>{% endif %}</td>
+      <td class="p-2"><span class="font-medium {{ 'text-amber-800' if item.stale or item.stage == 'Attempt failed' else 'text-slate-800' }}">{{ 'No recent update' if item.stale else item.stage }}</span>{% if item.detail %}<div>{{ item.detail }}</div>{% endif %}{% if item.stale %}<div class="text-xs text-slate-500">Last stage: {{ item.stage }}. Worker may be stopped or retrying.</div>{% endif %}</td>
       <td class="whitespace-nowrap p-2">{{ item.stage_seconds // 60 }}m {{ item.stage_seconds % 60 }}s</td>
       <td class="whitespace-nowrap p-2">{{ item.elapsed_seconds // 60 }}m {{ item.elapsed_seconds % 60 }}s</td>
       <td class="whitespace-nowrap p-2">{% if item.chunk_count is not none %}{{ item.completed_chunks or 0 }} / {{ item.chunk_count }}{% else %} - {% endif %}</td>

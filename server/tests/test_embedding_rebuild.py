@@ -46,7 +46,8 @@ class LocalRebuildRequestTests(unittest.TestCase):
             response.__enter__.return_value.read.return_value = b'{"embeddings": [[0.1, 0.2]]}'
             return response
 
-        with patch('app.services.embedding_rebuild_service.validate_profile'), \
+        with patch('app.services.embedding_rebuild_service.read_limit_mb', return_value=100), \
+             patch('app.services.embedding_rebuild_service.validate_profile'), \
              patch.object(EmbeddingRebuildService, '_file_exists', return_value=True), \
              patch('app.services.embedding_rebuild_service.prepare_chunks', side_effect=lambda source, *args: source), \
              patch('app.services.embedding_rebuild_service.write_chunk') as write, \

@@ -10,6 +10,7 @@ configured parsing and embedding services.
 from __future__ import annotations
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -26,6 +27,7 @@ from app.services.persistence_service import PersistenceService
 
 
 def _normalize_file_change(event: dict[str, Any]) -> dict[str, Any]:
+    """Authorize a queued path and attach fresh source metadata, resolving stale deletes to updates."""
     from app.services.native_file_service import NativeFileService, split_native_path
     from app.services.native_storage_service import NativeStorageError
     native = split_native_path(str(event['file_path']))
@@ -81,16 +83,21 @@ def _normalize_file_change(event: dict[str, Any]) -> dict[str, Any]:
             normalized['operation'] = 'update'
         normalized.update(source_modified_ns=metadata['modifiedNs'], source_size_bytes=metadata['size'])
         return normalized
-    if event["operation"] == "delete":
-        if path.is_file():
-            normalized["operation"] = "update"
-            normalized["source_modified_ns"] = path.stat().st_mtime_ns
-        return normalized
-    if not path.is_file():
+    # Only a confirmed missing path authorizes deletion. A failed stat must
+    # preserve any searchable content while the source is unavailable.
+    try:
+        metadata = path.stat()
+    except FileNotFoundError:
+        if event['operation'] == 'delete':
+            return normalized
+        raise
+    if not stat.S_ISREG(metadata.st_mode):
+        if event['operation'] == 'delete':
+            return normalized
         raise FileNotFoundError(f"Changed file is not currently available: {path}")
-    stat = path.stat()
-    normalized["source_modified_ns"] = stat.st_mtime_ns
-    normalized["source_size_bytes"] = stat.st_size
+    if event['operation'] == 'delete':
+        normalized['operation'] = 'update'
+    normalized.update(source_modified_ns=metadata.st_mtime_ns, source_size_bytes=metadata.st_size)
     return normalized
 
 def _resolve_file_type(event: dict[str, Any]) -> dict[str, Any]:
@@ -137,6 +144,7 @@ def _resolve_embedding_profile() -> dict[str, Any]:
     }
 
 def _iter_parsed_chunks(request, heartbeat):
+    """Yield parser text from a verified source snapshot, applying the worker size limit before parser access."""
     event = request['event']
     file_path = str(event['file_path'])
     heartbeat({'stage': 'Reading'})
@@ -156,7 +164,7 @@ def _iter_parsed_chunks(request, heartbeat):
         if not event.get('folder_id'):
             raise RuntimeError('Native indexing requires an enrolled folder.')
         CrawlAuthorizationService().authorize(str(event['folder_id']), file_path)
-    with NativeFileService().materialize(file_path, expected_hash=event.get('file_hash')) as parse_path:
+    with NativeFileService().materialize(file_path, expected_hash=event.get('file_hash'), max_bytes=request.get('max_bytes')) as parse_path:
         for parser_name in parser_candidates:
             heartbeat({'stage': 'Parsing', 'parser': parser_name})
             if parser_name == "text":

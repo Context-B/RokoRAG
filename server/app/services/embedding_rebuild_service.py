@@ -1,4 +1,4 @@
-"""Resumable in-place or parallel re-index/full-rebuild operations."""
+"""EmbeddingRebuildService schedules and resumes index rebuilds, reading source files, calling embedding providers and persisting versioned results in PostgreSQL."""
 from __future__ import annotations
 import json
 import logging
@@ -14,6 +14,7 @@ from app.services.embedding_overflow import embed_with_overflow_recovery
 from app.services.index_version_service import (
     INDEXING_GATE, IndexVersionService, IndexVersionError, validate_profile,
     write_chunk, finish_document, save_active_profile)
+from shared.file_size_policy import BYTES_PER_MB, FileTooLarge, check_size, read_limit_mb
 from shared.embedding_space import embedding_space
 
 logger = logging.getLogger(__name__)
@@ -71,14 +72,14 @@ class EmbeddingRebuildService:
 
     def latest(self):
         with psycopg.connect(self.database_url) as conn:
-            row=conn.execute("SELECT id,status,error_message,target_profile,operation,activated,index_id,deleted_count,scan_job_id,in_place "
+            row=conn.execute("SELECT id,status,error_message,target_profile,operation,activated,index_id,deleted_count,scan_job_id,in_place,size_skipped_count,last_size_skip "
                 "FROM indexing.embedding_rebuild_jobs ORDER BY "
                 "CASE WHEN status<>'cancelled' AND (index_id=(SELECT id FROM indexing.index_versions WHERE role='active') "
                 "OR (NOT activated AND status IN ('queued','running','paused','failed','review'))) THEN 0 ELSE 1 END, "
                 "created_at DESC LIMIT 1").fetchone()
             if not row:
                 return None
-            result=dict(zip(('id','status','error','target_profile','operation','activated','index_id','deleted_count','scan_job_id','in_place'),row))
+            result=dict(zip(('id','status','error','target_profile','operation','activated','index_id','deleted_count','scan_job_id','in_place','size_skipped_count','last_size_skip'),row))
             scan = conn.execute('SELECT phase,discovered_count,status,new_count FROM indexing.bulk_index_jobs WHERE id=%s',
                                 (result['scan_job_id'],)).fetchone() if result['scan_job_id'] else None
             result['phase'] = ('complete' if result['status']=='completed' else 'rebuilding') if not scan or scan[2]=='completed' else scan[0]
@@ -91,7 +92,7 @@ class EmbeddingRebuildService:
             errors=conn.execute('SELECT d.file_path,i.error_kind,i.error_message FROM indexing.embedding_rebuild_items i '
                 'JOIN indexing.documents d ON d.id=i.document_id WHERE i.job_id=%s AND i.error_message IS NOT NULL '
                 'ORDER BY d.file_path LIMIT 100',(row[0],)).fetchall()
-        result.update(id=str(row[0]),total_count=sum(counts.values())+result['deleted_count'],completed_count=counts.get('completed',0),
+        result.update(id=str(row[0]),total_count=sum(counts.values())+result['deleted_count']+result['size_skipped_count'],completed_count=counts.get('completed',0),
             failed_count=counts.get('failed',0),waiting_count=counts.get('waiting',0),pending_count=counts.get('pending',0),
             errors=[dict(zip(('path','kind','message'),e)) for e in errors])
         return result
@@ -218,7 +219,8 @@ class EmbeddingRebuildService:
             self._activate(conn,job_id,row[0],accept_partial=True)
         return self.latest()
 
-    def _source(self,conn,document_id,generation,operation):
+    def _source(self,conn,document_id,generation,operation,limit):
+        """Yield saved chunks or freshly parsed source text while enforcing the per-document byte budget."""
         row=conn.execute('SELECT file_path,folder_id FROM indexing.documents WHERE id=%s',(document_id,)).fetchone()
         if operation=='reindex':
             # Metadata is checked before this call; source contents are not reread.
@@ -235,9 +237,10 @@ class EmbeddingRebuildService:
                 event=_normalize_file_change({'file_path':row[0],'folder_id':str(row[1]),'operation':'update'})
                 from app.services.file_identity_service import FileIdentityService
                 from pathlib import Path
-                identity=FileIdentityService().calculate(Path(row[0]))
+                check_size(event["source_size_bytes"], limit)
+                identity=FileIdentityService(max_bytes=limit).calculate(Path(row[0]))
                 event['file_hash']=identity.file_hash
-                request={'event':event}
+                request={'event':event,'max_bytes':limit}
                 yield from _iter_parsed_chunks(request,lambda progress: None)
                 # The parser verifies this hash when materializing Native content.
                 # Save metadata only if the enclosing document transaction succeeds.
@@ -250,7 +253,8 @@ class EmbeddingRebuildService:
         return parse()
 
     @staticmethod
-    def _file_exists(file_path):
+    def _file_exists(file_path, max_bytes=None):
+        """Check current source metadata, distinguishing missing files, size skips and unavailable sources."""
         from app.services.native_file_service import NativeFileService, split_native_path
         from app.services.native_storage_service import NativeStorageError
         from app.services.mount_identity_service import MountIdentityService, MountIdentityError
@@ -258,7 +262,7 @@ class EmbeddingRebuildService:
         import stat
         try:
             if split_native_path(file_path):
-                return NativeFileService().is_file(file_path)
+                return NativeFileService().is_file(file_path, max_bytes=max_bytes)
             # Legacy mounted sources must be verified before absence is meaningful.
             mount = MountIdentityService()
             mount.source_mount_identity()
@@ -266,7 +270,11 @@ class EmbeddingRebuildService:
             if not path.is_relative_to(mount.runtime_root):
                 raise MountIdentityError('The document is outside the configured source root.')
             try:
-                return stat.S_ISREG(path.stat().st_mode)
+                metadata = path.stat()
+                if stat.S_ISREG(metadata.st_mode):
+                    check_size(metadata.st_size, max_bytes)
+                    return True
+                return False
             except FileNotFoundError:
                 return False
         except (OSError, NativeStorageError, MountIdentityError, ValueError) as error:
@@ -275,10 +283,6 @@ class EmbeddingRebuildService:
     def _process(self,conn,job,item):
         job_id,profile,index_id,operation,activated,in_place=job
         document_id,generation,result_generation,attempts=item
-        try:
-            validate_profile(profile)
-        except Exception as error:
-            raise IndexVersionError('Unable to validate the chosen model: '+str(error)) from error
         # A normal file update after switching supersedes recovery for that document.
         member=conn.execute('SELECT generation_id FROM indexing.index_documents WHERE index_id=%s AND document_id=%s',
                             (index_id,document_id)).fetchone()
@@ -286,7 +290,8 @@ class EmbeddingRebuildService:
             return
         file_path = conn.execute('SELECT file_path FROM indexing.documents WHERE id=%s',
                                  (document_id,)).fetchone()[0]
-        if not self._file_exists(file_path):
+        limit = read_limit_mb(conn) * BYTES_PER_MB
+        if not self._file_exists(file_path, limit):
             from app.services.persistence_service import PersistenceService
             # The caller owns INDEXING_GATE. Deletion and its count commit together;
             # cascading deletion also removes this rebuild item and every old version.
@@ -296,7 +301,11 @@ class EmbeddingRebuildService:
             logger.info('Index operation %s removed confirmed-missing document %s path %s',
                         job_id,document_id,file_path)
             return 'deleted'
-        source=self._source(conn,document_id,generation,operation)
+        try:
+            validate_profile(profile)
+        except Exception as error:
+            raise IndexVersionError('Unable to validate the chosen model: '+str(error)) from error
+        source=self._source(conn,document_id,generation,operation,limit)
         from contextlib import closing
         from app.services.file_runner import embedding_batches
         from app.services.pipeline_steps import _embed_local_batch
@@ -446,6 +455,16 @@ class EmbeddingRebuildService:
                                      (job_id,item[0]))
                 conn.execute("UPDATE indexing.embedding_rebuild_jobs SET status=%s,retry_after=NULL,error_message=NULL WHERE id=%s",
                              ('completed' if activated else 'running',job_id))
+            except FileTooLarge as error:
+                # The savepoint discarded partial embeddings. Removing the source document
+                # cascades to all index versions and the rebuild item in this transaction.
+                from app.services.persistence_service import PersistenceService
+                path = conn.execute("SELECT file_path FROM indexing.documents WHERE id=%s", (item[0],)).fetchone()[0]
+                persistence = PersistenceService(connection=conn)
+                persistence.delete_document(path)
+                persistence.clear_retry_failure(path)
+                conn.execute("UPDATE indexing.embedding_rebuild_jobs SET size_skipped_count=size_skipped_count+1, "
+                             "last_size_skip=%s WHERE id=%s", (f"{path}: {error}", job_id))
             except Exception as error:
                 state,pause,delay,kind=failure_policy(error,item[3]+1)
                 path=conn.execute('SELECT file_path FROM indexing.documents WHERE id=%s',(item[0],)).fetchone()

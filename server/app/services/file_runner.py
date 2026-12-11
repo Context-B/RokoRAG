@@ -9,6 +9,7 @@ in PostgreSQL. Broker deliveries remain pending while recoverable work is retrie
 from __future__ import annotations
 
 import os
+from shared.file_size_policy import BYTES_PER_MB, FileTooLarge, check_size, read_limit_mb
 from shared.docling_audio import AUDIO_EXTENSIONS, audio_enabled
 from shared.embedding_defaults import default_embedding_batch_size
 import logging
@@ -191,6 +192,8 @@ def run_file(event, stop: threading.Event, retry_budget=None):
             check()
             try:
                 return operation()
+            except FileTooLarge:
+                raise
             except Exception as error:
                 if isinstance(error, EmbeddingCapacityBusy):
                     now = monotonic()
@@ -301,6 +304,9 @@ def run_file(event, stop: threading.Event, retry_budget=None):
         try:
             check()
             normalized = retry(lambda: _normalize_file_change(event))
+            if normalized['operation'] != 'delete':
+                limit = read_limit_mb(session) * BYTES_PER_MB
+                check_size(normalized['source_size_bytes'], limit)
             if normalized['operation'] == 'delete':
                 check()
                 persistence.delete_document(event['file_path'])
@@ -315,7 +321,7 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 if retry(lambda: persistence.preparation_stale(normalized['file_path'],
                         profile['generation_preparation_id'])):
                     normalized = {**normalized, 'force_reindex': True}
-                identity = retry(lambda: FileIdentityService(persistence=persistence,
+                identity = retry(lambda: FileIdentityService(persistence=persistence, max_bytes=limit,
                     heartbeat=lambda _: check()).evaluate(normalized))
                 if identity['status'] == 'unchanged':
                     result = {'status': 'unchanged'}
@@ -323,7 +329,7 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                     result = {'status':'skipped','reason':'retry_policy'}
                 else:
                     normalized = identity['event']
-                    request = {'event': normalized, 'generation_id': str(generation),
+                    request = {'event': normalized, 'max_bytes': limit, 'generation_id': str(generation),
                                'preparation_id': profile['generation_preparation_id'], 'profile': profile,
                                'parser_candidates': file_type['parser_candidates'], 'stop': stop, 'check': check}
                     check()
@@ -361,6 +367,18 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                                 count += 1
                     check()
                     result = persistence.finish_generation({**request, 'chunk_count': count})
+        except FileTooLarge as error:
+            check()
+            result = {'status': 'skipped', 'reason': 'file_too_large', 'detail': str(error),
+                      'size_bytes': error.size, 'limit_bytes': error.limit,
+                      'file_path': event['file_path'], 'operation': event['operation']}
+            # Commit removal, retry-state cleanup and the skip receipt together under the path lock.
+            with session.transaction():
+                persistence.delete_document(event['file_path'])
+                persistence.clear_retry_failure(event['file_path'])
+                jobs.record_message_result(event, result)
+            progress.report({'stage': 'Skipped', 'detail': str(error), 'completed_chunks': 0})
+            return result
         except NoExtractableText:
             check()
             persistence.finish_generation({**request, 'chunk_count': 0})
