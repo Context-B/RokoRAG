@@ -351,35 +351,61 @@ class ConsoleStorageAuthorizationTests(unittest.TestCase):
         self.authorize(['rokorag-indexing-admin'])
         self.authorize(['rokorag-indexing-admin'], '', method='GET')
 
-    def test_storage_lookup_revalidates_the_same_session_after_denial(self):
-        """GIVEN a signed-in admin whose authorization expires during folder submission,
-        WHEN discovery is denied and the same session revalidates,
-        THEN the backend can return the source or deny the read again without a retry loop.
+    def test_stale_session_requires_revalidation_before_dispatch(self):
+        """GIVEN a live session whose role snapshot expires during a Console action,
+        WHEN the Console refreshes and submits the original protected request,
+        THEN retained access runs once and revoked access never runs.
         """
-        token = console_storage_headers.set({'X-RokoRAG-Console-Session': 'same-session'})
-        source = dict(source_id='docs', display_name='Documents', source_type='local_ntfs', health_status='healthy')
-        def denial():
-            """Create a fresh readable 403 response for each attempted lookup."""
-            return HTTPError('http://rokorag/crawl/storage-sources', 403, 'Forbidden', {}, BytesIO(b'{}'))
+        from shared.permissions import INDEXING_ADMIN_ROLE
+
+        token = console_storage_headers.set({'X-RokoRAG-Console-Session': 'session',
+                                             'X-RokoRAG-Console-CSRF': 'csrf'})
         try:
-            with patch('console.services.indexing_service.OidcAuthService.from_environment') as auth, patch(
-                'console.services.indexing_service.urlopen'
-            ) as opener:
-                auth.return_value.authenticate.return_value = SimpleNamespace(roles={'rokorag-indexing-admin'})
-                opener.side_effect = [denial(), BytesIO(json.dumps([source]).encode())]
-                client = IndexingService('http://rokorag')
-                self.assertEqual(client.storage_sources()[0].source_id, 'docs')
-                auth.return_value.authenticate.assert_called_once_with('same-session')
-                self.assertEqual(opener.call_args.args[0].get_header('X-rokorag-console-session'), 'same-session')
-                opener.side_effect = [denial(), denial()]
-                with self.assertRaisesRegex(IndexingServiceError, 'HTTP 403'):
-                    client.storage_sources()
-                auth.return_value.authenticate.return_value = None
-                opener.side_effect = [denial()]
-                with self.assertRaisesRegex(IndexingServiceError, 'HTTP 403'):
-                    client.storage_sources()
+            for refreshed_roles in ([INDEXING_ADMIN_ROLE], []):
+                with self.subTest(roles=refreshed_roles), patch.object(authorization.psycopg, 'connect') as db, patch(
+                    'console.services.backend_authorization.OidcAuthService.from_environment'
+                ) as auth:
+                    cursor = db.return_value.__enter__.return_value.execute.return_value
+                    fields = (hashlib.sha256(b'csrf').hexdigest(), 'issuer', 'user', 'admin', uuid4())
+                    cursor.fetchone.side_effect = [(None, *fields), (refreshed_roles, *fields)]
+                    performed = []
+
+                    def dispatch(req, timeout):
+                        """Translate the real dependency outcome to an HTTP response before recording a mutation."""
+                        headers = [(k.lower().encode(), v.encode()) for k, v in req.header_items()]
+                        request = Request(dict(type='http', method=req.method, path='/', headers=headers))
+                        try:
+                            authorization.require_storage_administrator(request)
+                        except HTTPException as error:
+                            raise HTTPError(req.full_url, error.status_code, 'Forbidden',
+                                            error.headers or {}, BytesIO(b'{}')) from error
+                        performed.append(req.method)
+                        return BytesIO(b'{"ok":true}')
+
+                    with patch('console.services.indexing_service.urlopen', side_effect=dispatch):
+                        client = IndexingService('http://rokorag')
+                        if refreshed_roles:
+                            self.assertEqual(client.clear_completed_counters(), {'ok': True})
+                        else:
+                            with self.assertRaisesRegex(IndexingServiceError, 'HTTP 403'):
+                                client.clear_completed_counters()
+                    self.assertEqual(performed, ['POST'] if refreshed_roles else [])
+                    auth.return_value.authenticate.assert_called_once_with('session')
         finally:
             console_storage_headers.reset(token)
+
+    def test_chat_denial_without_challenge_is_final(self):
+        """GIVEN a chat approval denied after a current permission check,
+        WHEN the backend returns an ordinary forbidden response,
+        THEN the Console reports the denial without attempting the approval again.
+        """
+        from console.chat_clients import _post_chat
+
+        denied = HTTPError('http://rokorag/approval', 403, 'Forbidden', {}, BytesIO(b'{}'))
+        with patch('console.chat_clients.urlopen', side_effect=denied) as opener:
+            result = _post_chat(denied.url, {}, {'X-RokoRAG-Console-Session': 'session'})
+            self.assertEqual(result, (403, {}))
+            self.assertEqual(opener.call_count, 1)
 
     def test_request_identity_is_forwarded_to_protected_apis(self):
         """

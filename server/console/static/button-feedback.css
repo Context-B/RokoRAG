@@ -14,12 +14,11 @@
   }
 }
 
-#first-index-page[data-forward-pending],
-#first-index-page[data-forward-pending] * {
-  cursor: progress;
-}
-
 /* The forward button now carries the visible status for this request. */
 [data-forward-pending] .htmx-indicator {
   visibility: hidden;
+}
+
+#first-index-page:not([data-forward-pending]) .pipeline-test-progress {
+  display: none;
 }

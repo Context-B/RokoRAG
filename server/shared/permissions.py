@@ -19,6 +19,8 @@ def has_role(principal, role: str) -> bool:
 
 def console_route_roles(method: str, path: str) -> tuple[str, ...] | None:
     """Return any-of required roles, an empty tuple for signed-in access, or None for unmapped routes."""
+    if method == 'GET' and path.startswith('/admin/first-index/progress/'):
+        return (PIPELINE_ADMIN_ROLE,)
     if path == '/admin/first-index' and method in ('GET', 'POST'):
         return PIPELINE_ADMIN_ROLE, INDEXING_ADMIN_ROLE
     if (method, path) in {('GET', '/'), ('GET', '/auth/logout'), ('POST', '/auth/logout'),

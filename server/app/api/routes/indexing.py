@@ -54,11 +54,11 @@ class DoclingParsingChoice(BaseModel):
 
 
 @router.post('/docling/verify-pipeline')
-def verify_first_index_pipeline():
+def verify_first_index_pipeline(attempt: UUID | None = None):
     """Check the deployment's active settings against a fixed document and return its profile metadata."""
     from app.services.first_index_probe import verify_pipeline
     try:
-        return verify_pipeline()
+        return verify_pipeline(attempt)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
 

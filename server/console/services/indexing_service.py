@@ -1,7 +1,7 @@
 """Console client for indexing and storage operations on the RokoRAG backend.
 
-Use IndexingService.from_environment() to construct the HTTP client. Storage
-discovery may also revalidate the caller's Console session through OIDC and the DB.
+Use IndexingService.from_environment() to construct the HTTP client. Protected
+operations may also revalidate the caller's Console session through OIDC and the DB.
 """
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
@@ -11,14 +11,12 @@ import json
 import re
 import os
 from dataclasses import dataclass
-from http.client import RemoteDisconnected
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
 
 from shared.console_request_context import console_storage_headers
-from shared.permissions import INDEXING_ADMIN_ROLE
-from console.services.oidc_auth_service import OidcAuthService, OidcAuthError
+from console.services.backend_authorization import open_authorized
 
 
 class IndexingServiceError(RuntimeError):
@@ -441,9 +439,12 @@ class IndexingService:
     def docling_ocr(self) -> dict[str, object]:
         return self._request('/indexing/docling/ocr', 'Docling OCR setting', 'GET')
 
-    def verify_pipeline(self):
+    def verify_pipeline(self, attempt=None):
         """Return the route, model and dimensions verified by the backend's first-run fixture."""
-        return self._post('/indexing/docling/verify-pipeline', 'pipeline verification', {})
+        path = '/indexing/docling/verify-pipeline'
+        if attempt:
+            path += '?' + urlencode({'attempt': attempt})
+        return self._post(path, 'pipeline verification', {})
 
     def start_first_index(self, folder_id, job_id):
         """Return the durable full job for this wizard reservation, including after a lost reply."""
@@ -498,29 +499,13 @@ class IndexingService:
                      **(console_storage_headers.get() if path.startswith(("/crawl/", "/indexing/")) else {})},
         )
         try:
-            try:
-                response = urlopen(request, timeout=self.timeout_seconds)
-            except HTTPError as denied:
-                session = request.get_header("X-rokorag-console-session")
-                if denied.code != 403 or method != "GET" or path != "/crawl/storage-sources" or not session:
-                    raise
-                # The authorization window can expire between Console admission
-                # and the source lookup, especially while recording the folder audit.
-                try:
-                    principal = OidcAuthService.from_environment().authenticate(session)
-                except OidcAuthError as error:
-                    denied.close()
-                    raise IndexingServiceError("Could not verify the Console session. Sign in again and retry.") from error
-                if principal is None or INDEXING_ADMIN_ROLE not in principal.roles:
-                    raise
-                denied.close()
-                response = urlopen(request, timeout=self.timeout_seconds)
+            response = open_authorized(request, timeout=self.timeout_seconds, opener=urlopen)
             with response as stream:
                 payload = json.loads(stream.read().decode("utf-8"))
         except HTTPError as error:
             detail = _error_detail(error)
             raise IndexingServiceError(f"RokoRAG rejected the {operation_name} request: {detail}") from error
-        except (URLError, RemoteDisconnected, TimeoutError, json.JSONDecodeError) as error:
+        except (OSError, json.JSONDecodeError) as error:
             raise IndexingServiceError(f"Unable to reach RokoRAG at {self.base_url}.") from error
         if payload is None and allow_null:
             return {}

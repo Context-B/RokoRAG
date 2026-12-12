@@ -78,7 +78,13 @@
     <dl><dt>Embedding location</dt><dd>{{ choices.provider_label if choices.route == 'cloud_bifrost' else 'On this machine' }}</dd>
     <dt>Embedding model</dt><dd>{{ choices.model_label }} · {{ choices.dimensions }} dimensions</dd>
     <dt>Document extraction</dt><dd>OCR {{ 'on' if choices.ocr else 'off' }}, audio transcription {{ 'on' if choices.audio else 'off' }}{% for key, enabled in (choices.enrichments or {}).items() %}, {{ key }} {{ 'on' if enabled else 'off' }}{% endfor %}</dd></dl>
-    <p>Setup will parse a test document and embed its text using these settings.</p>
+    <input type="hidden" name="attempt" value="{{ probe_attempt }}">
+    <p>Setup will parse a test document and embed its text. The first test can take several minutes.</p>
+    <div class="pipeline-test-progress rounded border bg-slate-50 p-3">
+      <p role="status" data-probe-stage>Applying your pipeline settings…</p>
+      <p>Keep this page open. Setup will continue automatically when the test finishes.</p>
+      <progress class="w-full" aria-label="Pipeline test in progress"></progress>
+    </div>
     {% elif step in ['location', 'folder'] %}
     {% set location = step == 'location' %}
     {% set key = 'source' if location else 'folder' %}

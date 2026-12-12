@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from console.services.bifrost_model_service import BifrostModelService
@@ -56,6 +56,8 @@ def _models(provider):
 def _context(step, choices):
     """Load only the resources needed to render one step, leaving credentials in Native."""
     api = IndexingService.from_environment()
+    if step == 'review':
+        return {'probe_attempt': uuid4()}
     if step == 'provider':
         return {'providers': ModelSourceStore().list_sources()}
     if step == 'download':
@@ -78,6 +80,13 @@ def _context(step, choices):
 def page(request: Request, error: str = '', mode: str = ''):
     """Render the durable step or return a completed installation to the dashboard."""
     return _render(request, error, mode, {})
+
+
+@router.get(URL + '/progress/{attempt}')
+def probe_progress(attempt: UUID):
+    """Return this attempt's last published stage, or null while it is starting."""
+    from console.services.first_index_state import probe_stage
+    return JSONResponse({'stage': probe_stage(attempt)}, headers={'Cache-Control': 'no-store'})
 
 
 def _render(request, error, mode, draft):
@@ -169,7 +178,7 @@ def _pipeline(step, choices, form, request, api, conn=None):
     options = api.docling_parsing_options()
     api.save_docling_parsing_options(choices['ocr'], choices['enrichments'], options['timeout_seconds'], choices.get('audio'))
     signature = pipeline_signature(conn)
-    checked = api.verify_pipeline()
+    checked = api.verify_pipeline(UUID(form['attempt']) if form.get('attempt') else None)
     if signature != pipeline_signature(conn) or any(checked[key] != choices[key] for key in ('route', 'model', 'dimensions')):
         raise ValueError('The active embedding settings changed. Review the pipeline and test again.')
     choices['verified'] = signature

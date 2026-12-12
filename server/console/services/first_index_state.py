@@ -17,6 +17,13 @@ class StaleStep(ValueError):
     """Signal that a form revision has already been processed and the client should reload."""
 
 
+def probe_stage(attempt):
+    """Read the stage of one probe UUID without taking the wizard submission lock."""
+    with psycopg.connect(os.environ['DATABASE_URL']) as conn:
+        row = conn.execute('SELECT stage FROM indexing.first_index_probe_progress WHERE attempt=%s', (attempt,)).fetchone()
+        return row[0] if row else None
+
+
 def pipeline_signature(conn):
     """Return the active model, deployment revision and parsing choices for detecting out-of-wizard edits."""
     return conn.execute("""

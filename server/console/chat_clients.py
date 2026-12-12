@@ -21,6 +21,7 @@ from shared.model_sources import ModelSourceError
 from shared.provider_credentials import ProviderCredentialClient, ProviderCredentialError
 
 router = APIRouter()
+from console.services.backend_authorization import open_authorized
 from console.chat_wizard import install as install_wizard
 install_wizard(router)
 templates = Jinja2Templates(directory='console/templates')
@@ -199,7 +200,7 @@ def _post_chat(url, payload, headers, *, limit=4096, timeout=15):
     request = UrlRequest(url, data=json.dumps(payload).encode('utf-8'), method='POST',
         headers={'Content-Type': 'application/json', **headers})
     try:
-        response = urlopen(request, timeout=timeout)
+        response = open_authorized(request, timeout=timeout, opener=urlopen)
     except HTTPError as error:
         response = error
     with response:

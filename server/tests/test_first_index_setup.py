@@ -111,7 +111,7 @@ def test_probe_requires_expected_text_and_dimensions(bad_stage):
     expected = Path(probe.__file__).with_suffix('.md').read_text().strip()
     profile = {'route_type':'local_fastembed', 'model_reference':'local', 'vector_dimensions':2,
                'preparation':{'preparation_id':'revision'}}
-    with patch.object(probe, 'DoclingApiClient') as docling, patch.object(probe, '_resolve_embedding_profile', return_value=profile), \
+    with patch.object(probe, '_publish_stage') as progress, patch.object(probe, 'DoclingApiClient') as docling, patch.object(probe, '_resolve_embedding_profile', return_value=profile), \
          patch.object(probe, 'resolve_preparation', side_effect=lambda p:p), \
          patch.object(probe, 'prepare_chunks', side_effect=lambda chunks, *args: chunks), \
          patch.object(probe, '_embed_local_batch', return_value=[[1] if bad_stage == 'embedding' else [1, 2]]):
@@ -121,6 +121,14 @@ def test_probe_requires_expected_text_and_dimensions(bad_stage):
                 probe.verify_pipeline()
         else:
             assert probe.verify_pipeline() == {'route':'local_fastembed', 'model':'local', 'dimensions':2}
+        stages = [call.args[1] for call in progress.call_args_list]
+        if bad_stage == 'parser':
+            assert stages == ['parsing']
+        elif bad_stage == 'embedding':
+            assert stages == ['parsing', 'embedding']
+        else:
+            assert stages == ['parsing', 'embedding', 'checked']
+
 
 
 def test_location_and_folder_require_native_verification():
@@ -190,6 +198,7 @@ def onboarding_database():
                      'provider_paused bool DEFAULT false, retry_after_at timestamptz)')
         migration = Path('deployment/sql/migrations/indexing/040_first_index_setup.sql').read_text().split('-- migrate:down')[0]
         conn.execute(migration)
+        conn.execute(Path("deployment/sql/migrations/indexing/042_first_index_probe_progress.sql").read_text().split("-- migrate:down")[0])
     return url
 
 
@@ -201,6 +210,17 @@ def fresh_install(onboarding_database, monkeypatch):
         conn.execute("DELETE FROM indexing.bulk_index_jobs; DELETE FROM indexing.sync_schedules; DELETE FROM admin.settings; "
                      "UPDATE indexing.first_index_setup SET step='embedding',revision=0,choices='{}'")
     return onboarding_database
+
+
+@pytest.mark.postgres
+def test_progress_visible_during_locked_submission(fresh_install):
+    """GIVEN a locked wizard submission WHEN the probe changes stage THEN only its attempt sees the current stage."""
+    attempt, other = uuid4(), uuid4()
+    with state.edit_state(0), patch.object(probe, 'settings', SimpleNamespace(database_url=fresh_install)):
+        for stage in ('parsing', 'embedding', 'checked'):
+            probe._publish_stage(attempt, stage)
+            assert state.probe_stage(attempt) == stage
+            assert state.probe_stage(other) is None
 
 
 @pytest.mark.postgres
@@ -290,7 +310,7 @@ def test_console_resumes_first_index_through_authenticated_routes(fresh_install,
         assert 'Continue setup' in client.get('/').text
         response = client.get(wizard.URL)
         assert response.status_code == 200 and wizard.TITLES[step] in response.text
-        assert 'href="/" class="inline-block rounded border px-3 py-2">Exit the wizard' in response.text
+        assert re.search(r'<a href="/"[^>]*>Exit the wizard</a>', response.text)
         assert state.read_state()[0] == step
         response = client.post(wizard.URL, data={'revision':state.read_state()[1], **fields},
                                headers={'HX-Request':'true', 'X-CSRF-Token':'test'})

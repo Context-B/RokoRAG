@@ -14,4 +14,22 @@
   }
   document.addEventListener('keydown', acknowledge, true);
   document.addEventListener('click', acknowledge, true);
+
+  // Polls and automatic fragment loads can run for as long as the page is open.
+  // The first-index wizard supplies its own action-specific status.
+  const gestures = new Set(['click', 'submit', 'change', 'input', 'keydown', 'keyup']);
+  const pending = new Set();
+  document.addEventListener('htmx:beforeSend', ({detail}) => {
+    if (detail.elt.closest('#first-index-page') || !gestures.has(detail.requestConfig.triggeringEvent?.type)) return;
+    const status = document.getElementById('console-request-status');
+    if (!status) return;
+    const xhr = detail.xhr;
+    pending.add(xhr);
+    status.hidden = false;
+    // The initiating form can be replaced before the response finishes.
+    xhr.addEventListener('loadend', () => {
+      pending.delete(xhr);
+      if (!pending.size) status.hidden = true;
+    }, {once: true});
+  });
 })();
