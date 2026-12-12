@@ -59,6 +59,49 @@ try
     }
     if (args is ["--deployment-wait"])
     {
+        // Advance the service clock without starting Docker or waiting five real minutes.
+        if (Runtime.PollContainer("early service", false,
+                () => JsonNode.Parse("""{"Status":"running","Running":true,"Health":{"Status":"healthy"}}""")!,
+                () => TimeSpan.FromSeconds(299), () => throw new Exception("Ready service kept waiting."),
+                _ => throw new Exception("Ready service reported a warning.")) != null)
+            throw new Exception("A ready service failed.");
+        foreach (bool job in new[] { false, true })
+        foreach (bool succeeds in new[] { false, true })
+        {
+            int seconds = 299;
+            List<string> activity = [];
+            JsonNode Inspect() => new JsonObject
+            {
+                ["Status"] = job && seconds > 300 ? "exited" : "running",
+                ["Running"] = !job || seconds <= 300,
+                ["ExitCode"] = succeeds ? 0 : 1,
+                ["Health"] = job ? null : new JsonObject { ["Status"] = seconds <= 300 ? "starting" : succeeds ? "healthy" : "unhealthy" }
+            };
+            string? failure = Runtime.PollContainer("example replica 2", job, Inspect,
+                () => TimeSpan.FromSeconds(seconds), () => seconds++, activity.Add);
+            if (activity.Count != 2 || !activity[0].StartsWith("Waiting for example replica 2") ||
+                !activity[1].Contains("example replica 2 is taking longer than usual. Elapsed: 5m 0s") ||
+                !activity[1].Contains(job ? "Container state: running" : "Health: starting") ||
+                (failure == null) != succeeds)
+                throw new Exception("Slow-start warning or terminal outcome did not match the observed container.");
+        }
+        foreach (var expected in new[] { "candidate-ready", "ready" })
+        {
+            var elapsed = TimeSpan.Zero;
+            SetupInstallation.Status Read() => elapsed < TimeSpan.FromMinutes(47) ? new("services") : new(expected);
+            UpgradeCoordinator.MonitorReadiness(expected, Read, () => true, () => elapsed,
+                _ => elapsed += TimeSpan.FromMinutes(1), null);
+        }
+        foreach (var terminal in new[] { "failed", "stopped" })
+        {
+            try
+            {
+                UpgradeCoordinator.MonitorReadiness("ready", () => new(terminal, Error: "Worker ended."),
+                    () => false, () => TimeSpan.FromMinutes(47), _ => throw new Exception("Ignored worker exit."), null);
+                throw new Exception("Reported a terminated worker as ready.");
+            }
+            catch (InvalidOperationException error) when (error.Message == "Worker ended.") { }
+        }
         // Exercise replacement on a real Windows filesystem while the wizard holds its snapshot.
         var statusPath = Path.Combine(directory.FullName, "status.json");
         Installation.Write(statusPath, """{"Stage":"services"}""");

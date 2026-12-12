@@ -1112,7 +1112,7 @@ public partial class SetupWindow : Window
                 continue;
             }
             sharingConflicts = 0;
-            if (status.Stage == "failed") throw new InvalidOperationException(status.Error);
+            if (status.Stage is "failed" or "stopped") throw new InvalidOperationException(status.Error ?? "The deployment stopped before it was ready.");
             if (status.Stage == "ready") return;
             report(status);
             await delay(refreshMilliseconds);
@@ -1873,6 +1873,8 @@ public partial class SetupWindow : Window
         string details = $"{SetupInstallation.ConsoleUri()}\nInstalled version: {installed?.Version ?? "Earlier evaluation build"}";
         Description.Text = details;
         if (status.Error != null && lastFailure == null) Feedback.Text = status.Error;
+        else if (status.Activity != null && status.Stage is not ("ready" or "failed" or "stopped" or "stopping"))
+            ShowDeploymentProgress(status);
         Next.IsEnabled = status.Stage == "ready";
         void AddStatusActions()
         {

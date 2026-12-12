@@ -622,8 +622,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             : null;
 
     void Wait(string name, string label, bool job, string[]? directCheck = null) =>
-        WaitForContainer(profile, commands, name, job, directCheck, activity == null ? null : checkedAt =>
-            activity($"Waiting for {label} to {(job ? "finish" : "become ready")}. Last checked at {checkedAt:T}."), stop);
+        WaitForContainer(profile, commands, name, job, directCheck, activity, stop, label);
 
     internal void RefreshMonitoringLogs()
     {
@@ -654,14 +653,26 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
     }
 
     internal static void WaitForContainer(DeploymentProfile profile, Commands commands, string name,
-        bool job, string[]? directCheck, Action<DateTimeOffset>? reportPendingCheck = null, WaitHandle? stop = null)
+        bool job, string[]? directCheck, Action<string>? report = null, WaitHandle? stop = null, string? label = null)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         JsonNode? info = null;
         string reason = "Could not inspect the container during startup.";
         try
         {
-            WaitForReady();
+            var failure = PollContainer(label ?? name, job,
+                () => info = JsonNode.Parse(commands.Wsl("inspect", name))![0]!["State"]!,
+                () => elapsed.Elapsed, WaitForNextCheck, report);
+            if (failure != null)
+            {
+                reason = failure;
+                throw new InvalidOperationException(reason);
+            }
+            if (directCheck != null)
+            {
+                reason = "The startup command failed.";
+                commands.Wsl(["exec", name, .. directCheck]);
+            }
         }
         catch (OperationCanceledException) when (stop?.WaitOne(0) == true) { throw; }
         catch (Exception error)
@@ -677,41 +688,39 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             throw failure;
         }
 
-        void WaitForReady()
+        void WaitForNextCheck()
         {
-            // Allow initial CPU model loading and Keycloak schema initialization.
-            do
+            // Poll once per second. Let an in-flight migration finish before stopping its database.
+            if (job || stop == null) Thread.Sleep(1000);
+            else if (stop.WaitOne(1000)) throw new OperationCanceledException();
+        }
+    }
+
+    // A terminal state returns its diagnostic reason. Continued initialization has no expiry.
+    internal static string? PollContainer(string label, bool job, Func<JsonNode> inspect,
+        Func<TimeSpan> elapsed, Action wait, Action<string>? report)
+    {
+        while (true)
+        {
+            var info = inspect();
+            string? state = (string?)info["Status"];
+            string? health = (string?)info["Health"]?["Status"];
+            if (state == "exited")
+                return job && (int?)info["ExitCode"] == 0 ? null : $"Container exited with code {info["ExitCode"]}.";
+            if (state == "dead") return "The container is dead.";
+            if (health == "unhealthy") return "The container health check reported unhealthy.";
+            if (!job && (bool?)info["Running"] == true && health is null or "healthy") return null;
+
+            var duration = elapsed();
+            // Five minutes marks a slow start worth surfacing to the operator.
+            if (duration >= TimeSpan.FromMinutes(5))
             {
-                info = JsonNode.Parse(commands.Wsl("inspect", name))![0]!["State"]!;
-                if ((string?)info["Status"] == "exited")
-                {
-                    if (job && (int?)info["ExitCode"] == 0) return;
-                    reason = $"Container exited with code {info["ExitCode"]}.";
-                    throw new InvalidOperationException(reason);
-                }
-                string? health = (string?)info["Health"]?["Status"];
-                if (health == "unhealthy")
-                {
-                    reason = "The container health check reported unhealthy.";
-                    throw new InvalidOperationException(reason);
-                }
-                if (!job && (bool?)info["Running"] == true && health is null or "healthy")
-                {
-                    if (directCheck != null)
-                    {
-                        reason = "The startup command failed.";
-                        commands.Wsl(["exec", name, .. directCheck]);
-                    }
-                    return;
-                }
-                // Only a completed inspection is evidence that readiness is still being checked.
-                reportPendingCheck?.Invoke(DateTimeOffset.Now);
-                // Let an in-flight one-time migration finish before shutting down its database.
-                if (job || stop == null) Thread.Sleep(1000);
-                else if (stop.WaitOne(1000)) throw new OperationCanceledException();
-            } while (elapsed.Elapsed < TimeSpan.FromMinutes(5));
-            reason = "The container did not become ready before the five-minute deadline.";
-            throw new TimeoutException(reason);
+                string observation = health == null ? $"Container state: {state}." : $"Container state: {state}. Health: {health}.";
+                report?.Invoke($"{label} is taking longer than usual. Elapsed: {(long)duration.TotalMinutes}m {duration.Seconds}s. {observation} Continuing to wait.");
+            }
+            else
+                report?.Invoke($"Waiting for {label} to {(job ? "finish" : "become ready")}. Last checked at {DateTimeOffset.Now:T}.");
+            wait();
         }
     }
 }

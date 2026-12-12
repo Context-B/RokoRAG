@@ -541,16 +541,22 @@ internal static partial class UpgradeCoordinator
 
     internal static void WaitFor(string expected, IProgress<string>? progress = null)
     {
-        // Cold image pulls and model initialization can dominate startup.
-        var deadline = DateTime.UtcNow.AddMinutes(45);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        MonitorReadiness(expected, SetupInstallation.CurrentStatus, SetupInstallation.IsRunning,
+            () => elapsed.Elapsed, Thread.Sleep, progress);
+    }
+
+    internal static void MonitorReadiness(string expected, Func<SetupInstallation.Status> read,
+        Func<bool> running, Func<TimeSpan> elapsed, Action<int> delay, IProgress<string>? progress)
+    {
+        // Queued is written before the worker starts. An abandoned launch can leave it behind.
         string? previous = null;
-        do
+        while (true)
         {
-            var status = SetupInstallation.CurrentStatus();
+            var status = read();
             if (status.Stage == expected) return;
-            // The migration owns its completion signal. A quiet event stream
-            // or a disconnected listener must never initiate candidate rollback.
-            if (MigrationEvents.IsMonitoring(status.Activity)) deadline = DateTime.UtcNow.AddMinutes(45);
+            if (status.Stage == "queued" && elapsed() >= TimeSpan.FromMinutes(45) && !running())
+                throw new InvalidOperationException("The queued RokoRAG background process did not start.");
             if (status.Stage is "failed" or "stopped") throw new InvalidOperationException(status.Error ?? "The WSL deployment stopped before it was ready.");
             var detail = status.Activity ?? (status.Stage switch
                 {
@@ -569,8 +575,7 @@ internal static partial class UpgradeCoordinator
                 previous = detail;
                 progress?.Report(detail);
             }
-            Thread.Sleep(700);
-        } while (DateTime.UtcNow < deadline);
-        throw new TimeoutException($"The release did not report {expected} within 45 minutes. Last activity: {previous}");
+            delay(700);
+        }
     }
 }
