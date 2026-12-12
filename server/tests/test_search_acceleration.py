@@ -1,3 +1,8 @@
+"""Exercise online index building and query behavior through SearchIndexes.
+
+Pytest runs unit checks locally and PostgreSQL integration cases against an
+explicitly selected test database, where the fixture replaces indexing data.
+"""
 import json
 import os
 import time
@@ -8,7 +13,7 @@ from uuid import uuid4
 
 import psycopg
 from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 import pytest
 from shared.search_indexes import SearchIndexes, vector_spec, available, record_timing
 from shared.embedding_space import embedding_space
@@ -74,18 +79,30 @@ def database():
 @pytest.mark.postgres
 def test_real_build_plan_recall_and_lifecycle(database):
     """
-    GIVEN the search acceleration case configured with spec.
-    WHEN available() runs.
-    THEN available() equals (False, 'index_not_ready') and len() equals 5.
+    GIVEN a populated version and nondefault PostgreSQL maintenance settings,
+    WHEN the worker builds its indexes, THEN the build connection retains those
+    settings, publishes ready indexes, and serves accurate vector candidates.
     """
     url, version, profile = database
-    service = SearchIndexes(url)
+    service = SearchIndexes(make_conninfo(url, options="-c maintenance_work_mem=96MB -c max_parallel_maintenance_workers=1"))
     spec = vector_spec(version, profile)
     with psycopg.connect(url) as conn:
         assert available(conn, spec) == (False, 'index_not_ready')
     started = time.monotonic()
-    for _ in range(6):
-        service.tick()
+    observed = []
+    execute = psycopg.Connection.execute
+
+    def observe_build(conn, query, *args, **kwargs):
+        """Sample live backend settings immediately before running the vector index DDL."""
+        if query == spec['definition']:
+            observed.append(execute(conn, "SELECT current_setting('maintenance_work_mem') AS memory, "
+                                    "current_setting('max_parallel_maintenance_workers') AS workers").fetchone())
+        return execute(conn, query, *args, **kwargs)
+
+    with patch.object(psycopg.Connection, 'execute', observe_build):
+        for _ in range(6):
+            service.tick()
+    assert observed == [{'memory': '96MB', 'workers': '1'}]
     build_seconds = time.monotonic()-started
     status = service.overview()
     assert len(status['jobs']) == 5

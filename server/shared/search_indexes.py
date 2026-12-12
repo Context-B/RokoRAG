@@ -1,4 +1,8 @@
-"""Online search acceleration. No document processing or embedding is performed."""
+"""Manage PostgreSQL indexes for online search without reprocessing documents.
+
+SearchIndexes.tick reconciles and builds indexes using the database's effective
+resource settings. It reads and writes the index registry and runs index DDL.
+"""
 import hashlib
 import logging
 import math
@@ -135,8 +139,6 @@ class SearchIndexes:
             try:
                 conn.execute("SET lock_timeout='5s'")
                 conn.execute("SET statement_timeout=0")
-                conn.execute("SET maintenance_work_mem='64MB'")
-                conn.execute('SET max_parallel_maintenance_workers=0')
                 if actual:
                     conn.execute(sql.SQL('DROP INDEX CONCURRENTLY indexing.{}').format(sql.Identifier(spec['name'])))
                 if self.stopping.is_set():

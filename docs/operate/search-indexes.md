@@ -129,9 +129,9 @@ Indexes created by administrators are left alone.
 - Builds use `CREATE INDEX CONCURRENTLY` under a database advisory lock, so
   writes and searches continue. They still use CPU, disk bandwidth and extra disk
   space, and can wait for other transactions.
-- Builds use 64 MiB of maintenance memory and no parallel workers. This is not a
-  container memory limit. A large HNSW build takes longer when its graph exceeds
-  that budget. PostgreSQL's ordinary query memory settings are unchanged.
+- Index builds inherit PostgreSQL’s `maintenance_work_mem` and
+  `max_parallel_maintenance_workers` settings. A large HNSW index takes longer
+  to build when its graph exceeds the maintenance memory budget.
 - Interrupted builds are removed and rebuilt; brief lock contention is retried.
 - HNSW uses cosine distance with `m=16`, `ef_construction=64`, `ef_search=200`,
   strict iterative scanning and a 20,000-tuple scan limit. Each index is partial:
