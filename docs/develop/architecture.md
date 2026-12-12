@@ -192,9 +192,15 @@ Versions below come from the tracked `uv.lock`. Transitive dependencies remain p
 
 | Component | Role | Version / source | License | Delivery and adoption notes |
 |---|---|---|---|---|
-| HTMX | Console interactions | 2.0.4 from unpkg | 0BSD | Versioned but currently loaded from a public CDN. Vendor it for an offline, reproducible release. |
+| HTMX | Console interactions | 2.0.4 from the `htmx.org` npm package | 0BSD | The Console serves the upstream distribution and license from `/static/vendor/htmx-2.0.4/`. |
 | Tailwind CSS | Console styling | 3.4.17, pinned in console/package-lock.json | MIT | Compiled by both Console Dockerfiles and served locally. No browser compiler. |
 | ECharts | Planned application dashboard charts | Not currently loaded | Apache-2.0 | Architectural selection only; add an exact version and delivery record when implemented. |
+
+The Console dashboard and wizard load their scripts and styles from the Console host.
+The FastAPI-generated `/docs` and `/redoc` pages in the Console, backend API,
+and FastEmbed service still use jsDelivr for Swagger UI and ReDoc and
+`fastapi.tiangolo.com` for favicons. ReDoc also requests Google Fonts.
+These developer pages require separate local assets for offline use.
 
 ### Model artifacts
 

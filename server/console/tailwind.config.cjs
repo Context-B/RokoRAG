@@ -4,6 +4,6 @@
 module.exports = {
   content: {
     relative: true,
-    files: ['./templates/**/*.html', './static/**/*.js', './**/*.py'],
+    files: ['./templates/**/*.html', './static/**/*.js', '!./static/vendor/**', './**/*.py'],
   },
 };

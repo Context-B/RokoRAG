@@ -8,7 +8,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>RokoRAG Console</title>
     {% if request is defined and request.state.csrf_token %}<meta name="csrf-token" content="{{ request.state.csrf_token }}">{% endif %}
-    <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <script src="/static/vendor/htmx-2.0.4/htmx.min.js"></script>
     <link rel="stylesheet" href="/static/tailwind.css">
     <link rel="stylesheet" href="/static/button-feedback.css">
     <script src="/static/button-feedback.js" defer></script>
