@@ -75,6 +75,11 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
         config['native_pairing'] = dict(protocol_version=3, identity=identity,
                                         credential={'key': 'native_key', 'certificate': 'native_certificate'})
     stack, _, assets = ops.render(config, defer_native_credentials=not paired, release_root=release)
+    # Setup can package the same image under different installer versions.
+    # Show the version operators see in Windows Setup for this deployment.
+    if release and (metadata := release.parent / 'installer-manifest.json').is_file():
+        version = json.loads(metadata.read_text(encoding='utf-8-sig'))['InstallerVersion']
+        stack['services']['console']['environment']['ROKORAG_RELEASE_VERSION'] = version
     if config['observability']:
         from scripts.deployment.windows_monitoring import configure_monitoring
         configure_monitoring(stack, assets, release, config['stack'])

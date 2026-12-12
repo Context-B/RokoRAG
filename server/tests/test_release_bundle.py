@@ -844,6 +844,30 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertNotIn('PYDEVD_PYCHARM_VERSION', build.get('args', {}))
         self.assertEqual(self.catalog['indexing-worker'], self.catalog['scan-worker'])
 
+    def test_dashboard_version_follows_the_deployed_release(self):
+        """GIVEN repackaged images WHEN planning Linux and Windows THEN each dashboard shows its own release label."""
+        from scripts.deployment.windows_plan import resolve
+        from jinja2 import Environment, FileSystemLoader
+
+        dashboard = Environment(loader=FileSystemLoader(ROOT / 'console/templates')).get_template('admin/dashboard.html')
+        dashboard.globals['request'] = {'state': {'principal': {}}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'payload'
+            root.mkdir()
+            self.fixture(root)
+            manifest = dict(self.manifest(), version='evaluation-build')
+            (root / 'release-manifest.json').write_text(json.dumps(manifest))
+            stack = {'services': {name: {'environment': {}, 'volumes': []} for name in ('console', 'rokorag', 'postgres')},
+                     'volumes': {}}
+            artifacts.select_images(root, self.config, stack)
+            env = stack['services']['console']['environment']
+            self.assertIn('RokoRAG version: evaluation-build', dashboard.render(release_version=env['ROKORAG_RELEASE_VERSION']))
+            (root.parent / 'installer-manifest.json').write_text(json.dumps({'InstallerVersion': '1.2.3'}))
+            with patch('scripts.deployment.windows_plan.ops.render', return_value=(stack, {}, {})):
+                resolve(dict(self.config, observability=False), root, root.parent)
+            self.assertIn('RokoRAG version: 1.2.3', dashboard.render(release_version=env['ROKORAG_RELEASE_VERSION']))
+            self.assertIn('RokoRAG version: Unavailable', dashboard.render())
+
     def test_repository_override_preserves_digests_and_upstream_for_all_variants(self):
         """
         GIVEN the release bundle fixtures used by this case.

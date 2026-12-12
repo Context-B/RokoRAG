@@ -875,6 +875,7 @@ def index(request: Request) -> HTMLResponse:
             identity_administrator=bool(request.state.principal and request.state.principal.is_identity_administrator),
             pipeline_administrator=bool(request.state.principal and request.state.principal.is_pipeline_administrator),
             no_auth=identity_bootstrap_service().get_state().identity_mode == "no_auth"),
+                 "release_version": os.environ.get("ROKORAG_RELEASE_VERSION"),
                  "setup_steps": setup_steps, "setup_error": setup_error},
     )
 

@@ -155,6 +155,8 @@ def select_images(root, config, stack):
             raise ValueError(f'Release has no {name}/{choice} artifact. No build fallback is allowed.') from error
         selected[name] = reference
         service['image'] = reference
+        if name == 'console' and data.get('version'):
+            service.setdefault('environment', {})['ROKORAG_RELEASE_VERSION'] = data['version']
         # Source-development commands use an IDE launcher absent from release images.
         command = service.get('command', [])
         if isinstance(command, list) and command[:3] == ['python', '-Xfrozen_modules=off', 'scripts/pycharm_debug.py']:

@@ -7,6 +7,7 @@
 <section class="space-y-8">
   <div>
     <h2 class="text-3xl font-semibold tracking-tight">Dashboard</h2>
+    <p class="text-sm text-slate-600">RokoRAG version: {{ release_version or 'Unavailable' }}</p>
     {% if request is defined and request.state.first_index_step is defined %}
       {% if request.state.first_index_step == 'progress' %}
       <p role="status">First full index · {{ request.state.first_index_choices.job_status|default('running') }} · {{ request.state.first_index_choices.indexed }} indexed.
