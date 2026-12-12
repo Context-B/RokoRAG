@@ -19,7 +19,9 @@
       </ControlTemplate.Triggers>
     </ControlTemplate>
   </Window.Resources>
-  <Grid Margin="24">
+  <DockPanel Margin="24">
+  <Button DockPanel.Dock="Top" HorizontalAlignment="Right" Content="_Help" Click="OpenHelp" Padding="12,2" Margin="0,0,0,4"/>
+  <Grid>
   <Grid x:Name="WizardPage">
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -83,4 +85,5 @@
     </Grid>
   </Grid>
   </Grid>
+  </DockPanel>
 </Window>

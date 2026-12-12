@@ -35,6 +35,8 @@ with the same inputs. Link the packages to the repository in package settings.
 
 ## Publish
 
+For the Windows installer guide, follow [Package and publish WSLC Help](../develop/developer-manual.md#package-and-publish-wslc-help). Publish the guide from the signed Setup EXE for that release.
+
 Commit the intended application and Native source, create a monorepo tag, and push it.
 From `server`:
 

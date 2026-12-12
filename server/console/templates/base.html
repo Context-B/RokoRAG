@@ -22,6 +22,7 @@
       {% if request is defined and request.state.principal %}
       <nav aria-label="Application navigation" style="position:sticky;top:var(--gateway-header-height, 0px);z-index:10" class="flex flex-wrap gap-4 px-6 py-3 bg-white border-b">
         <a href="/">Dashboard</a>
+        {% if request is defined and request.state.wslc_help|default(false) %}<a href="/static/wslc-help/index.html" target="_blank" rel="noopener">Help</a>{% endif %}
         {% if request.state.principal.is_indexing_administrator %}
         <a href="/admin/folders">Folders</a><a href="/admin/indexing">Indexing</a>
         {% endif %}
@@ -32,6 +33,8 @@
         <a href="/services/signoz">Logs</a><a href="/admin/native-agent">Diagnostics</a>
         <a href="/auth/logout">Sign out</a>
       </nav>
+      {% elif request is defined and request.state.wslc_help|default(false) %}
+      <a class="inline-block px-6 py-3" href="/static/wslc-help/recover.html">Help with administrator sign-in</a>
       {% endif %}
       <main class="mx-auto max-w-7xl px-6 py-6">
         {% block content %}{% endblock %}

@@ -8,6 +8,17 @@ permissions:
   contents: read
 
 jobs:
+  windows-help:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install Markdown==3.8.2 pytest playwright
+      - run: python -m pytest server/tests/test_wslc_help.py -q
   backup-recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 25

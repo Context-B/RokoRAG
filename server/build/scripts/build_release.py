@@ -496,11 +496,11 @@ exec bash "$root/scripts/setup/unix-common.sh" "$@"
         script.chmod(0o755)
 
 
-def stage_documentation(work, payload, commit, *, working_tree=False):
+def stage_documentation(work, payload, commit, *, working_tree=False, include_help=True):
     """Write the documentation bundle to docs/rokorag-docs.md in the Linux payload.
 
-    RokoRAG ships no in-product help: operators read this one file offline or
-    attach it to a chat assistant (docs/develop/writing-documentation.md). The
+    Operators can read the bundle offline or attach it to a chat assistant.
+    The Windows packager also receives the inputs for release-matched Help. The
     application snapshot holds only server/, so the repository's docs/ folder
     is snapshotted separately at the same revision, as the desktop extension
     source is. Returns the written path.
@@ -516,6 +516,26 @@ def stage_documentation(work, payload, commit, *, working_tree=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(documentation_bundle(documentation_files(root), root, source=source),
                       encoding='utf-8', newline='\n')
+    # Keep operator sources from the same snapshot as the assistant bundle.
+    # The Windows packager assigns its numeric version after image publication.
+    guide = root / 'docs/wslc/guide.md'
+    if include_help and guide.exists():
+        help_sources = payload / 'docs/help-source'
+        for name in ['wslc/guide.md', *re.findall(r'^@include ([^ |\n\r]+)', guide.read_text(encoding='utf-8'), re.M)]:
+            if name == '@installer':
+                continue
+            source = (root / 'docs' / name).resolve()
+            if not source.is_relative_to((root / 'docs').resolve()):
+                raise ValueError(f'Help include outside docs: {name}')
+            dest = help_sources / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
+        # Keep relative illustration paths for excerpts from the same snapshot.
+        for source in (root / 'docs').rglob('*'):
+            if source.suffix.lower() in {'.jpg', '.png', '.webp'} and source.is_file():
+                dest = help_sources / source.relative_to(root / 'docs')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
     return target
 
 
@@ -796,7 +816,8 @@ def _build_release(args, timings):
             if not native_only:
                 stage_monitoring_asset(payload)
         with stage('Bundle documentation'):
-            stage_documentation(work, payload, app_revision, working_tree=bool(snapshots))
+            stage_documentation(work, payload, app_revision, working_tree=bool(snapshots),
+                                include_help=not getattr(args, 'exclude_wslc_help_source', False))
         if not server_only:
             shutil.copy2(native / 'scripts/create-pairing-code.ps1', payload / 'scripts/create-pairing-code.ps1')
             shutil.copy2(native / 'scripts/deregister-application.ps1', payload / 'scripts/deregister-application.ps1')
@@ -837,6 +858,7 @@ def main():
     parser.add_argument('--native-revision')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--server-only', action='store_true', help='Build the Docker TAR without compiling or packaging Native.')
+    parser.add_argument('--exclude-wslc-help-source', action='store_true', help='Skip staging Windows operator guide sources.')
     selection.add_argument('--native-only', action='store_true', help='Build only the Windows Native ZIP; Docker and Go are not required.')
     parser.add_argument('--working-tree', action='store_true',
                         help='Build current Git-visible files from both repositories, including uncommitted changes.')

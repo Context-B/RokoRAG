@@ -2,7 +2,7 @@
 
 # Writing RokoRAG documentation
 
-RokoRAG has no in-product help. People read the documentation directly, or
+Windows Setup, Control and the Console offer release-matched Help. Maintain the [Windows operator guide](../wslc/guide.md) and its included Markdown sources when a Windows procedure changes. People also read the documentation directly, or
 attach the documentation bundle to a chat assistant that guides them. The same
 pages serve both, so they are written for people in a structure an assistant
 can follow.

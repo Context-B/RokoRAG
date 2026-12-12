@@ -18,7 +18,7 @@
   <p id="local-error" role="alert"></p>
   {% if supported is undefined %}
   <p>Setup could not load the server configuration. <a class="chat-action" href="{{ base }}">Retry setup</a></p>
-  <a class="underline" href="/static/guides/{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.html">Desktop installation instructions</a>
+  <a class="underline" href="{{ '/static/wslc-help/' if request is defined and request.state.wslc_help|default(false) else '/static/guides/' }}{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.html">Desktop installation instructions</a>
   {% elif not supported %}
   <p>This wizard supports Windows with Single Windows user identity. Mac and organizational sign-in support will be added separately.</p>
   {% else %}
@@ -143,8 +143,8 @@
     <p><a class="underline" href="/admin/chat-clients/direct">Direct HTTPS settings</a> controls all direct clients. Disabling access blocks subsequent requests from them; Cloudflare connections are separate. {{ 'Run the downloaded uninstall.ps1 and restart ChatGPT Desktop to remove the local plugin.' if client == 'chatgpt' else 'Uninstall the extension in Claude to stop it running locally.' }}</p>
     <p>A local MCP connection does not make the AI model run locally. Document access uses Native's configured service account.</p>
   </details>
-  <p><a class="underline" href="/static/guides/{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.html" target="_blank" rel="noopener">Desktop setup instructions</a>
-    · <a class="underline" href="https://github.com/Context-B/RokoRAG/blob/main/docs/configure/chat-clients/{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.md" target="_blank" rel="noopener">Latest guide</a></p>
+  <p><a class="underline" href="{{ '/static/wslc-help/' if request is defined and request.state.wslc_help|default(false) else '/static/guides/' }}{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.html" target="_blank" rel="noopener">Desktop setup instructions</a>
+    {% if not (request is defined and request.state.wslc_help|default(false)) %}· <a class="underline" href="https://github.com/Context-B/RokoRAG/blob/main/docs/configure/chat-clients/{{ 'chatgpt-local' if client == 'chatgpt' else 'claude-local' }}.md" target="_blank" rel="noopener">Latest guide</a>{% endif %}</p>
   </aside></div>
   {% endif %}
 </section>

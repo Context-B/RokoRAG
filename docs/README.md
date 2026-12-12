@@ -8,6 +8,8 @@ host indexes documents and serves search to the **Console** and to chat clients
 such as Claude and ChatGPT. See [Terms](reference/terms.md) for the names used
 throughout.
 
+On a Windows WSL Containers installation, choose **Help** in the Console or Windows Setup/Control to open the operator guide for your installed release. Help can be read while offline.
+
 The development branch also includes a single-workstation Windows deployment. See the [WSL Containers developer setup](../server/deployment/windows/README.md).
 
 The documentation is being reorganised. Guides not yet rewritten in the task

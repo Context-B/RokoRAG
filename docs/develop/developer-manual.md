@@ -92,6 +92,42 @@ The Docker TAR and Windows EXE contain release metadata and deployment code. Set
 
 From `server/build/dist`, use `..\..\..\build.ps1 docker-win` to invoke the root script.
 
+### Package and publish WSLC Help
+
+The WSLC release download is the signed Setup EXE. Build from the intended local release snapshot. The default build embeds the full guide. Use the second command when you want every Help link to open a local **No help** page.
+
+```powershell
+.\build.ps1 wslc-win -Committed -Version rc-001
+.\build.ps1 wslc-win -Committed -Version rc-001 -ExcludeHelp
+```
+
+Choose one command per build. Add `-Plan` to preview the embedded Help mode. For the full guide, provision Python and the pinned Markdown 3.8.2 renderer in the build host’s uv cache beforehand (for example, run `uv run --script server/scripts/deployment/wslc_help.py --help` during tool provisioning). Help generation runs with uv offline. The placeholder uses Python’s standard library and skips guide rendering and source staging. Both modes build independently of Pages and GitHub release publication. With the `all` target, the option applies to WSLC Help.
+
+Edit [the WSLC guide source](../wslc/guide.md) and its referenced procedures. Preserve topic IDs and section anchors. Full builds validate required topics, links and illustrations. Setup and Control read the embedded directory from disk. The Console serves it at `/static/wslc-help/`. Setup assigns its numeric version independently of the release label.
+
+**Publish the initial hosted guide.** Configure GitHub Pages to deploy via GitHub Actions and reserve the `gh-pages` branch for site history. From the default branch, dispatch the **Publish Windows Help** workflow after uploading the signed Setup EXE. Use the installer version displayed by Setup and record the digest from the release build host.
+
+```powershell
+$version = '0.2.90'
+$tag = 'v0.2.90-preview.1'
+$exe = Get-Item "server/build/dist/wslc/RokoRAG-Setup-$version.exe"
+$sha = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
+gh release upload $tag $exe.FullName
+gh workflow run windows-help.yml -f mode=initial -f version=$version -f release_tag=$tag -f sha256=$sha
+gh run list --workflow windows-help.yml --limit 3
+```
+
+The workflow verifies the checksum, signature and embedded version. WiX extracts the application MSI and its Help files without running Setup. A placeholder installer is ineligible for publication. Retry a failed publication using the same initial inputs and digest.
+
+**Correct or restore a hosted edition.** For a correction, base the documentation edits on the source for that installer version, review them, and push the reviewed commit. For a restore, select a commit from the published `gh-pages` history that contains the desired edition. Supply a full commit SHA in either command.
+
+```powershell
+gh workflow run windows-help.yml -f mode=correction -f version=$version -f revision=$reviewedDocsCommit
+gh workflow run windows-help.yml -f mode=restore -f version=$version -f revision=$previousPagesCommit
+```
+
+Validate the affected topic and an adjacent release after publication. On a fresh installation, open Dashboard → Help and check **Hosted guide**, then block Pages and reopen the same section to check **Packaged guide**. Stop WSL and open Control → Help → **Recover administrator sign-in**. For an excluded build, check general Help, sign-in recovery and a contextual link for **No help**. Before preview sign-off, have a second maintainer rehearse publication, correction and restore on a test release and record the workflow runs.
+
 ### Prerequisites and configuration
 
 Release builds also compile the Claude Desktop bridge for Windows x64 and ARM64

@@ -16,6 +16,7 @@ param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
     [string]$ServerSource = (Split-Path $PSScriptRoot -Parent),
     [string]$StageParent,
+    [switch]$ExcludeHelp,
     [switch]$UnsignedForTesting
 )
 
@@ -269,7 +270,8 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             $label = "windows-$Version-" + [guid]::NewGuid().ToString('N')
             $archives = Join-Path $stage 'archives'
             Write-Host "Building application images and Native from the working tree ($label)."
-            & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/build_release.py') --working-tree --publish --config $releaseConfig --version $label --output-directory $archives
+            $helpOptions = if ($ExcludeHelp) { @('--exclude-wslc-help-source') } else { @() }
+            & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/build_release.py') @helpOptions --working-tree --publish --config $releaseConfig --version $label --output-directory $archives
             $zip = Join-Path $archives "rokorag-native-$label-win-x64.zip"
             if (!$UnsignedForTesting) {
                 & uv run --no-sync --project $server python (Join-Path $PSScriptRoot 'scripts/sign_native.py') --zip-path $zip
@@ -341,6 +343,12 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
             }
         }
         Copy-VerifiedRelease $application $appPath (Join-Path $app 'payload') $archivePath
+        $helpDir = Join-Path $app 'help'
+        if ($ExcludeHelp) {
+            & uv run --no-sync --offline --project $server python (Join-Path $server 'scripts/deployment/wslc_help_inventory.py') $helpDir
+        } else {
+            & uv run --offline --script (Join-Path $appPath 'scripts/deployment/wslc_help.py') --docs (Join-Path $appPath 'docs/help-source') --installer-guide (Join-Path $appPath 'deployment/windows-installer/README.md') --version $Version --output $helpDir
+        }
         Copy-VerifiedRelease $native $nativePath (Join-Path $machine 'native-release')
         foreach ($script in 'machine.ps1','native-upgrade.ps1') {
             Copy-Item -LiteralPath (Join-Path $installer $script) -Destination $machine
@@ -373,7 +381,7 @@ Invoke-BuildOutput @{ wslc = $output } -Preview:$PreviewVersion {
         $remoteFiles = @()
         $remoteFiles += Get-VerifiedRuntime ($runtime.windowsdesktop.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like '*.exe' } | Select-Object -First 1) 'Desktop'
         $remoteFiles += Get-VerifiedRuntime ($runtime.'aspnetcore-runtime'.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like '*.exe' } | Select-Object -First 1) 'AspNet'
-        @{ WslMinimumVersion = '3.0.5'; DotNetMinimumVersion = $runtime.runtime.version; InstallerVersion = $Version; UpgradeFrom = $UpgradeFrom; UpgradeFromId = $upgradeFromId } | ConvertTo-Json |
+        @{ HelpMode = $(if ($ExcludeHelp) { 'placeholder' } else { 'full' }); WslMinimumVersion = '3.0.5'; DotNetMinimumVersion = $runtime.runtime.version; InstallerVersion = $Version; UpgradeFrom = $UpgradeFrom; UpgradeFromId = $upgradeFromId } | ConvertTo-Json |
             Set-Content -LiteralPath (Join-Path $app 'installer-manifest.json') -Encoding utf8NoBOM
         $bundle = Join-Path $output (Get-SetupFileName $Version -Unsigned:$UnsignedForTesting)
         $unsigned = Join-Path $stage 'unsigned-bundle.exe'

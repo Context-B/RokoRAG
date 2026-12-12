@@ -103,6 +103,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                     throw new InvalidDataException($"{name}: unsupported mount options.");
                 if ((string?)mount["type"] == "volume") continue;
                 var target = (string?)mount["target"];
+                if (target == "/app/console/static/wslc-help" && name == "console" && (string?)mount["type"] == "bind" &&
+                    (bool?)mount["read_only"] == true) continue;
                 if (target == "/run/rokorag-dns" && name == "traefik" && (string?)mount["type"] == "bind" &&
                     (bool?)mount["read_only"] == true) continue;
                 if ((string?)mount["type"] != "bind" || target is not ("/var/lib/rokorag/models" or "/run/rokorag-keys"

@@ -132,7 +132,8 @@
   <div class="rounded border bg-white p-4 space-y-3">
     <h2 class="font-semibold">Restore a backup</h2>
     {% if windows %}
-    <p>Offline restore is planned for the local Setup app. Keep the private age identity with your recovery records.</p>
+    {% if request is defined and request.state.wslc_help|default(false) %}<a href="/static/wslc-help/backups.html">Backup help</a> · <a href="/static/wslc-help/restore.html">Restore help</a>{% endif %}
+    <p>In RokoRAG Setup, choose <strong>Restore from backup</strong>. Keep the private age identity with your recovery records.</p>
     {% else %}
     <p>On the Docker host, run <code>sudo ./restore.sh</code> from the RokoRAG installation directory. The guided process asks you to select a backup and provide its private decryption key.</p>
     <p>Alternatively, run <code>sudo /opt/rokorag/restore.sh</code> from any directory on the Docker host.</p>

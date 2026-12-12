@@ -1,0 +1,113 @@
+name: Publish Windows Help
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [initial, correction, restore]
+        required: true
+      version:
+        description: Numeric Windows installer version
+        required: true
+      release_tag:
+        description: GitHub release containing the signed Setup EXE (initial)
+      sha256:
+        description: Recorded SHA-256 of the signed Setup EXE (initial)
+      revision:
+        description: Reviewed documentation commit (correction) or gh-pages history commit (restore), full SHA
+concurrency:
+  group: wslc-public-help
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  extract:
+    if: github.ref_name == github.event.repository.default_branch && inputs.mode == 'initial'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract embedded guide from the signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DIGEST: ${{ inputs.sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$' -or !$env:RELEASE_TAG) { throw 'Specify an installer version and release tag.' }
+          $asset = "RokoRAG-Setup-$env:VERSION.exe"
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern $asset --dir $env:RUNNER_TEMP -- $env:RELEASE_TAG
+          dotnet tool install wix --version 6.0.2 --tool-path "$env:RUNNER_TEMP/tools"
+          ./server/build/scripts/extract-installer-help.ps1 -Installer "$env:RUNNER_TEMP/$asset" -Sha256 $env:DIGEST -Version $env:VERSION -Destination "$env:RUNNER_TEMP/guide" -Wix "$env:RUNNER_TEMP/tools/wix.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extracted-reader
+          path: ${{ runner.temp }}/guide
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: extract
+    if: >-
+      always() && !cancelled() && github.ref_name == github.event.repository.default_branch &&
+      (needs.extract.result == 'success' || (inputs.mode != 'initial' && needs.extract.result == 'skipped'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      VERSION: ${{ inputs.version }}
+      MODE: ${{ inputs.mode }}
+      REVISION: ${{ inputs.revision }}
+      DIGEST: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: inputs.mode == 'initial'
+        uses: actions/download-artifact@v4
+        with:
+          name: extracted-reader
+          path: ${{ runner.temp }}/guide
+      - name: Select reviewed edition and preserve neighboring releases
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          site="$RUNNER_TEMP/help-site"
+          guide="$RUNNER_TEMP/guide"
+          if git ls-remote --exit-code --heads origin gh-pages; then
+            git fetch origin refs/heads/gh-pages
+            git worktree add --detach "$site" FETCH_HEAD
+          else
+            code=$?
+            test "$code" -eq 2 && test "$MODE" = initial || exit 1
+            git worktree add --detach --no-checkout "$site" HEAD
+            git -C "$site" checkout --orphan new-help-site
+            git -C "$site" rm -rf --ignore-unmatch .
+          fi
+          if [[ "$MODE" != initial ]]; then
+            [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$MODE" == restore ]]; then
+              git -C "$site" merge-base --is-ancestor "$REVISION" HEAD
+              git worktree add --detach "$RUNNER_TEMP/previous" "$REVISION"
+              guide="$RUNNER_TEMP/previous/wslc/$VERSION"
+            else
+              git fetch origin "$REVISION"
+              git worktree add --detach "$RUNNER_TEMP/review" "$REVISION"
+              python -m pip install Markdown==3.8.2
+              python server/scripts/deployment/wslc_help.py --docs "$RUNNER_TEMP/review/docs" --installer-guide "$RUNNER_TEMP/review/server/deployment/windows-installer/README.md" --version "$VERSION" --output "$guide"
+            fi
+          fi
+          python server/scripts/deployment/publish_wslc_help.py "$guide" "$site" "$VERSION" "$MODE"
+          touch "$site/.nojekyll"
+          git -C "$site" add -- .nojekyll "wslc/$VERSION"
+          if ! git -C "$site" diff --cached --quiet; then
+            git -C "$site" -c user.name=github-actions -c user.email=github-actions@github.com commit -m "Publish WSLC Help $VERSION ($MODE, ${REVISION:-$DIGEST})"
+            git -C "$site" push origin HEAD:refs/heads/gh-pages
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/help-site
+      - id: deploy
+        uses: actions/deploy-pages@v4

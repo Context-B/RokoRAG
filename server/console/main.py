@@ -636,6 +636,7 @@ from console.services.oidc_auth_service import OidcUnavailableError
 
 @app.middleware("http")
 async def require_identity_setup(request: Request, call_next: Any) -> Any:
+    request.state.wslc_help = os.environ.get("ROKORAG_WSLC_HELP") == "1"
     request.state.principal = None
     request.state.csrf_token = ""
     path = request.url.path
@@ -731,7 +732,10 @@ def install_password_prompt() -> JSONResponse:
     each sign-in so replacing the temporary credential takes effect immediately.
     """
     pending = identity_bootstrap_service().repository.install_password_pending()
-    return JSONResponse(pending, headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    if os.environ.get("ROKORAG_WSLC_HELP") == "1":
+        headers["X-RokoRAG-Help"] = "/static/wslc-help/recover.html"
+    return JSONResponse(pending, headers=headers)
 
 
 @app.get("/auth/login")

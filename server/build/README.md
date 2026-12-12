@@ -63,7 +63,7 @@ file/archive checksums.
 
 For the signed Windows Setup executable, use
 [Build the Windows evaluation installer](../deployment/windows-installer/README.md).
-The normal output is `server/build/dist/wslc/RokoRAG-Setup-<installer-version>.exe`.
+The signed installer with embedded Help is written to `server/build/dist/wslc/`. Use `-ExcludeHelp` to embed a local **No help** page. See [Package and publish WSLC Help](../../docs/develop/developer-manual.md#package-and-publish-wslc-help).
 
 Builds print elapsed seconds for each major stage and a final timing summary,
 including on failure. Image export, archive verification, and archive checksumming

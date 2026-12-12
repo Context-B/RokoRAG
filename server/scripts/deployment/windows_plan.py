@@ -79,7 +79,13 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
     # Show the version operators see in Windows Setup for this deployment.
     if release and (metadata := release.parent / 'installer-manifest.json').is_file():
         version = json.loads(metadata.read_text(encoding='utf-8-sig'))['InstallerVersion']
-        stack['services']['console']['environment']['ROKORAG_RELEASE_VERSION'] = version
+        console = stack['services']['console']
+        console['environment']['ROKORAG_RELEASE_VERSION'] = version
+        help_dir = release.parent / 'help'
+        if (help_dir / 'index.html').is_file():
+            console['volumes'].append(dict(type='bind', source=str(help_dir.resolve()),
+                                           target='/app/console/static/wslc-help', read_only=True))
+            console['environment']['ROKORAG_WSLC_HELP'] = '1'
     if config['observability']:
         from scripts.deployment.windows_monitoring import configure_monitoring
         configure_monitoring(stack, assets, release, config['stack'])

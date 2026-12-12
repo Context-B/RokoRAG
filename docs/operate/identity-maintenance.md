@@ -1,6 +1,8 @@
 <!-- doc: id=operate.identity-maintenance; audience=administrator; applies_to=Linux host; reviewed=2026-11-26 -->
 # Identity maintenance and sign-in recovery
 
+For a Windows WSL Containers installation, open **RokoRAG Control → Help → Recover administrator sign-in** on the Windows host. The guide is available even when the Console is stopped.
+
 Setup and updates change Keycloak, the sign-in service, using a host maintenance
 credential kept on the Linux host. This page covers checking, rotating and
 revoking that credential, and recovering sign-in when something goes wrong.

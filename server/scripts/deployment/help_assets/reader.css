@@ -1,0 +1,11 @@
+:root { color-scheme: light dark; font: 1rem/1.6 system-ui, sans-serif; }
+body { max-width: 56rem; margin: auto; padding: 1.5rem; }
+header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid GrayText; }
+header a, h1, h2 { font-weight: 650; }
+nav { margin-top: 3rem; border-top: 1px solid GrayText; }
+nav ul { columns: 2 16rem; padding-left: 1.2rem; }
+nav li { break-inside: avoid; }
+pre { overflow-x: auto; padding: .75rem; }
+table { border-collapse: collapse; display: block; overflow-x: auto; }
+th, td { border: 1px solid GrayText; padding: .4rem; text-align: left; }
+img { max-width: 100%; }

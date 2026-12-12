@@ -865,6 +865,18 @@ class ReleaseBundleTests(unittest.TestCase):
             (root.parent / 'installer-manifest.json').write_text(json.dumps({'InstallerVersion': '1.2.3'}))
             with patch('scripts.deployment.windows_plan.ops.render', return_value=(stack, {}, {})):
                 resolve(dict(self.config, observability=False), root, root.parent)
+                self.assertNotIn('ROKORAG_WSLC_HELP', env)
+                help_dir = root.parent / 'help'
+                help_dir.mkdir()
+                (help_dir / 'index.html').write_text('Release guide')
+                resolve(dict(self.config, observability=False), root, root.parent)
+            self.assertEqual(env['ROKORAG_WSLC_HELP'], '1')
+            self.assertIn(dict(type='bind', source=str(help_dir.resolve()), target='/app/console/static/wslc-help',
+                               read_only=True), stack['services']['console']['volumes'])
+            dashboard.globals['request']['state']['wslc_help'] = True
+            self.assertIn('/static/wslc-help/recover.html', dashboard.render())
+            dashboard.globals['request']['state']['principal'] = {'is_pipeline_administrator': True}
+            self.assertIn('/static/wslc-help/index.html', dashboard.render())
             self.assertIn('RokoRAG version: 1.2.3', dashboard.render(release_version=env['ROKORAG_RELEASE_VERSION']))
             self.assertIn('RokoRAG version: Unavailable', dashboard.render())
 

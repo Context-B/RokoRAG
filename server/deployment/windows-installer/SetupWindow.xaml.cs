@@ -61,6 +61,23 @@ public partial class SetupWindow : Window
 
     bool resumeBackupSelection;
 
+    void OpenHelp(object sender, RoutedEventArgs e) => OpenHelpTopic("index");
+
+    void OpenHelpTopic(string topic)
+    {
+        try
+        {
+            string directory = control ? SetupRelease.Active?.DirectoryPath ?? AppContext.BaseDirectory : AppContext.BaseDirectory;
+            string file = Path.Combine(directory, "help", topic + ".html");
+            if (!File.Exists(file)) throw new FileNotFoundException("This release does not include a Windows operator guide.");
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            MessageBox.Show(this, error.Message, "RokoRAG Help", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
     public SetupWindow(bool showControl, bool openUpdateReview = false, bool reviewSettings = false, string? prerequisiteResume = null)
     {
         Environment.SetEnvironmentVariable("ROKORAG_SETUP_BUNDLE_DIAGNOSTIC", null);
@@ -283,6 +300,7 @@ public partial class SetupWindow : Window
                 Fields.Children.Add(simple);
                 Fields.Children.Add(custom);
                 AddButton("_Restore from backup…", async () => await ReviewBackup());
+                AddButton("Backup and restore help", () => OpenHelpTopic("restore"));
                 collect = () =>
                 {
                     if (!File.Exists(SetupInstallation.ProfilePath)) { replacementInput = null; resumeBackupSelection = false; BackupReview.ClearReplacement(); }
@@ -1612,6 +1630,7 @@ public partial class SetupWindow : Window
         Fields.Children.Add(new Expander { Header = "Advanced HTTPS settings", Content = httpsOptions });
         AddButton("_Let's Encrypt (Cloudflare DNS)…", async () => await ChangeAcme(release, reviewedProfile, fields.Read), httpsOptions);
         AddButton("_Restore from backup…", async () => await ReviewBackup());
+        AddButton("Backup and restore help", () => OpenHelpTopic("restore"));
         SaveNotice.Text = "Saving changes restarts RokoRAG if it is running, or starts it if it is stopped.";
         SaveNotice.Visibility = Visibility.Visible;
         // Lowering the pipeline count rebuilds the concurrency choices. Wait for
@@ -1903,6 +1922,7 @@ public partial class SetupWindow : Window
         Description.Text = "";
         if (SetupInstallation.IsRunning())
         {
+            AddButton("Administrator sign-in help", () => OpenHelpTopic("recover"));
             if (status.Stage == "ready")
                 AddButton("Recover administrator _sign-in…", async () =>
                 {

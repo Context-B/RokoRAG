@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position=0)][ValidateSet('docker-win','wslc-win','native','docker-server','all')][string]$Target,
-    [Alias('no-sign')][switch]$NoSign, [switch]$Committed, [switch]$Plan,
+    [Alias('no-sign')][switch]$NoSign, [switch]$ExcludeHelp, [switch]$Committed, [switch]$Plan,
     [string]$Version = ('dev-' + [datetime]::UtcNow.ToString('yyyyMMdd-HHmmssfff')),
     [string]$Config, [string]$InstallerConfig,
     [Alias('h')][switch]$Help
@@ -18,6 +18,7 @@ native          Windows Native ZIP only
 docker-server   Docker on Linux TAR only
 all             Both full distributions, sharing the same Native build
 Images: registry pulls pinned by release digest.
+WSLC option: -ExcludeHelp embeds a local "No help" page.
 Other options: -Plan -Committed -no-sign -Version LABEL -Config PATH -InstallerConfig PATH
 "@
     return
@@ -26,6 +27,7 @@ $docker = $Target -in 'docker-win','docker-server','all'
 $wslc = $Target -in 'wslc-win','all'
 $native = $Target -ne 'docker-server'
 $shipNative = $Target -in 'native','docker-win','all'
+if ($ExcludeHelp -and !$wslc) { throw '-ExcludeHelp applies to wslc-win and all.' }
 if (!$native -and $NoSign) { throw 'docker-server has no Windows artifacts to sign.' }
 if ($Version -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$') { throw 'Use a release label suitable for a Docker tag (up to 64 characters).' }
 $repoRoot = git -C $PSScriptRoot rev-parse --show-toplevel
@@ -87,6 +89,7 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
     if ($wslc) {
         $exe = Get-SetupFileName '<installer-version>' -Unsigned:$NoSign
         Write-Host "$dist/wslc/$exe (registry-backed installer)"
+        Write-Host ('Embedded Help: ' + $(if ($ExcludeHelp) { 'No help (placeholder)' } else { 'full operator guide' }))
     }
     if ($Plan) { return }
     if ($native -and !$NoSign) {
@@ -116,6 +119,7 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
         $options = if ($Target -eq 'native') { @('--native-only') }
                    elseif ($Target -eq 'docker-server') { @('--server-only') }
                    else { @() }
+        if ($ExcludeHelp) { $options = @($options | Where-Object { $_ }) + @('--exclude-wslc-help-source') }
         Build-Archives $archives $options
         $tar = Join-Path $archives $tarName
         if ($native) {
@@ -142,7 +146,7 @@ Invoke-BuildOutput $destinations -Preview:$Plan {
                 & tar -xf $snapshot -C $work
             }
             try {
-                & (Join-Path $build 'build-windows-installer.ps1') -ConfigPath $prepared -UsePreparedRelease -UnsignedForTesting:$NoSign -OutputDirectory (Join-Path $work 'installer-output') -ServerSource $setupSource -StageParent $work | Out-Host
+                & (Join-Path $build 'build-windows-installer.ps1') -ConfigPath $prepared -UsePreparedRelease -ExcludeHelp:$ExcludeHelp -UnsignedForTesting:$NoSign -OutputDirectory (Join-Path $work 'installer-output') -ServerSource $setupSource -StageParent $work | Out-Host
             } catch {
                 if (!$NoSign -and $_.Exception.Message.StartsWith('Windows signing or verification failed')) { Stop-Signing $_ }
                 throw

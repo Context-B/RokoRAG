@@ -3,6 +3,7 @@
 <section id="first-index-page" class="mx-auto max-w-3xl space-y-5 rounded-lg border bg-white p-6">
   <header><p class="text-sm text-slate-600">First indexing setup</p><h1 class="text-2xl font-semibold">{{ title }}</h1></header>
   <a href="/" class="button-link inline-block rounded border px-3 py-2">Exit the wizard</a>
+  {% if request is defined and request.state.wslc_help|default(false) %}<a href="/static/wslc-help/pipeline.html" target="_blank" rel="noopener">Indexing setup help</a>{% endif %}
   <span class="sr-only" role="status" data-forward-status></span>
   <p role="alert" data-forward-error hidden></p>
   {% if error %}<p role="alert" class="rounded bg-red-50 p-3 text-red-900">{{ error }}</p>{% endif %}

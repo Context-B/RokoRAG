@@ -2,14 +2,23 @@
 // form, including when Keycloak renders it again after invalid credentials.
 document.addEventListener("DOMContentLoaded", async () => {
     const label = document.querySelector('#kc-form-login label[for="password"]');
-    if (!label) return;
+
 
     try {
         const response = await fetch("/setup/install-password", {
             credentials: "omit",
             cache: "no-store",
         });
-        if (response.ok && await response.json() === true) {
+        const form = document.querySelector('#kc-content');
+        if (form && response.headers.get('X-RokoRAG-Help') === '/static/wslc-help/recover.html') {
+            const help = document.createElement('a');
+            help.href = '/static/wslc-help/recover.html';
+            help.textContent = 'Help with administrator sign-in';
+            help.target = '_blank';
+            help.rel = 'noopener';
+            form.append(help);
+        }
+        if (label && response.ok && await response.json() === true) {
             label.textContent = "Temporary install password";
         }
     } catch {
