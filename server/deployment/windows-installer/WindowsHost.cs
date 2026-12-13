@@ -72,7 +72,7 @@ internal sealed class WindowsHost
     internal void CheckCapacity()
     {
         if (Processors < 2) throw new InvalidOperationException($"Windows has {Processors} logical processor. Assign at least 2 processors to this PC or VM.");
-        if (MemoryBytes < (12UL << 30)) throw new InvalidOperationException($"Windows has {MemoryBytes / (double)(1L << 30):0.##} GiB RAM. Assign at least 12 GiB for a small evaluation. Use 16 GiB or more depending on index size.");
+        if (MemoryBytes < (12UL << 30)) throw new InvalidOperationException($"Windows has {MemoryBytes / (double)(1L << 30):0.##} GiB RAM. Control requires at least 12 GiB. Assign at least 16 GiB for a new evaluation installation.");
     }
 
     internal static void CheckPlatform(int build, string? edition, ushort machine, bool virtualization)

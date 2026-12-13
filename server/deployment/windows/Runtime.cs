@@ -560,6 +560,10 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             if (spec[field.Item1] != null) args.AddRange([field.Item2, (string)spec[field.Item1]!]);
         if (spec["deploy"]?["resources"]?["limits"]?["memory"] is JsonNode memory)
             args.AddRange(["--memory", (string)memory!]);
+        // Parallel index builds use dynamic shared memory. This is a tmpfs ceiling;
+        // resident pages are charged against the same PostgreSQL container budget.
+        if (spec["shm_size"] is JsonNode shmSize)
+            args.AddRange(["--shm-size", (string)shmSize!]);
         foreach (var port in spec["ports"]?.AsArray() ?? [])
         {
             // Model replicas are addressed by service DNS; only the first gets a debug port.

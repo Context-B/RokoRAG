@@ -53,7 +53,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
         {
             if (existing != null)
             {
-                resources.Apply(existing.Document);
+                resources.Apply(existing.Document, diskEstimate: true);
                 DeploymentProfile.EnableUpdateServices(existing.Document);
                 Installation.Write(preview, existing.Document.ToJsonString());
             }
@@ -62,7 +62,7 @@ internal sealed class InstallationSpace(long staging, long archive, Dictionary<s
                 var template = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "deployment", "swarm", "development.json")))!.AsObject();
                 resources.ApplySettings(template["settings"]!.AsObject());
                 DeploymentProfile.Create(preview, template, source, SetupInstallation.Name, "localhost", 9443,
-                    SetupInstallation.DefaultStorage, resources.Memory, resources.Cpus);
+                    SetupInstallation.DefaultStorage, resources.Memory, resources.Cpus, diskEstimate: true);
             }
             var plan = new Installation(DeploymentProfile.Read(preview), preview, source, source).Plan();
             var references = plan["services"]!.AsObject().Select(s => ((string)s.Value!["image"]!).Split('@').Last()).ToHashSet();

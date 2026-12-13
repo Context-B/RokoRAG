@@ -14,6 +14,10 @@ Run the signed RokoRAG Setup executable on the Windows host. On **Check this PC*
 
 Review the Windows identity used for document access, the Console address and the resources allocated to WSL. Record the administrator username and keep the temporary password privately. At the review screen confirm the settings and choose **Install**. The first installation pulls container images and checks services. When **RokoRAG is ready** appears, choose **Open Console**.
 
+On the storage page, review **PostgreSQL memory budget (GiB)**. Setup shows the WSL allocation, the memory reserved for other services, and the range you can assign to the database. The recommendation follows changes to WSL memory and processing concurrency. A manually entered value outside the range must be corrected before continuing. Choose **Use recommended budget** to resume automatic sizing. The normal minimum is 2 GiB. Where Setup offers 1 GiB, it is suitable for evaluation workloads only.
+
+To change the budget later, open **RokoRAG Setup → Change settings** and save the new value. Saving restarts the deployment. During upgrade review, **Back** opens the resource choices.
+
 ## Sign in and manage access {#sign-in}
 
 Open the Console address shown by Setup or Control. At first sign-in enter the administrator username and temporary install password, choose a permanent password and complete the authenticator enrollment shown by the sign-in service. The Dashboard shows the installed release.

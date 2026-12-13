@@ -71,10 +71,25 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var wsl = profile["wsl_containers"]!;
         if ((bool)profile["observability"]! && ((uint?)wsl["memory_mb"] ?? 8192) < MinimumMonitoringMemory)
             throw new InvalidDataException("Allocate at least 6144 MiB to WSL for the installation with SigNoz.");
+        if (wsl["postgres_memory_gib"] is {} configured)
+        {
+            var budget = DatabaseMemory(profile);
+            if (!budget.Allows((uint)configured)) throw new InvalidDataException(budget.Summary);
+        }
         string storage = (string)wsl["storage_path"]!;
         if (!Path.IsPathFullyQualified(storage) || storage.StartsWith(@"\\", StringComparison.Ordinal))
             throw new InvalidDataException("Choose an absolute Windows storage directory on a local drive.");
         return new(name, Path.GetFullPath(storage), (uint?)wsl["memory_mb"] ?? 8192, (uint?)wsl["cpu_count"], profile);
+    }
+
+    internal static PostgresMemory DatabaseMemory(JsonObject profile)
+    {
+        var settings = profile["settings"]!;
+        int Count(string key, int fallback) => settings[key] is {} n ? int.Parse(n.GetValue<string>()) : fallback;
+        return PostgresMemory.Size((uint?)profile["wsl_containers"]?["memory_mb"] ?? 8192,
+            Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1),
+            !string.IsNullOrEmpty((string?)settings["DOCLING_GPU_UUID"]), !string.IsNullOrEmpty((string?)settings["FASTEMBED_GPU_UUID"]),
+            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true", (bool?)profile["observability"] == true);
     }
 
     // The guide only creates a profile. The release planner and executor also accept
@@ -99,7 +114,6 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
             throw new InvalidDataException("Enter an HTTPS port from 1 to 65535.");
         var storage = Ask("Windows directory for container storage", Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RokoRAG", "wsl"));
-        var memory = uint.Parse(Ask("Session memory in MiB", "8192"));
         var audio = Ask("Install audio transcription? (y/n)", "n");
         profile["settings"]!["DOCLING_AUDIO_ENABLED"] = audio.ToLowerInvariant() switch
         {
@@ -107,12 +121,22 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
             "n" or "no" => "false",
             _ => throw new InvalidDataException("Choose y or n for audio transcription.")
         };
-        Create(destination, profile, source, name, host, port, storage, memory, null);
+        // CLI-created Windows installations also enable monitoring. Size for the
+        // template's actual concurrency, which can differ from the wizard presets.
+        profile["observability"] = true;
+        var memory = uint.Parse(Ask("Session memory in MiB", (DatabaseMemory(profile).ReserveMiB + 2048).ToString()));
+        profile["wsl_containers"] = new JsonObject { ["memory_mb"] = memory };
+        var range = DatabaseMemory(profile);
+        Console.WriteLine(range.Summary);
+        if (range.Suggested == 0) throw new InvalidDataException(range.Summary);
+        string choice = Ask("PostgreSQL memory budget in GiB (auto for recommended)", "auto");
+        Create(destination, profile, source, name, host, port, storage, memory, null,
+            choice == "auto" ? null : uint.Parse(choice));
         Console.WriteLine($"Saved Windows deployment profile to {destination}.");
     }
 
     internal static void Create(string destination, JsonObject profile, string source, string name,
-        string host, int port, string storage, uint memory, uint? cpus)
+        string host, int port, string storage, uint memory, uint? cpus, uint? postgresGiB = null, bool diskEstimate = false)
     {
         if ((int?)profile["version"] != 1)
             throw new InvalidDataException("Choose the deployment JSON produced by Linux setup as the starting profile.");
@@ -144,6 +168,11 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         string normalized = Commands.Run(PackageLayout.Python(source),
             ["-m", "scripts.deployment.windows_plan", "normalize", destination], source, profile.ToJsonString());
         profile = JsonNode.Parse(normalized)!.AsObject();
+        if (!diskEstimate)
+        {
+            profile["wsl_containers"]!["postgres_memory_auto"] = postgresGiB == null;
+            profile["wsl_containers"]!["postgres_memory_gib"] = postgresGiB ?? DatabaseMemory(profile).Suggested;
+        }
         Validate(profile);
         using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         System.Text.Json.JsonSerializer.Serialize(file, profile, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });

@@ -38,17 +38,18 @@ Linux host, or developer tools.
 
 The evaluation targets Windows 11 x64 24H2 or later and Windows Server 2025
 with Desktop Experience. A Hyper-V guest needs nested virtualization. The
-candidate minimum is two logical processors, 12 GiB of Windows RAM and 30 GB
-free on local storage. Allow 16 GiB or more depending on index size. Qualify this minimum on both OS families by installing,
+candidate minimum is two logical processors, 16 GiB of Windows RAM and 30 GB
+free on local storage. Allow more RAM for larger indexes and higher worker concurrency. Qualify this minimum on both OS families by installing,
 indexing and retrieving a representative document on CPU. Record elapsed time,
 peak memory and peak disk use. The existing 16-processor installation provides
 the comparison point.
 
 For fresh installs, assign half the guest processors rounded down, with a
-minimum of two. Default WSL memory to half of RAM below 16 GiB, 8 GiB from
-16 GiB to below 48 GiB, and 16 GiB at 48 GiB and above. Start with four file
+minimum of two. Start from 8 GiB of WSL memory, or 16 GiB on hosts with at
+least 48 GiB. Raise the allocation to fit the selected service reserve and
+a 2 GiB PostgreSQL budget within the Windows host limit. Start with four file
 pipelines, one parse and one embedding request. Raise both concurrency defaults
-to two when WSL receives at least four processors and 8 GiB. Advanced displays
+to two when WSL receives at least four processors and the larger profile fits. Advanced displays
 the chosen values. Review, retries and upgrades preserve saved selections.
 
 Warn when currently available RAM is below the WSL allocation. Estimate the

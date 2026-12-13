@@ -11,12 +11,35 @@ internal static class SettingsAcceptance
 {
     internal static void Run(string directory)
     {
+        // Exercise both whole-GiB boundaries at a one-MiB resolution.
+        var sizing = PostgresMemory.Size(12288, 4, 1, 1, false, false, false, true);
+        if (sizing.ReserveMiB != 9472 || sizing.Maximum != 2 || sizing.Suggested != 2)
+            throw new Exception("The measured evaluation profile no longer matches the published sizing record.");
+        foreach (var larger in new[] {
+            PostgresMemory.Size(12288, 8, 1, 1, false, false, false, true),
+            PostgresMemory.Size(12288, 4, 2, 1, false, false, false, true),
+            PostgresMemory.Size(12288, 4, 1, 2, false, false, false, true),
+            PostgresMemory.Size(12288, 4, 1, 1, true, true, false, true),
+            PostgresMemory.Size(12288, 4, 1, 1, false, false, true, true) })
+        {
+            var constrained = larger with { TotalMiB = larger.ReserveMiB + 1024 };
+            if (larger.ReserveMiB <= sizing.ReserveMiB || constrained.Suggested != 0 || constrained.Allows(1))
+                throw new Exception("A larger workload failed to reserve memory or qualified for the evaluation exception.");
+        }
+        foreach (var (available, min, max) in new[] { (1023u, 2u, 0u), (1024u, 1u, 1u),
+                     (2047u, 1u, 1u), (2048u, 2u, 2u) })
+        {
+            var range = sizing with { TotalMiB = sizing.ReserveMiB + available };
+            if (range.Maximum != max || range.Minimum != min || range.Allows(1) != (max == 1) ||
+                range.Allows(max + 1) || (max != 0 && !range.Allows(range.Suggested)))
+                throw new Exception("Invalid PostgreSQL range at " + available + " MiB available.");
+        }
         var document = new JsonObject
         {
             ["runtime"] = "wsl-containers", ["version"] = 2, ["stack"] = "test",
             ["observability"] = false, ["native_agent"] = true, ["insecure_local_development"] = false,
             ["settings"] = new JsonObject(),
-            ["wsl_containers"] = new JsonObject { ["memory_mb"] = DeploymentProfile.MinimumMonitoringMemory, ["cpu_count"] = 2, ["storage_path"] = directory },
+            ["wsl_containers"] = new JsonObject { ["memory_mb"] = 11264u, ["cpu_count"] = 2, ["storage_path"] = directory },
             ["ingress"] = new JsonObject { ["hostname"] = "console.test", ["mode"] = "generated",
                 ["revision"] = Guid.NewGuid().ToString("N"), ["version"] = 1 }
         };
@@ -32,6 +55,10 @@ internal static class SettingsAcceptance
                 parsed.GpuFor("docling-audio") != device)
                 throw new Exception("Upgrade changed the saved audio installation or device choice.");
         }
+        var invalid = document.DeepClone().AsObject();
+        invalid["wsl_containers"]!["postgres_memory_gib"] = 99;
+        try { DeploymentProfile.Parse(invalid.ToJsonString()); throw new Exception("Out-of-range saved budget accepted."); }
+        catch (InvalidDataException error) when (error.Message.Contains("PostgreSQL")) { }
         string original = document.ToJsonString();
         uint editedMemory = 0;
         Exception? uiFailure = null;
@@ -50,7 +77,7 @@ internal static class SettingsAcceptance
                 var controls = ((StackPanel)window.Fields.Children[0]).Children;
                 var inputs = controls.OfType<Label>().Select(label => label.Target).OfType<TextBox>().ToArray();
                 var choices = controls.OfType<ComboBox>().ToArray();
-                if (window.Heading.Text != "Change RokoRAG settings" || inputs[0].Text != DeploymentProfile.MinimumMonitoringMemory.ToString() ||
+                if (window.Heading.Text != "Change RokoRAG settings" || inputs[0].Text != "11264" ||
                     inputs[1].Text != "2" || window.Next.IsEnabled || !window.Description.Text.Contains(directory))
                     throw new Exception("The editor did not open with the saved resources.");
                 var memory = inputs[0];
@@ -77,7 +104,7 @@ internal static class SettingsAcceptance
                 editedMemory = uint.Parse(memory.Text);
                 if (editedMemory != DeploymentProfile.MinimumMonitoringMemory && !window.Next.IsEnabled)
                     throw new Exception("A valid replacement memory value did not enable Save.");
-                inputs[0].Text = DeploymentProfile.MinimumMonitoringMemory.ToString();
+                inputs[0].Text = "11264";
                 inputs[1].Text = "";
                 if (!window.Next.IsEnabled) throw new Exception("Selecting WSL default did not enable Save.");
                 if (Environment.ProcessorCount >= 3)
@@ -98,6 +125,32 @@ internal static class SettingsAcceptance
                 choices[0].SelectedItem = 4;
                 if (window.Next.IsEnabled) throw new Exception("Reverting pipeline count kept Save enabled.");
                 inputs[1].Text = "";
+                var database = inputs[2];
+                memory.Text = "12288";
+                database.Text = "4";
+                if (!window.Next.IsEnabled) throw new Exception("A valid explicit budget was rejected.");
+                memory.Text = "11264";
+                if (database.Text != "4" || window.Next.IsEnabled) throw new Exception("Invalid explicit budget was lost or accepted.");
+                database.Text = "2";
+                if (!window.Next.IsEnabled) throw new Exception("Correcting the budget did not enable Save.");
+                database.Text = "1";
+                if (window.Next.IsEnabled) throw new Exception("Evaluation budget was accepted when 2 GiB fit.");
+                controls.OfType<Button>().Single(button => Equals(button.Content, "Use recommended budget"))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (database.Text != "2" || !window.Next.IsEnabled) throw new Exception("Restoring the recommendation failed.");
+                window.Fields.Children.Clear();
+                var evaluation = document.DeepClone().AsObject();
+                evaluation["observability"] = true;
+                evaluation["wsl_containers"]!["memory_mb"] = sizing.ReserveMiB + 1024;
+                window.ShowSettingsEditor(new SetupRelease("test", "1.0", "test"), evaluation.ToJsonString(), host);
+                var evaluationFields = ((StackPanel)window.Fields.Children[0]).Children;
+                var evalInputs = evaluationFields.OfType<Label>().Select(label => label.Target).OfType<TextBox>().ToArray();
+                if (evalInputs[2].Text != "1" || !evaluationFields.OfType<TextBlock>().Any(t => t.Text.Contains("evaluation workloads only")))
+                    throw new Exception("The evaluation limit or warning is missing.");
+                evalInputs[0].Text = (sizing.ReserveMiB + 2048).ToString();
+                if (evalInputs[2].Text != "2") throw new Exception("Automatic sizing did not advance to the normal minimum.");
+                evalInputs[0].Text = (sizing.ReserveMiB + 1023).ToString();
+                if (window.Next.IsEnabled) throw new Exception("A profile without a feasible budget enabled Save.");
                 window.Close();
             }
             catch (Exception error) { uiFailure = error; }
@@ -121,7 +174,8 @@ internal static class SettingsAcceptance
         change.Prepare(original);
         change.Apply(document, null);
         var reopened = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(path));
-        if (reopened.Memory != editedMemory || reopened.Cpus != null || !reopened.InstallAudio || File.Exists(journal) || starts != 1)
+        if (reopened.Memory != editedMemory || reopened.Cpus != null || !reopened.InstallAudio || File.Exists(journal) || starts != 1 ||
+            reopened.PostgresGiB != null || (uint?)document["wsl_containers"]?["postgres_memory_gib"] != reopened.SelectedPostgresGiB)
             throw new Exception("Saved settings did not survive reopening.");
         try { change.Prepare(original); throw new Exception("Stale settings were accepted."); }
         catch (InvalidOperationException error) when (error.Message.Contains("Reload settings")) { }

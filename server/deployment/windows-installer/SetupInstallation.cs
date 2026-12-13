@@ -72,7 +72,7 @@ internal static class SetupInstallation
         }
         DeploymentUninstall.ClearInactiveState(target);
         resources.ApplySettings(template["settings"]!.AsObject());
-        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus);
+        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus, resources.PostgresGiB);
     }
 
     static string OpenStatePath() => Path.Combine(Path.GetDirectoryName(Root)!, "deployments", Name);
@@ -86,8 +86,12 @@ internal static class SetupInstallation
     }
 
     internal sealed record Resources(uint Memory, uint? Cpus, string DoclingGpu, string FastEmbedGpu,
-        int Pipelines = 4, int Parsing = 2, int Embedding = 2, bool InstallAudio = false)
+        int Pipelines = 4, int Parsing = 2, int Embedding = 2, bool InstallAudio = false, uint? PostgresGiB = null, bool Monitoring = true)
     {
+        internal PostgresMemory Budget => PostgresMemory.Size(Memory, Pipelines, Parsing, Embedding,
+            DoclingGpu.Length > 0, FastEmbedGpu.Length > 0, InstallAudio, Monitoring);
+        internal uint SelectedPostgresGiB => PostgresGiB ?? Budget.Suggested;
+
         internal static Resources FromProfile(DeploymentProfile profile)
         {
             var settings = profile.Document["settings"]!;
@@ -95,7 +99,9 @@ internal static class SetupInstallation
             int Count(string key, int fallback) => settings[key] is { } value ? int.Parse((string)value!) : fallback;
             return new(profile.Memory, profile.Cpus, profile.GpuFor("docling") ?? "", profile.GpuFor("fastembed") ?? "",
                 Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1),
-                (string?)settings["DOCLING_AUDIO_ENABLED"] == "true");
+                (string?)settings["DOCLING_AUDIO_ENABLED"] == "true", (bool?)profile.Document["wsl_containers"]?["postgres_memory_auto"] == true
+                    ? null : (uint?)profile.Document["wsl_containers"]?["postgres_memory_gib"],
+                (bool?)profile.Document["observability"] ?? true);
         }
 
         internal void ApplySettings(JsonObject settings)
@@ -108,9 +114,21 @@ internal static class SetupInstallation
             settings["EMBEDDING_CONCURRENCY"] = Embedding.ToString();
         }
 
-        internal void Apply(JsonObject document)
+        internal void Apply(JsonObject document, bool diskEstimate = false)
         {
             var wsl = document["wsl_containers"]!.AsObject();
+            if (diskEstimate)
+            {
+                // Image selection is needed before the operator can edit an undersized profile.
+                wsl.Remove("postgres_memory_auto");
+                wsl.Remove("postgres_memory_gib");
+            }
+            else
+            {
+                if (!Budget.Allows(SelectedPostgresGiB)) throw new InvalidDataException(Budget.Summary);
+                wsl["postgres_memory_auto"] = PostgresGiB == null;
+                wsl["postgres_memory_gib"] = SelectedPostgresGiB;
+            }
             wsl["memory_mb"] = Memory;
             if (Cpus.HasValue) wsl["cpu_count"] = Cpus.Value;
             else wsl.Remove("cpu_count");

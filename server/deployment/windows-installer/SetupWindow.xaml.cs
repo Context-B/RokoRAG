@@ -247,6 +247,12 @@ public partial class SetupWindow : Window
             var host = WindowsHost.Read();
             draftResources = new(host.DefaultMemoryMiB, host.DefaultCpus, "", "",
                 Parsing: host.DefaultConcurrency, Embedding: host.DefaultConcurrency);
+            // Prefer the ordinary database minimum before offering evaluation mode.
+            uint required = draftResources.Budget.ReserveMiB + 2048;
+            if (required > host.MaximumMemoryMiB)
+                draftResources = draftResources with { Parsing = 1, Embedding = 1 };
+            draftResources = draftResources with { Memory = Math.Min(host.MaximumMemoryMiB,
+                Math.Max(host.DefaultMemoryMiB, draftResources.Budget.ReserveMiB + 2048)) };
             return;
         }
         var saved = JsonNode.Parse(File.ReadAllText(SetupInstallation.ProfilePath))!;
@@ -266,6 +272,7 @@ public partial class SetupWindow : Window
     }
 
     string ResourceSummary() => $"{draftResources.Memory:N0} MiB WSL memory, " +
+        (draftResources.SelectedPostgresGiB == 0 ? "PostgreSQL budget requires review, " : $"{draftResources.SelectedPostgresGiB} GiB PostgreSQL, ") +
         $"{draftResources.Cpus?.ToString() ?? "default"} WSL processors, {draftResources.Pipelines} file pipelines, " +
         $"{draftResources.Parsing} concurrent parsing, {draftResources.Embedding} concurrent embedding.";
 
@@ -513,6 +520,13 @@ public partial class SetupWindow : Window
                     throw new InvalidOperationException("The required WSL version or container components are still missing.");
             }
             host = WindowsHost.Check();
+            if (!File.Exists(SetupInstallation.ProfilePath))
+            {
+                var smallest = PostgresMemory.Size(host.MaximumMemoryMiB, 4, 1, 1, false, false, false, true);
+                if (smallest.Suggested == 0)
+                    throw new InvalidOperationException($"This PC allows up to {host.MaximumMemoryMiB:N0} MiB for WSL. " +
+                        $"The smallest evaluation requires {smallest.ReserveMiB + 1024:N0} MiB for WSL. Allow at least 16 GiB of Windows RAM.");
+            }
             Feedback.Text = PcReadiness(host, draftResources);
             if (host.AvailableBytes < ((ulong)draftResources.Memory << 20))
             {
@@ -581,13 +595,14 @@ public partial class SetupWindow : Window
         SetupInstallation.Resources saved, bool editable, Expander? expander = null, Action<bool>? validityChanged = null,
         Action<string, string, bool, bool>? devicesChanged = null, Panel? audioPanel = null, WindowsHost? host = null)
     {
-        TextBox NumberField(string label, string value, int digits, Func<string, string?> validate, int? processorLimit = null)
+        TextBox NumberField(string label, string value, int digits, Func<string, string?> validate, int? processorLimit = null, Panel? fieldPanel = null)
         {
+            fieldPanel ??= panel;
             var box = ResourceNumberBox(value, digits);
             box.IsReadOnly = !editable;
             var editor = processorLimit is int limit ? ProcessorEditor(box, limit) : (FrameworkElement)box;
             editor.Margin = new Thickness(0, 0, 0, 9);
-            AddField(label, box, panel, editor);
+            AddField(label, box, fieldPanel, editor);
             box.AllowDrop = false;
             InputMethod.SetIsInputMethodEnabled(box, false);
             bool Fits(string input) => input.All(char.IsAsciiDigit) &&
@@ -601,7 +616,7 @@ public partial class SetupWindow : Window
                     e.CancelCommand();
             });
             var error = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap };
-            panel.Children.Add(error);
+            fieldPanel.Children.Add(error);
             void ShowError()
             {
                 var message = editable ? validate(box.Text) : null;
@@ -632,16 +647,6 @@ public partial class SetupWindow : Window
         var ram = NumberField(memoryLabel, saved.Memory.ToString(), memoryLimit.ToString().Length, MemoryError);
         var cpu = NumberField($"WSL _processors (1–{Environment.ProcessorCount}, blank for WSL default)",
             saved.Cpus?.ToString() ?? "", Environment.ProcessorCount.ToString().Length, ProcessorError, Environment.ProcessorCount);
-        bool IsValid() => !editable || (MemoryError(ram.Text) == null && ProcessorError(cpu.Text) == null);
-        void UpdateValidity(object sender, TextChangedEventArgs args)
-        {
-            bool valid = IsValid();
-            if (validityChanged != null) validityChanged(valid);
-            else Next.IsEnabled = valid;
-        }
-        ram.TextChanged += UpdateValidity;
-        cpu.TextChanged += UpdateValidity;
-        if (!IsValid() && expander != null) expander.IsExpanded = true;
         var adapters = NvidiaAdapters();
         ComboBox Processor(string label, string savedGpu)
         {
@@ -679,14 +684,59 @@ public partial class SetupWindow : Window
         var audio = new CheckBox { Content = "Install audio transcription", IsChecked = saved.InstallAudio,
             IsEnabled = editable, Margin = new Thickness(0, 4, 0, 8) };
         (audioPanel ?? panel).Children.Add(audio);
-        void DeviceChanged(object sender, RoutedEventArgs args) =>
+        var embedding = Count("Concurrent _embedding requests", 1, saved.Pipelines, saved.Embedding);
+        PostgresMemory Range()
+        {
+            uint.TryParse(ram.Text, out uint total);
+            return PostgresMemory.Size(total, (int?)pipelines.SelectedItem ?? saved.Pipelines,
+                (int?)parsing.SelectedItem ?? saved.Parsing, (int?)embedding.SelectedItem ?? saved.Embedding,
+                ((ComboBoxItem)docling.SelectedItem).Tag.ToString()!.Length > 0,
+                ((ComboBoxItem)embed.SelectedItem).Tag.ToString()!.Length > 0, audio.IsChecked == true, saved.Monitoring);
+        }
+        bool autoBudget = saved.PostgresGiB == null, refreshing = false;
+        var database = NumberField("_PostgreSQL memory budget (GiB)", saved.SelectedPostgresGiB.ToString(),
+            memoryLimit.ToString().Length, _ => null, fieldPanel: audioPanel);
+        var budgetHint = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        (audioPanel ?? panel).Children.Add(budgetHint);
+        var recommended = new Button { Content = "Use recommended budget", HorizontalAlignment = HorizontalAlignment.Left };
+        if (editable) (audioPanel ?? panel).Children.Add(recommended);
+        bool BudgetValid() => uint.TryParse(database.Text, out var value) && Range().Allows(value);
+        bool IsValid() => !editable || (MemoryError(ram.Text) == null && ProcessorError(cpu.Text) == null && BudgetValid());
+        void RefreshBudget()
+        {
+            if (refreshing) return;
+            refreshing = true;
+            try
+            {
+                var range = Range();
+                if (autoBudget) database.Text = range.Suggested == 0 ? "" : range.Suggested.ToString();
+                recommended.IsEnabled = !autoBudget && range.Suggested > 0;
+                budgetHint.Text = !autoBudget && range.Suggested > 0 && !BudgetValid()
+                    ? range.Summary + " Enter a whole number within the displayed range."
+                    : range.Summary;
+                AutomationProperties.SetHelpText(database, range.Summary);
+                budgetHint.Foreground = BudgetValid() && range.Maximum > 1 ? SystemColors.ControlTextBrush : Brushes.Firebrick;
+                if (validityChanged != null) validityChanged(IsValid());
+                else Next.IsEnabled = IsValid();
+            }
+            finally { refreshing = false; }
+        }
+        database.TextChanged += (_, _) => { if (!refreshing) { autoBudget = false; RefreshBudget(); } };
+        recommended.Click += (_, _) => { autoBudget = true; RefreshBudget(); };
+        ram.TextChanged += (_, _) => RefreshBudget();
+        cpu.TextChanged += (_, _) => RefreshBudget();
+        RefreshBudget();
+        if (!IsValid() && expander != null) expander.IsExpanded = true;
+        void DeviceChanged(object sender, RoutedEventArgs args)
+        {
+            RefreshBudget();
             devicesChanged?.Invoke((string)((ComboBoxItem)docling.SelectedItem).Tag,
                 (string)((ComboBoxItem)embed.SelectedItem).Tag, audio.IsChecked == true, IsValid());
+        }
         audio.Checked += DeviceChanged;
         audio.Unchecked += DeviceChanged;
         docling.SelectionChanged += DeviceChanged;
         embed.SelectionChanged += DeviceChanged;
-        var embedding = Count("Concurrent _embedding requests", 1, saved.Pipelines, saved.Embedding);
         var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(summary);
         static string Layout(string service, int total)
@@ -697,6 +747,7 @@ public partial class SetupWindow : Window
         }
         void RefreshSummary()
         {
+            RefreshBudget();
             if (parsing.SelectedItem is int p && embedding.SelectedItem is int e)
                 summary.Text = Layout("Docling", p) + "\n" + Layout("FastEmbed", e);
         }
@@ -716,7 +767,7 @@ public partial class SetupWindow : Window
         SetupInstallation.Resources Read()
         {
             if (!editable) return saved;
-            var invalid = MemoryError(ram.Text) != null ? ram : ProcessorError(cpu.Text) != null ? cpu : null;
+            var invalid = MemoryError(ram.Text) != null ? ram : ProcessorError(cpu.Text) != null ? cpu : !BudgetValid() ? database : null;
             if (invalid != null)
             {
                 if (expander != null) expander.IsExpanded = true;
@@ -728,7 +779,7 @@ public partial class SetupWindow : Window
             uint mb = uint.Parse(ram.Text);
             uint? processors = cpu.Text.Length == 0 ? null : uint.Parse(cpu.Text);
             return new(mb, processors, (string)((ComboBoxItem)docling.SelectedItem).Tag, (string)((ComboBoxItem)embed.SelectedItem).Tag,
-                (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem, audio.IsChecked == true);
+                (int)pipelines.SelectedItem, (int)parsing.SelectedItem, (int)embedding.SelectedItem, audio.IsChecked == true, autoBudget ? null : uint.Parse(database.Text), saved.Monitoring);
         }
         return (Read, IsValid);
     }
@@ -1475,7 +1526,7 @@ public partial class SetupWindow : Window
                     Description.Text = $"RokoRAG {versions.Previous.Version} is still the active release.\n\n{lastFailure}";
                     Feedback.Text = "";
                     AddButton("Save _diagnostics", SaveDiagnostics);
-                    SetSetupAction("_Retry update", () => UpdateInstallation(resume: false, reviewed: versions, resources: updateResources));
+                    SetSetupAction("_Review update again", () => ConfigureUpdate(versions));
                     return;
                 }
                 if (openReview) { _ = ConfigureUpdate(versions); return; }
@@ -1498,11 +1549,11 @@ public partial class SetupWindow : Window
         if (!string.IsNullOrEmpty(Feedback.Text)) AddButton("Save _diagnostics", SaveDiagnostics);
     }
 
-    Task ConfigureUpdate((SetupRelease Previous, SetupRelease Target) versions)
+    Task ConfigureUpdate((SetupRelease Previous, SetupRelease Target) versions, bool edit = false)
     {
         var saved = SetupInstallation.Resources.FromProfile(DeploymentProfile.Read(SetupInstallation.ProfilePath));
-        updateResources ??= saved with { Memory = Math.Max(saved.Memory, DeploymentProfile.MinimumMonitoringMemory) };
-        if (!reviewSettings) return ReviewUpdate(versions, updateResources);
+        updateResources ??= saved with { Memory = Math.Max(saved.Memory, DeploymentProfile.MinimumMonitoringMemory), Monitoring = true };
+        if (!edit && !reviewSettings && updateResources.Budget.Allows(updateResources.SelectedPostgresGiB)) return ReviewUpdate(versions, updateResources);
         PresentUpdatePage();
         Heading.Text = "Advanced settings";
         Description.Text = "Choose the resources to use after the update.";
@@ -1527,8 +1578,8 @@ public partial class SetupWindow : Window
         Description.Text = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
         Back.IsEnabled = true;
         Back.Visibility = Visibility.Visible;
-        if (reviewSettings) reviewBack = () => _ = ConfigureUpdate(versions);
-        SetSetupAction("_Install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
+        if (resources != null) reviewBack = () => _ = ConfigureUpdate(versions, edit: true);
+        SetSetupAction(resources == null ? "_Install update" : $"_Apply {resources.SelectedPostgresGiB} GiB database budget and install update", () => UpdateInstallation(resume: false, reviewed: versions, resources: resources));
         Next.IsEnabled = false;
         Feedback.Text = "";
         SetReviewStatus("Checking cached images and available disk space…", checking: true);
@@ -1602,7 +1653,7 @@ public partial class SetupWindow : Window
         if (resources != null)
         {
             var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
-            description += "\n\nThis update includes SigNoz monitoring.";
+            description += $"\n\nPostgreSQL memory budget: {resources.SelectedPostgresGiB} GiB. {resources.Budget.Summary}\nThis update includes SigNoz monitoring.";
             if (resources.Memory != profile.Memory)
                 description += $" WSL memory will change from {profile.Memory} to {resources.Memory} MiB.";
             description += $"\n\nConsole address: {SetupInstallation.ConsoleUri()}\nStorage: {profile.Storage}";

@@ -59,10 +59,10 @@ $profileType = $deploy.GetType('RokoRAG.Deploy.DeploymentProfile')
 $resourcesType = $assembly.GetType('RokoRAG.Setup.SetupInstallation+Resources')
 foreach ($savedCpu in @($null, [uint32]3)) {
     $doc = [System.Text.Json.Nodes.JsonNode]::Parse('{"wsl_containers":{},"settings":{"PARSING_CONCURRENCY":"3","EMBEDDING_CONCURRENCY":"1"}}')
-    $profile = $profileType.GetConstructors()[0].Invoke(@('rokorag', $env:TEMP, [uint32]12288, $savedCpu, $doc))
+    $profile = $profileType.GetConstructors()[0].Invoke(@('rokorag', $env:TEMP, [uint32]20480, $savedCpu, $doc))
     $resources = $resourcesType.GetMethod('FromProfile', $static).Invoke($null, @($profile))
-    $resourcesType.GetMethod('Apply', $instance).Invoke($resources, [object[]](,$doc))
-    if ($doc['wsl_containers']['memory_mb'].GetValue[uint32]() -ne 12288 -or
+    $resourcesType.GetMethod('Apply', $instance).Invoke($resources, [object[]]@($doc, $false))
+    if ($doc['wsl_containers']['memory_mb'].GetValue[uint32]() -ne 20480 -or
         $doc['wsl_containers']['cpu_count']?.ToString() -ne ${savedCpu}?.ToString() -or
         $doc['settings']['PARSING_CONCURRENCY'].ToString() -ne '3') { throw 'Saved resource choices changed.' }
 }

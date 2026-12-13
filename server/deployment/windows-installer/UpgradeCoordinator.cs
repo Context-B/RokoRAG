@@ -202,6 +202,8 @@ internal static partial class UpgradeCoordinator
         {
             if (offline) SetupInstallation.CheckSessionName();
             var profile = DeploymentProfile.Parse(originalProfile);
+            if (resources == null && profile.Document["wsl_containers"]?["postgres_memory_gib"] == null)
+                throw new InvalidOperationException("Review and confirm the PostgreSQL memory budget before updating.");
             resources?.Apply(profile.Document);
             DeploymentProfile.EnableUpdateServices(profile.Document);
             // Apply exactly the migrated settings that passed target-release preflight.
