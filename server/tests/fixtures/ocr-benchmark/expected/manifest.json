@@ -1,0 +1,472 @@
+{
+  "version": 1,
+  "page_numbering": "1-based",
+  "files": {
+    "invoice.png": {
+      "sha256": "13dca642494cb16574b4728f586d7f89472e465d063026080c2eb296fe860fe0",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "MARSH LANTERN SUPPLY\nInvoice\nBill to: Aldermere Survey Works\nInvoice MLS-6408\nIssued 14 October 2026\nPayment due 13 November 2026\nDescription\nQty\nAmount\nStainless sample trays\n4\n$184.00\nTransit case\n1\n$62.50\nTotal due\n$246.50\nAccounts receivable\nPage 1",
+          "fields": {
+            "invoice": "MLS-6408",
+            "total": "$246.50",
+            "due": "13 November 2026"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "What is the total due on invoice MLS-6408?",
+        "answer": "$246.50",
+        "page": 1
+      }
+    },
+    "invoice-scan.pdf": {
+      "sha256": "18627f6df8f5409dd58073074b3c982f3b536c58561a6b78e681e3021c8127f2",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "MARSH LANTERN SUPPLY\nInvoice\nBill to: Aldermere Survey Works\nInvoice MLS-6408\nIssued 14 October 2026\nPayment due 13 November 2026\nDescription\nQty\nAmount\nStainless sample trays\n4\n$184.00\nTransit case\n1\n$62.50\nTotal due\n$246.50\nAccounts receivable\nPage 1",
+          "fields": {
+            "invoice": "MLS-6408",
+            "total": "$246.50",
+            "due": "13 November 2026"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "What is the total due on invoice MLS-6408?",
+        "answer": "$246.50",
+        "page": 1
+      }
+    },
+    "dispatch-memo.pdf": {
+      "sha256": "8cefdfa648da704406f6981e26548079dbcb04d10c1c41184ac1d28807207a2d",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "native",
+          "expected_text": "CINDER REED OFFICE\nDispatch memo\nInternal circulation   /   4 September 2026\nTo: Overnight receiving team\nSubject: Updated dispatch window\nRelease the copper manifest at 06:45 on weekdays.\nUse the east loading door for all sealed transfers.\nDispatch reference: CRD-6813\nReceiving operations\nPage 1",
+          "fields": {
+            "reference": "CRD-6813",
+            "time": "06:45"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "When should receiving release the copper manifest?",
+        "answer": "06:45",
+        "page": 1
+      }
+    },
+    "inventory-variance.pdf": {
+      "sha256": "7a1006bc5e9def139b0f9eaa80a834f4e2d6b4ef24b6bb354ce95c59dd675b8f",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "native",
+          "expected_text": "LARCHMERE COOPERATIVE\nInventory variance\nCycle count completed  /  8 September 2026\nBay\nBook count\nActual count\nVariance\nFinch\n118\n115\n-3\nWren\n72\n79\n+7\nPipit\n46\n46\n0\nThe Wren bay surplus came from an unrecorded transfer.\nCount reference: LMC-7291\nWarehouse control\nPage 1",
+          "fields": {
+            "reference": "LMC-7291",
+            "wren_variance": "+7"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "Which bay had a surplus of seven units?",
+        "answer": "Wren",
+        "page": 1
+      }
+    },
+    "skewed-letter.pdf": {
+      "sha256": "5116dfa14b90cad7126876d931425d90c1aa68cf1d23ac6c02c6c96c4a3a0981",
+      "page_count": 2,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "BRIAR WEIR LETTERS\nInspection request\nField correspondence  /  October 2026\nDear survey coordinator,\nPlease inspect the spillway at Briar Weir before winter.\nThe access gate will open on 19 October 2026.\nQuote reference BWL-4107 in your reply.\nField correspondence register\nPage 1",
+          "fields": {
+            "reference": "BWL-4107"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "BRIAR WEIR LETTERS\nAccess confirmation\nField correspondence  /  October 2026\nDear field crew,\nUse the south footbridge to reach the gauge.\nThe caretaker will issue brass key 38 at the gatehouse.\nReply reference: BWL-4182.\nField correspondence register\nPage 2",
+          "fields": {
+            "reference": "BWL-4182"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "Which key will the caretaker issue at Briar Weir?",
+        "answer": "brass key 38",
+        "page": 2
+      }
+    },
+    "water-level-survey.pdf": {
+      "sha256": "b287ad463947bf5419fd57814735a9bbd27fc10498f41da476e168c63656eb3d",
+      "page_count": 20,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Alder  /  01 October 2026\nStation: Alder\nInspection reference: HBR-7301\nGauge reading: 115 mm\nCalibration seal: HB-813\nField notes\nThe Alder team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 1",
+          "fields": {
+            "station": "Alder",
+            "reference": "HBR-7301",
+            "gauge": "115 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Birch  /  02 October 2026\nStation: Birch\nInspection reference: HBR-7302\nGauge reading: 118 mm\nCalibration seal: HB-814\nField notes\nThe Birch team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 2",
+          "fields": {
+            "station": "Birch",
+            "reference": "HBR-7302",
+            "gauge": "118 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Clover  /  03 October 2026\nStation: Clover\nInspection reference: HBR-7303\nGauge reading: 121 mm\nCalibration seal: HB-815\nField notes\nThe Clover team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 3",
+          "fields": {
+            "station": "Clover",
+            "reference": "HBR-7303",
+            "gauge": "121 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Dock  /  04 October 2026\nStation: Dock\nInspection reference: HBR-7304\nGauge reading: 124 mm\nCalibration seal: HB-816\nField notes\nThe Dock team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 4",
+          "fields": {
+            "station": "Dock",
+            "reference": "HBR-7304",
+            "gauge": "124 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Elm  /  05 October 2026\nStation: Elm\nInspection reference: HBR-7305\nGauge reading: 127 mm\nCalibration seal: HB-817\nField notes\nThe Elm team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 5",
+          "fields": {
+            "station": "Elm",
+            "reference": "HBR-7305",
+            "gauge": "127 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Fern  /  06 October 2026\nStation: Fern\nInspection reference: HBR-7306\nGauge reading: 130 mm\nCalibration seal: HB-818\nField notes\nThe Fern team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 6",
+          "fields": {
+            "station": "Fern",
+            "reference": "HBR-7306",
+            "gauge": "130 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Gorse  /  07 October 2026\nStation: Gorse\nInspection reference: HBR-7307\nGauge reading: 133 mm\nCalibration seal: HB-819\nField notes\nThe Gorse team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 7",
+          "fields": {
+            "station": "Gorse",
+            "reference": "HBR-7307",
+            "gauge": "133 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Hazel  /  08 October 2026\nStation: Hazel\nInspection reference: HBR-7308\nGauge reading: 136 mm\nCalibration seal: HB-820\nField notes\nThe Hazel team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 8",
+          "fields": {
+            "station": "Hazel",
+            "reference": "HBR-7308",
+            "gauge": "136 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Iris  /  09 October 2026\nStation: Iris\nInspection reference: HBR-7309\nGauge reading: 139 mm\nCalibration seal: HB-821\nField notes\nThe Iris team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 9",
+          "fields": {
+            "station": "Iris",
+            "reference": "HBR-7309",
+            "gauge": "139 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Juniper  /  10 October 2026\nStation: Juniper\nInspection reference: HBR-7310\nGauge reading: 142 mm\nCalibration seal: HB-822\nField notes\nThe Juniper team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 10",
+          "fields": {
+            "station": "Juniper",
+            "reference": "HBR-7310",
+            "gauge": "142 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Kelp  /  11 October 2026\nStation: Kelp\nInspection reference: HBR-7311\nGauge reading: 145 mm\nCalibration seal: HB-823\nField notes\nThe Kelp team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 11",
+          "fields": {
+            "station": "Kelp",
+            "reference": "HBR-7311",
+            "gauge": "145 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Larch  /  12 October 2026\nStation: Larch\nInspection reference: HBR-7312\nGauge reading: 148 mm\nCalibration seal: HB-824\nField notes\nThe Larch team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 12",
+          "fields": {
+            "station": "Larch",
+            "reference": "HBR-7312",
+            "gauge": "148 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Moss  /  13 October 2026\nStation: Moss\nInspection reference: HBR-7313\nGauge reading: 151 mm\nCalibration seal: HB-825\nField notes\nThe Moss team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 13",
+          "fields": {
+            "station": "Moss",
+            "reference": "HBR-7313",
+            "gauge": "151 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Nettle  /  14 October 2026\nStation: Nettle\nInspection reference: HBR-7314\nGauge reading: 154 mm\nCalibration seal: HB-826\nField notes\nThe Nettle team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 14",
+          "fields": {
+            "station": "Nettle",
+            "reference": "HBR-7314",
+            "gauge": "154 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Olive  /  15 October 2026\nStation: Olive\nInspection reference: HBR-7315\nGauge reading: 157 mm\nCalibration seal: HB-827\nField notes\nThe Olive team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 15",
+          "fields": {
+            "station": "Olive",
+            "reference": "HBR-7315",
+            "gauge": "157 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Pine  /  16 October 2026\nStation: Pine\nInspection reference: HBR-7316\nGauge reading: 160 mm\nCalibration seal: HB-828\nField notes\nThe Pine team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 16",
+          "fields": {
+            "station": "Pine",
+            "reference": "HBR-7316",
+            "gauge": "160 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Quince  /  17 October 2026\nStation: Quince\nInspection reference: HBR-7317\nGauge reading: 163 mm\nCalibration seal: HB-829\nField notes\nThe Quince team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 17",
+          "fields": {
+            "station": "Quince",
+            "reference": "HBR-7317",
+            "gauge": "163 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Reed  /  18 October 2026\nStation: Reed\nInspection reference: HBR-7318\nGauge reading: 166 mm\nCalibration seal: HB-830\nField notes\nThe Reed team recorded the level before clearing the intake.\nThe retaining bolts were dry and secure.\nHollow Brook field survey\nPage 18",
+          "fields": {
+            "station": "Reed",
+            "reference": "HBR-7318",
+            "gauge": "166 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Sedge  /  19 October 2026\nStation: Sedge\nInspection reference: HBR-7319\nGauge reading: 169 mm\nCalibration seal: HB-831\nField notes\nThe Sedge team recorded the level before clearing the intake.\nA thin layer of silt covered the lower marker.\nHollow Brook field survey\nPage 19",
+          "fields": {
+            "station": "Sedge",
+            "reference": "HBR-7319",
+            "gauge": "169 mm"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "HOLLOW BROOK SURVEY\nWater level inspection\nMonitoring station Thistle  /  20 October 2026\nStation: Thistle\nInspection reference: HBR-7320\nGauge reading: 172 mm\nCalibration seal: HB-832\nField notes\nThe Thistle team recorded the level before clearing the intake.\nThe staff gauge was visible from the footpath.\nHollow Brook field survey\nPage 20",
+          "fields": {
+            "station": "Thistle",
+            "reference": "HBR-7320",
+            "gauge": "172 mm"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "What gauge reading and inspection reference did the Thistle team record?",
+        "answer": "172 mm, HBR-7320",
+        "page": 20
+      }
+    },
+    "transit-register.pdf": {
+      "sha256": "91f2dd7f83f781b5f07e8aa61f0a08b65982d1bce1f769da2993f1dc4e15e353",
+      "page_count": 10,
+      "pages": [
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nIntake record\nHandoff register  /  01 November 2026\nOperation: Intake\nRegister entry: AVT-5901\nSealed cases handled: 4\nThe intake supervisor signed the transfer ledger.\nTransit register\nPage 1",
+          "fields": {
+            "reference": "AVT-5901"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nStorage record\nHandoff register  /  02 November 2026\nOperation: Storage\nRegister entry: AVT-5902\nSealed cases handled: 5\nThe storage supervisor signed the transfer ledger.\nTransit register\nPage 2",
+          "fields": {
+            "reference": "AVT-5902"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nMarking record\nHandoff register  /  03 November 2026\nOperation: Marking\nRegister entry: AVT-5903\nSealed cases handled: 6\nThe marking supervisor signed the transfer ledger.\nTransit register\nPage 3",
+          "fields": {
+            "reference": "AVT-5903"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nPacking record\nHandoff register  /  04 November 2026\nOperation: Packing\nRegister entry: AVT-5904\nSealed cases handled: 7\nThe packing supervisor signed the transfer ledger.\nTransit register\nPage 4",
+          "fields": {
+            "reference": "AVT-5904"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nWeighing record\nHandoff register  /  05 November 2026\nOperation: Weighing\nRegister entry: AVT-5905\nSealed cases handled: 8\nThe weighing supervisor signed the transfer ledger.\nTransit register\nPage 5",
+          "fields": {
+            "reference": "AVT-5905"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nLoading record\nHandoff register  /  06 November 2026\nOperation: Loading\nRegister entry: AVT-5906\nSealed cases handled: 9\nThe loading supervisor signed the transfer ledger.\nTransit register\nPage 6",
+          "fields": {
+            "reference": "AVT-5906"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nDispatch record\nHandoff register  /  07 November 2026\nOperation: Dispatch\nRegister entry: AVT-5907\nSealed cases handled: 10\nThe dispatch supervisor signed the transfer ledger.\nTransit register\nPage 7",
+          "fields": {
+            "reference": "AVT-5907"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nDelivery record\nHandoff register  /  08 November 2026\nOperation: Delivery\nRegister entry: AVT-5908\nSealed cases handled: 11\nThe delivery supervisor signed the transfer ledger.\nTransit register\nPage 8",
+          "fields": {
+            "reference": "AVT-5908"
+          }
+        },
+        {
+          "type": "native",
+          "expected_text": "ASTER VALE TRANSIT\nClosure record\nHandoff register  /  09 November 2026\nOperation: Closure\nRegister entry: AVT-5909\nSealed cases handled: 12\nThe closure supervisor signed the transfer ledger.\nTransit register\nPage 9",
+          "fields": {
+            "reference": "AVT-5909"
+          }
+        },
+        {
+          "type": "scan",
+          "expected_text": "ASTER VALE TRANSIT\nSigned appendix\nTransfer receipt  /  10 November 2026\nAppendix reference: AVX-7814\nReleased to: Rowan Mere\nSeal colour: violet\nThe receiving officer accepted all twelve sealed cases.\nScanned receiving copy\nPage 10",
+          "fields": {
+            "reference": "AVX-7814",
+            "recipient": "Rowan Mere",
+            "seal": "violet"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "Which reference appears on the signed Aster Vale appendix?",
+        "answer": "AVX-7814",
+        "page": 10
+      }
+    },
+    "angled-receipt.jpg": {
+      "sha256": "a7b977e3046dc8fd582e8137d3495f8fcab125dbe97feea9d92f8d80fd2de699",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "COPPER MARSH STORES\nCounter receipt\nReceipt CMS-5087  /  11 October 2026\nField notebook       $12.75\nSteel ruler                $8.00\nCash received         $25.00\nChange returned       $4.25",
+          "fields": {
+            "change": "$4.25"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "How much change did Copper Marsh Stores return?",
+        "answer": "$4.25",
+        "page": 1
+      }
+    },
+    "archive-letter.tiff": {
+      "sha256": "4f68f5d2cc5bc72428bfe56f213f570f94697d535609bfc1e8582a3ce4f9c29d",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "FINCH HOLLOW ARCHIVE\nLoan approval\nCollection services  /  18 November 2026\nDear archive registrar,\nThe atlas may be borrowed for fourteen days.\nReturn the volume in its linen sleeve.\nLoan reference: FHA-6205",
+          "fields": {
+            "reference": "FHA-6205"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "How should the borrowed atlas be returned?",
+        "answer": "in its linen sleeve",
+        "page": 1
+      }
+    },
+    "faded-return.png": {
+      "sha256": "99ee44e9c77ad059e9004bca6222f8472e8849ab5d9f3f13d10e425b725a1917",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "SORREL GATE DEPOT\nEquipment return\nReceiving form   /   17 November 2026\nTag\nSGD-3904\nEquipment\nSurvey tripod\nCondition\nLatch worn\nReturn bay\nNorth bench",
+          "fields": {
+            "tag": "SGD-3904",
+            "condition": "Latch worn"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "What condition was recorded for the Sorrel Gate tripod?",
+        "answer": "Latch worn",
+        "page": 1
+      }
+    },
+    "workshop-columns.jpg": {
+      "sha256": "0797b335f2b2a7245e202a19759b26899a6f8a99b9559babc9b9ab69a2ab7937",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "scan",
+          "expected_text": "WILLOW SPINDLE PRESS\nWorkshop bulletin\nIssue WSP-8172  /  5 November 2026\nMorning session\nFit the bronze collar.\nCheck the left bearing.\nRecord results on card M27.\nEvening session\nOil the spindle housing.\nTest the blue pulley.\nRecord results on card E54.",
+          "fields": {
+            "evening_card": "E54"
+          }
+        }
+      ],
+      "retrieval": {
+        "question": "Which card records the evening workshop results?",
+        "answer": "E54",
+        "page": 1
+      }
+    },
+    "blank.png": {
+      "sha256": "cd24c8e0f2f6879e5d483133e154e7488368dc4f78a694464a66c8954e86cf95",
+      "page_count": 1,
+      "pages": [
+        {
+          "type": "blank",
+          "expected_text": "",
+          "fields": {}
+        }
+      ],
+      "retrieval": {
+        "question": "Does this blank control yield any searchable text?",
+        "answer": "No text expected",
+        "page": 1
+      }
+    }
+  }
+}
