@@ -183,9 +183,10 @@ try
         finally { commands.Wsl("system", "session", "terminate"); }
         return;
     }
-    if (args is ["--setup-pages"])
+    if (args is ["--setup-pages"] or ["--setup-pages", _])
     {
-        SetupPageAcceptance.Run(directory.FullName, new IOException("Fixture service did not become ready."));
+        SetupPageAcceptance.Run(directory.FullName, new IOException("Fixture service did not become ready."),
+            args.Length == 2 ? JsonNode.Parse(File.ReadAllText(args[1]))!.AsObject() : null);
         return;
     }
     if (args is ["--uninstall"])

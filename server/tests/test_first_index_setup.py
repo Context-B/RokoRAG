@@ -53,10 +53,18 @@ def test_download_page_navigation(status, total):
 
 
 @pytest.mark.parametrize('cloud', [False, True])
-def test_model_branch_prepares_a_reviewable_selection(cloud):
+def test_model_branch_prepares_a_reviewable_selection(cloud, monkeypatch):
     """GIVEN a new installation WHEN an embedding route is chosen THEN only its model steps run before Docling."""
     choices = {}
+    budget = 0 if cloud else 512
+    warning = f"Your embedding budget is {budget} MiB. We recommend 2,048 MiB or more for local embedding in production."
+    monkeypatch.setenv("ROKORAG_EMBEDDING_MEMORY_WARNING", warning)
+    request = Mock()
+    with patch.object(wizard, 'read_state', return_value=('embedding', 1, choices)), patch.object(wizard, '_context', return_value={}):
+        html = wizard.page(request).body.decode()
+    assert warning in html
     route = 'cloud_bifrost' if cloud else 'local_fastembed'
+    assert "disabled" not in re.search(fr'<input[^>]*value="{route}"[^>]*>', html).group()
     req = SimpleNamespace(state=SimpleNamespace(audit_context=None))
     with patch.object(wizard, 'ModelSourceStore') as store, patch.object(wizard, '_models') as models, \
          patch.object(wizard.FastEmbedModelService, 'from_environment') as local, \

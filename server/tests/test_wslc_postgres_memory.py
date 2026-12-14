@@ -18,12 +18,22 @@ from tests.test_swarm_deploy import configuration
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.skipif(os.environ.get("RUN_POSTGRES_IMAGE_TEST") != "1", reason="Requires local Percona image and Docker")
-@pytest.mark.parametrize("budget", [1, 2, 8])
-def test_wslc_postgres_memory(tmp_path, budget):
-    """GIVEN a saved GiB budget WHEN PostgreSQL restarts or is replaced THEN limits, data and indexes survive."""
+def test_legacy_postgres_limit(tmp_path):
+    """GIVEN a legacy 2 GiB profile WHEN planned directly THEN its PostgreSQL limit is exactly 2,048 MiB."""
     config = configuration()
-    config.update(observability=False, wsl_containers={"postgres_memory_gib": budget})
+    config.update(observability=False, wsl_containers={"postgres_memory_gib": 2})
+    stack, _ = resolve(config, None, tmp_path)
+    postgres = stack["services"]["postgres"]
+    assert postgres["deploy"]["resources"]["limits"]["memory"] == "2048m"
+    assert postgres["environment"]["ROKORAG_POSTGRES_MEMORY_MIB"] == "2048"
+
+
+@pytest.mark.skipif(os.environ.get("RUN_POSTGRES_IMAGE_TEST") != "1", reason="Requires local Percona image and Docker")
+@pytest.mark.parametrize("budget", [884, 1024, 2048, 2815, 8192])
+def test_wslc_postgres_memory(tmp_path, budget):
+    """GIVEN a saved MiB budget WHEN PostgreSQL restarts or is replaced THEN limits, data and indexes survive."""
+    config = configuration()
+    config.update(observability=False, wsl_containers={"postgres_memory_mib": budget})
     stack, _ = resolve(config, None, tmp_path)
     service = stack["services"]["postgres"]
     image = service["image"]
@@ -46,7 +56,7 @@ def test_wslc_postgres_memory(tmp_path, budget):
                 "-v", f"{data}:/var/lib/postgresql", "-v", f"{keys}:/run/rokorag-keys",
                 "-e", "POSTGRES_DB=fixture", "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=fixture",
                 "-e", "PGDATA=/var/lib/postgresql/18/docker", "-e", "POSTGRES_INITDB_ARGS=--encoding=UTF8",
-                "-e", "ROKORAG_POSTGRES_MEMORY_GIB=" + service["environment"]["ROKORAG_POSTGRES_MEMORY_GIB"]]
+                "-e", "ROKORAG_POSTGRES_MEMORY_MIB=" + service["environment"]["ROKORAG_POSTGRES_MEMORY_MIB"]]
         docker(*args, "--entrypoint", "/bin/bash", image, "/postgres-start.sh", *service["command"])
         # The Docker daemon can be remote. Copy the release text with its packaged Linux line endings.
         for file, target in [("postgres-start.sh", "/postgres-start.sh"),
@@ -68,14 +78,14 @@ def test_wslc_postgres_memory(tmp_path, budget):
             time.sleep(1)
         else:
             pytest.fail(docker("logs", name))
-        assert int(docker("inspect", "-f", "{{.HostConfig.Memory}}", name)) == budget << 30
-        assert int(docker("exec", name, "cat", "/sys/fs/cgroup/memory.max")) == budget << 30
+        assert int(docker("inspect", "-f", "{{.HostConfig.Memory}}", name)) == budget << 20
+        assert int(docker("exec", name, "cat", "/sys/fs/cgroup/memory.max")) == budget << 20
         sizes = query("SELECT " + ",".join(f"pg_size_bytes(current_setting('{key}'))/1048576"
                       for key in ("shared_buffers", "effective_cache_size", "maintenance_work_mem", "work_mem")))
         connections, workers = map(int, query("SELECT current_setting('max_connections'), "
                                                "current_setting('max_parallel_workers')").split("|"))
-        assert list(map(int, sizes.split("|"))) == [budget * 256, budget * 768, budget * 64,
-                                                    max(4, budget * 768 // (6 * (connections + workers)))]
+        assert list(map(int, sizes.split("|"))) == [budget // 4, 3 * budget // 4, budget // 16,
+                                                    max(4, (budget - budget // 4) // (6 * (connections + workers)))]
     try:
         docker("volume", "create", keys)
         docker("volume", "create", data)

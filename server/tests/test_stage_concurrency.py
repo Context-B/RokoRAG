@@ -40,7 +40,7 @@ class ConfigurationTests(unittest.TestCase):
         for total in range(1, 65):
             replicas, workers = replica_layout(total)
             self.assertEqual(replicas * workers, total)
-            self.assertTrue(1 <= workers <= 4)
+            self.assertEqual(workers, max(n for n in range(1, 5) if total % n == 0))
         self.assertEqual(replica_layout(10), (5, 2))
 
     def test_pipeline_limits_and_reduced_defaults(self):

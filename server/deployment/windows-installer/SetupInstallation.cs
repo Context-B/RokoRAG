@@ -72,7 +72,7 @@ internal static class SetupInstallation
         }
         DeploymentUninstall.ClearInactiveState(target);
         resources.ApplySettings(template["settings"]!.AsObject());
-        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus, resources.PostgresGiB);
+        DeploymentProfile.Create(ProfilePath, template, Source, Name, address, port, storage, resources.Memory, resources.Cpus, resources.PostgresMiB, embeddingMiB: resources.EmbeddingMiB);
     }
 
     static string OpenStatePath() => Path.Combine(Path.GetDirectoryName(Root)!, "deployments", Name);
@@ -86,11 +86,11 @@ internal static class SetupInstallation
     }
 
     internal sealed record Resources(uint Memory, uint? Cpus, string DoclingGpu, string FastEmbedGpu,
-        int Pipelines = 4, int Parsing = 2, int Embedding = 2, bool InstallAudio = false, uint? PostgresGiB = null, bool Monitoring = true)
+        int Pipelines = 4, int Parsing = 2, int Embedding = 2, bool InstallAudio = false, uint? PostgresMiB = null, bool Monitoring = true, uint EmbeddingMiB = PostgresMemory.DefaultEmbeddingMiB)
     {
         internal PostgresMemory Budget => PostgresMemory.Size(Memory, Pipelines, Parsing, Embedding,
-            DoclingGpu.Length > 0, FastEmbedGpu.Length > 0, InstallAudio, Monitoring);
-        internal uint SelectedPostgresGiB => PostgresGiB ?? Budget.Suggested;
+            DoclingGpu.Length > 0, FastEmbedGpu.Length > 0, InstallAudio, Monitoring, embeddingBudget: EmbeddingMiB);
+        internal uint SelectedPostgresMiB => PostgresMiB ?? Budget.Suggested;
 
         internal static Resources FromProfile(DeploymentProfile profile)
         {
@@ -100,8 +100,8 @@ internal static class SetupInstallation
             return new(profile.Memory, profile.Cpus, profile.GpuFor("docling") ?? "", profile.GpuFor("fastembed") ?? "",
                 Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1),
                 (string?)settings["DOCLING_AUDIO_ENABLED"] == "true", (bool?)profile.Document["wsl_containers"]?["postgres_memory_auto"] == true
-                    ? null : (uint?)profile.Document["wsl_containers"]?["postgres_memory_gib"],
-                (bool?)profile.Document["observability"] ?? true);
+                    ? null : (uint?)profile.Document["wsl_containers"]?["postgres_memory_mib"],
+                (bool?)profile.Document["observability"] ?? true, DeploymentProfile.DatabaseMemory(profile.Document).EmbeddingBudget);
         }
 
         internal void ApplySettings(JsonObject settings)
@@ -121,13 +121,18 @@ internal static class SetupInstallation
             {
                 // Image selection is needed before the operator can edit an undersized profile.
                 wsl.Remove("postgres_memory_auto");
-                wsl.Remove("postgres_memory_gib");
+                wsl.Remove("postgres_memory_mib");
+                wsl.Remove("postgres_memory_sizing_version");
             }
             else
             {
-                if (!Budget.Allows(SelectedPostgresGiB)) throw new InvalidDataException(Budget.Summary);
-                wsl["postgres_memory_auto"] = PostgresGiB == null;
-                wsl["postgres_memory_gib"] = SelectedPostgresGiB;
+                if (EmbeddingMiB > Memory) throw new InvalidDataException("Embedding budget exceeds WSL memory.");
+                if (!Budget.Allows(SelectedPostgresMiB))
+                    throw new InvalidDataException($"Enter a PostgreSQL budget from {PostgresMemory.ContainerMinimumMiB} through {Memory} MiB.");
+                wsl["embedding_memory_mib"] = EmbeddingMiB;
+                wsl["postgres_memory_auto"] = PostgresMiB == null;
+                wsl["postgres_memory_sizing_version"] = PostgresMemory.SizingVersion;
+                wsl["postgres_memory_mib"] = SelectedPostgresMiB;
             }
             wsl["memory_mb"] = Memory;
             if (Cpus.HasValue) wsl["cpu_count"] = Cpus.Value;

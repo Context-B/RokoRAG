@@ -13,12 +13,12 @@ using RokoRAG.Setup;
 // invoking a clipboard or file dialog on the developer's desktop.
 internal static class SetupPageAcceptance
 {
-    internal static void Run(string directory, Exception readinessFailure)
+    internal static void Run(string directory, Exception readinessFailure, JsonObject? plan = null)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckPages(directory, readinessFailure); }
+            try { CheckPages(directory, readinessFailure, plan); }
             catch (Exception error) { failure = error; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -105,7 +105,7 @@ internal static class SetupPageAcceptance
         window.Close();
     }
 
-    static void CheckPages(string directory, Exception readinessFailure)
+    static void CheckPages(string directory, Exception readinessFailure, JsonObject? plan)
     {
         var host = new WindowsHost(2, 8UL << 30, (ulong)(5.3 * (1L << 30)));
         var fresh = new SetupInstallation.Resources(4096, 2, "", "");
@@ -278,15 +278,33 @@ internal static class SetupPageAcceptance
         }
         catch (InvalidDataException error) { CheckFailure("Staging and verifying the release", error); }
         CheckFailure("Waiting for deployment readiness", readinessFailure);
+        void CheckInstallUpdateLabel()
+        {
+            if (!Equals(window.Next.Content, "_Install update"))
+                throw new Exception($"Unexpected update review button label: {window.Next.Content}");
+        }
         foreach (string outcome in new[] { "ready", "space", "failure" })
         {
             using var releaseCheck = new ManualResetEventSlim();
-            var review = window.ReviewUpdate((new("previous", "1", "previous"), new("target", "2", "target")), null, () =>
+            var resources = new SetupInstallation.Resources(12288, 2, "", "", PostgresMiB: 2364, EmbeddingMiB: 512);
+            var review = window.ReviewUpdate((new("previous", "1", "previous"), new("target", "2", "target")), resources, () =>
             {
                 if (!releaseCheck.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Review did not render.");
+                if (plan != null)
+                {
+                    var stack = plan.DeepClone().AsObject();
+                    var postgres = stack["services"]!["postgres"]!.AsObject();
+                    if (outcome == "failure") postgres["shm_szie"] = "211m";
+                    Runtime.Validate(stack);
+                    if (!Runtime.ContainerMemoryArguments(postgres).SequenceEqual(new[] { "--memory", "2364m", "--shm-size", "211m" }))
+                        throw new Exception("The container launcher lost the reviewed PostgreSQL limits.");
+                    postgres.Remove("shm_size");
+                    Runtime.Validate(stack);
+                }
                 if (outcome == "failure") throw new IOException("Image cache unavailable.");
                 return ("Review details", [new UpgradeCoordinator.DriveBudget(@"C:\", outcome == "ready" ? UpgradeCoordinator.DriveBudget.Buffer + 1 : 0, 1, 0, 0, 0, 0)]);
             });
+            CheckInstallUpdateLabel();
             var minimum = new Size(window.MinWidth - 16, window.MinHeight - 40);
             layout.Measure(minimum);
             layout.Arrange(new Rect(minimum));
@@ -303,11 +321,15 @@ internal static class SetupPageAcceptance
             review.GetAwaiter().OnCompleted(() => frame.Continue = false);
             Dispatcher.PushFrame(frame);
             review.GetAwaiter().GetResult();
+            CheckInstallUpdateLabel();
             CheckUninstall();
+            if (outcome == "ready" && !window.Fields.Children.OfType<TextBlock>().Any(block =>
+                block.Text.StartsWith("⚠") && System.Windows.Automation.AutomationProperties.GetName(block).StartsWith("Warning:")))
+                throw new Exception($"Review lost the accessible embedding budget advisory. {window.ReviewStatusText.Text}");
             if (window.ReviewProgress.IsIndeterminate || window.Next.IsEnabled != (outcome == "ready") ||
                 window.ReviewStatus.Visibility != (outcome == "ready" ? Visibility.Collapsed : Visibility.Visible) ||
                 (outcome == "space" && !window.ReviewStatusText.Text.Contains("Free another")) ||
-                (outcome == "failure" && !window.ReviewStatusText.Text.Contains("Image cache unavailable")))
+                (outcome == "failure" && !window.ReviewStatusText.Text.Contains(plan == null ? "Image cache unavailable" : "unsupported service setting shm_szie")))
                 throw new Exception($"Unexpected update review result for {outcome}.");
             if (outcome == "space")
             {
@@ -344,6 +366,7 @@ internal static class SetupPageAcceptance
         if (window.Uninstall.Visibility != Visibility.Collapsed)
             throw new Exception("A superseded check exposed Uninstall during the current review.");
         FinishCheck(current, currentGate);
+        CheckInstallUpdateLabel();
         CheckUninstall();
         window.Close();
     }

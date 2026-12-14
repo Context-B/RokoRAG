@@ -86,14 +86,20 @@ def resolve(config, release, state, *, paired=False, local_addresses=()):
             console['volumes'].append(dict(type='bind', source=str(help_dir.resolve()),
                                            target='/app/console/static/wslc-help', read_only=True))
             console['environment']['ROKORAG_WSLC_HELP'] = '1'
-    budget = config.get('wsl_containers', {}).get('postgres_memory_gib')
+    wsl = config.get('wsl_containers', {})
+    budget = wsl.get('postgres_memory_mib')
+    # Direct planning can read a saved profile before Setup has written its migration.
+    if 'postgres_memory_gib' in wsl:
+        if budget is not None:
+            raise ValueError('Conflicting PostgreSQL memory budgets in deployment profile.')
+        budget = wsl['postgres_memory_gib'] * 1024
     if budget is not None:
-        # Startup reads this same GiB value to size PostgreSQL inside its container limit.
+        # Startup reads this same MiB value to size PostgreSQL inside its container limit.
         postgres = stack['services']['postgres']
-        postgres.setdefault('deploy', {}).setdefault('resources', {}).setdefault('limits', {})['memory'] = f'{budget}g'
-        postgres['environment']['ROKORAG_POSTGRES_MEMORY_GIB'] = str(budget)
+        postgres.setdefault('deploy', {}).setdefault('resources', {}).setdefault('limits', {})['memory'] = f'{budget}m'
+        postgres['environment']['ROKORAG_POSTGRES_MEMORY_MIB'] = str(budget)
         # Parallel index workers share maintenance_work_mem and need space for their control data.
-        postgres['shm_size'] = f'{min(budget * 64, 8192) + 64}m'
+        postgres['shm_size'] = f'{min(budget // 16, 8192) + 64}m'
     if config['observability']:
         from scripts.deployment.windows_monitoring import configure_monitoring
         configure_monitoring(stack, assets, release, config['stack'])

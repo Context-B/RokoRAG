@@ -18,7 +18,10 @@
         "storage_path": {"type": "string", "minLength": 1},
         "memory_mb": {"type": "integer", "minimum": 1},
         "postgres_memory_auto": {"type": "boolean"},
-        "postgres_memory_gib": {"type": "integer", "minimum": 1},
+        "postgres_memory_sizing_version": {"const": 2, "description": "Service reserve policy used when the operator approved this budget. Older profiles omit this field."},
+        "embedding_memory_mib": {"type": "integer", "minimum": 0},
+        "postgres_memory_mib": {"type": "integer", "minimum": 6},
+        "postgres_memory_gib": {"type": "integer", "minimum": 1, "deprecated": true},
         "cpu_count": {"type": "integer", "minimum": 1}
       }
     },

@@ -71,11 +71,15 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         var wsl = profile["wsl_containers"]!;
         if ((bool)profile["observability"]! && ((uint?)wsl["memory_mb"] ?? 8192) < MinimumMonitoringMemory)
             throw new InvalidDataException("Allocate at least 6144 MiB to WSL for the installation with SigNoz.");
-        if (wsl["postgres_memory_gib"] is {} configured)
+        if (wsl["postgres_memory_mib"] is {} configured)
         {
+            // Profiles approved before replica-based sizing retain their original
+            // limits on normal start. Resource review always uses current sizing.
             var budget = DatabaseMemory(profile);
-            if (!budget.Allows((uint)configured)) throw new InvalidDataException(budget.Summary);
+            if (!budget.Allows((uint)configured)) throw new InvalidDataException($"Enter a PostgreSQL budget from {PostgresMemory.ContainerMinimumMiB} MiB through the WSL allocation.");
         }
+        if (wsl["embedding_memory_mib"] is {} embedding && (uint)embedding > ((uint?)wsl["memory_mb"] ?? 8192))
+            throw new InvalidDataException("Enter an embedding budget within the WSL allocation.");
         string storage = (string)wsl["storage_path"]!;
         if (!Path.IsPathFullyQualified(storage) || storage.StartsWith(@"\\", StringComparison.Ordinal))
             throw new InvalidDataException("Choose an absolute Windows storage directory on a local drive.");
@@ -89,7 +93,9 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         return PostgresMemory.Size((uint?)profile["wsl_containers"]?["memory_mb"] ?? 8192,
             Count("PIPELINE_QUEUE_COUNT", 4), Count("PARSING_CONCURRENCY", 1), Count("EMBEDDING_CONCURRENCY", 1),
             !string.IsNullOrEmpty((string?)settings["DOCLING_GPU_UUID"]), !string.IsNullOrEmpty((string?)settings["FASTEMBED_GPU_UUID"]),
-            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true", (bool?)profile["observability"] == true);
+            (string?)settings["DOCLING_AUDIO_ENABLED"] == "true", (bool?)profile["observability"] == true,
+            legacyEmbedding: profile["wsl_containers"]?["postgres_memory_sizing_version"] == null && profile["wsl_containers"]?["postgres_memory_mib"] != null,
+            embeddingBudget: (uint?)profile["wsl_containers"]?["embedding_memory_mib"]);
     }
 
     // The guide only creates a profile. The release planner and executor also accept
@@ -124,19 +130,24 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         // CLI-created Windows installations also enable monitoring. Size for the
         // template's actual concurrency, which can differ from the wizard presets.
         profile["observability"] = true;
+        uint embedding = uint.Parse(Ask("Embedding memory budget in MiB (0 for hosted-only planning)", PostgresMemory.DefaultEmbeddingMiB.ToString()));
+        profile["wsl_containers"] = new JsonObject { ["embedding_memory_mib"] = embedding };
         var memory = uint.Parse(Ask("Session memory in MiB", (DatabaseMemory(profile).ReserveMiB + 2048).ToString()));
-        profile["wsl_containers"] = new JsonObject { ["memory_mb"] = memory };
+        profile["wsl_containers"] = new JsonObject { ["memory_mb"] = memory, ["embedding_memory_mib"] = embedding };
         var range = DatabaseMemory(profile);
         Console.WriteLine(range.Summary);
-        if (range.Suggested == 0) throw new InvalidDataException(range.Summary);
-        string choice = Ask("PostgreSQL memory budget in GiB (auto for recommended)", "auto");
+        Console.WriteLine(range.EmbeddingGuidance);
+        string choice = Ask("PostgreSQL memory budget in MiB (auto for recommended)", "auto");
+        uint? postgres = choice == "auto" ? null : uint.Parse(choice);
+        string advice = range.Advice(postgres ?? range.Suggested).Trim();
+        if (advice.Length > 0) Console.WriteLine(advice);
         Create(destination, profile, source, name, host, port, storage, memory, null,
-            choice == "auto" ? null : uint.Parse(choice));
+            postgres, embeddingMiB: embedding);
         Console.WriteLine($"Saved Windows deployment profile to {destination}.");
     }
 
     internal static void Create(string destination, JsonObject profile, string source, string name,
-        string host, int port, string storage, uint memory, uint? cpus, uint? postgresGiB = null, bool diskEstimate = false)
+        string host, int port, string storage, uint memory, uint? cpus, uint? postgresMiB = null, bool diskEstimate = false, uint embeddingMiB = PostgresMemory.DefaultEmbeddingMiB)
     {
         if ((int?)profile["version"] != 1)
             throw new InvalidDataException("Choose the deployment JSON produced by Linux setup as the starting profile.");
@@ -170,8 +181,10 @@ internal sealed record DeploymentProfile(string Name, string Storage, uint Memor
         profile = JsonNode.Parse(normalized)!.AsObject();
         if (!diskEstimate)
         {
-            profile["wsl_containers"]!["postgres_memory_auto"] = postgresGiB == null;
-            profile["wsl_containers"]!["postgres_memory_gib"] = postgresGiB ?? DatabaseMemory(profile).Suggested;
+            profile["wsl_containers"]!["embedding_memory_mib"] = embeddingMiB;
+            profile["wsl_containers"]!["postgres_memory_auto"] = postgresMiB == null;
+            profile["wsl_containers"]!["postgres_memory_sizing_version"] = PostgresMemory.SizingVersion;
+            profile["wsl_containers"]!["postgres_memory_mib"] = postgresMiB ?? DatabaseMemory(profile).Suggested;
         }
         Validate(profile);
         using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);

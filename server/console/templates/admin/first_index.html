@@ -55,6 +55,7 @@
     {% if step == 'schedule' %}hx-trigger="submit, sync-schedule-changed from:body"{% endif %} class="space-y-4">
     <input type="hidden" name="revision" value="{{ revision }}">
     {% if step == 'embedding' %}
+    {% include 'admin/partials/embedding_memory.html' %}
     <label class="block"><input type="radio" name="route" value="local_fastembed" required {% if choices.route != 'cloud_bifrost' %}checked{% endif %}> On this machine</label>
     <label class="block"><input type="radio" name="route" value="cloud_bifrost" {% if choices.route == 'cloud_bifrost' %}checked{% endif %}> With a cloud provider</label>
     <p>Cloud embedding sends document passages to your selected provider.</p>

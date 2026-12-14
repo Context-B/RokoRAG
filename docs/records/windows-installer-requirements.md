@@ -47,7 +47,7 @@ the comparison point.
 For fresh installs, assign half the guest processors rounded down, with a
 minimum of two. Start from 8 GiB of WSL memory, or 16 GiB on hosts with at
 least 48 GiB. Raise the allocation to fit the selected service reserve and
-a 2 GiB PostgreSQL budget within the Windows host limit. Start with four file
+a 2,048 MiB PostgreSQL budget within the Windows host limit. Start with four file
 pipelines, one parse and one embedding request. Raise both concurrency defaults
 to two when WSL receives at least four processors and the larger profile fits. Advanced displays
 the chosen values. Review, retries and upgrades preserve saved selections.

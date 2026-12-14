@@ -1,0 +1,5 @@
+{% if embedding_memory_warning %}
+  <p class="my-2 text-sm text-blue-800"><span aria-hidden="true">⚠</span> <span class="sr-only">Warning:</span> {{ embedding_memory_warning }}</p>
+{% elif embedding_memory_guidance %}
+  <p class="my-2 text-sm text-slate-600">{{ embedding_memory_guidance }}</p>
+{% endif %}

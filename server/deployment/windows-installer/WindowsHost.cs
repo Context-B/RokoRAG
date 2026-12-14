@@ -51,21 +51,22 @@ internal sealed class WindowsHost
     }
 
     internal uint DefaultCpus => (uint)Math.Max(2, Processors / 2);
-    internal uint DefaultMemoryMiB => MemoryBytes >= (48UL << 30) ? 16384 :
-        (uint)Math.Min(8192UL, MemoryBytes >> 21);
+    ulong TotalMiB => MemoryBytes >> 20;
+    internal uint DefaultMemoryMiB => TotalMiB >= 49152 ? 16384 :
+        (uint)Math.Min(8192UL, TotalMiB / 2);
     internal int DefaultConcurrency => DefaultCpus >= 4 && DefaultMemoryMiB >= 8192 ? 2 : 1;
     internal uint MaximumMemoryMiB
     {
         get
         {
-            ulong total = MemoryBytes >> 30;
-            ulong reserve = total switch { <= 32 => 8, <= 64 => 12, <= 128 => 16, <= 256 => 24, _ => 32 };
+            ulong total = TotalMiB;
+            ulong reserve = total switch { <= 32768 => 8192, <= 65536 => 12288, <= 131072 => 16384, <= 262144 => 24576, _ => 32768 };
             ulong remaining = total > reserve ? total - reserve : 0;
             // Retain the tiered Windows reserve and 2.5% virtualization overhead;
             // smaller evaluation guests can assign half their RAM to WSL.
             // Advanced settings allow 12 GiB starting at 16 GiB of host RAM.
-            uint minimumCeiling = total >= 16 ? 12 * 1024u : DefaultMemoryMiB;
-            return Math.Max(minimumCeiling, (uint)Math.Min(uint.MaxValue, (remaining - (remaining + 39) / 40) * 1024));
+            uint minimumCeiling = total >= 16384 ? 12288u : DefaultMemoryMiB;
+            return Math.Max(minimumCeiling, (uint)Math.Min(uint.MaxValue, remaining * 39 / 40));
         }
     }
 

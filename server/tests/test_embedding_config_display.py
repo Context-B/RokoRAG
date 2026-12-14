@@ -1,3 +1,9 @@
+"""Exercise the Console's pipeline embedding form with isolated provider selections.
+
+render_config builds the form through its normal response handler. These tests
+inspect rendered HTML without contacting providers or writing database state.
+"""
+import re
 from unittest.mock import Mock, patch
 
 import pytest
@@ -8,6 +14,7 @@ from console.services.bifrost_model_service import BifrostModel
 
 
 def render_config(models, saved_selection=None, job=None, *, via_page=False, **edits):
+    """Return the form context and HTML for provider models, optional saved choices and rebuild state."""
     profiles = Mock()
     profiles.get_cloud_selection.return_value = saved_selection
     profiles.get_local_selection.return_value = None
@@ -29,6 +36,18 @@ def render_config(models, saved_selection=None, job=None, *, via_page=False, **e
             embedding_config_response(Mock(), **edits)
     context = response.call_args.kwargs['context']
     return context, templates.env.get_template('admin/partials/embedding_config.html').render(**context)
+
+
+@pytest.mark.parametrize('budget,kind', [(512, "WARNING"), (2048, "GUIDANCE"), (3072, "GUIDANCE")])
+def test_embedding_budget_keeps_provider_choices(monkeypatch, budget, kind):
+    """GIVEN Setup sizing advice WHEN Pipeline opens THEN only low budgets show a warning and both routes remain available."""
+    message = f"Your embedding budget is {budget:,} MiB. We recommend 2,048 MiB or more for local embedding in production."
+    monkeypatch.setenv(f"ROKORAG_EMBEDDING_MEMORY_{kind}", message)
+    _, html = render_config([])
+    assert message in html
+    assert ('<span aria-hidden="true">⚠</span>' in html) == (kind == "WARNING")
+    for route in ("local_fastembed", "cloud_bifrost"):
+        assert "disabled" not in re.search(fr'<option value="{route}"[^>]*>', html).group()
 
 
 @pytest.mark.parametrize('reported_dimensions', [None, 1536, 384])

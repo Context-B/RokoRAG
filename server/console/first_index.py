@@ -5,6 +5,7 @@ answers. It uses the existing provider, Native storage and indexing services;
 submissions may download models, save configuration, or queue one indexing job.
 """
 import asyncio
+import os
 from uuid import UUID, uuid4
 
 import psycopg
@@ -108,7 +109,9 @@ def _render(request, error, mode, draft):
         except (ValueError, RuntimeError, OSError) as exc:
             error = error or str(exc)
     return templates.TemplateResponse(request=request, name='admin/first_index.html',
-        context=dict(step=step, revision=revision, choices=choices, title=TITLES[step], can_edit=can_edit,
+        context=dict(step=step, embedding_memory_warning=os.getenv("ROKORAG_EMBEDDING_MEMORY_WARNING"),
+                     embedding_memory_guidance=os.getenv("ROKORAG_EMBEDDING_MEMORY_GUIDANCE"),
+                     revision=revision, choices=choices, title=TITLES[step], can_edit=can_edit,
                      default_model=DEFAULT_MODEL, error=error, mode=mode, draft=draft, **context), headers={'Cache-Control': 'no-store'})
 
 

@@ -26,6 +26,26 @@ from scripts.deployment.windows_plan import enroll, gateway_endpoint, resolve
 from scripts.deployment.windows_monitoring import configure_monitoring
 
 
+@pytest.mark.skipif(os.name != 'nt', reason='The Setup review dialog requires Windows')
+def test_upgrade_review_accepts_postgres_shared_memory(tmp_path):
+    """GIVEN a 2364 MiB budget WHEN Setup reviews the rendered plan THEN Apply succeeds and the launcher receives 211m of shm."""
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / 'deployment/swarm/development.json').read_text())
+    config.update(insecure_local_development=False, observability=False, images={}, secrets={},
+                  _backup_staging_ready=False, wsl_containers={'postgres_memory_mib': 2364},
+                  ingress=dict(version=1, mode='generated', hostname='eval.example.test', revision='a' * 32))
+    config['settings'].update(DOCLING_GPU_UUID='', FASTEMBED_GPU_UUID='', MCP_ENABLED='true',
+                              MCP_CLAUDE_ENABLED='true', MCP_OPENAI_ENABLED='false',
+                              MCP_IDENTITY_MODE='native_single_user', TRAEFIK_DASHBOARD_ENABLED='false')
+    with installation_base(tmp_path):
+        stack, _ = resolve(config, None, tmp_path)
+        configure(config, stack)
+    plan = tmp_path / 'plan.json'
+    plan.write_text(json.dumps(stack), encoding='utf-8')
+    subprocess.run(['dotnet', 'run', '--project', str(root / 'tests/windows-readiness'),
+                    '--', '--setup-pages', str(plan)], check=True, timeout=180)
+
+
 def test_windows_cloudflare_certificate(tmp_path):
     """GIVEN a fresh WSLC ACME profile WHEN prepared THEN TLS, renewal state and scoped DNS access are ready."""
     from shared.ingress import validate

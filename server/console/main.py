@@ -486,6 +486,8 @@ def embedding_config_response(
         request=request,
         name="admin/partials/embedding_config.html",
         context={
+            "embedding_memory_warning": os.getenv("ROKORAG_EMBEDDING_MEMORY_WARNING"),
+            "embedding_memory_guidance": os.getenv("ROKORAG_EMBEDDING_MEMORY_GUIDANCE"),
             "models": models,
             "automatic_chunking": automatic_chunking,
             "model_token_limits": model_token_limits,

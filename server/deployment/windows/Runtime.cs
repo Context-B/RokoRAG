@@ -58,6 +58,21 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
         }
     }
 
+    internal static IEnumerable<string> ContainerMemoryArguments(JsonNode spec)
+    {
+        if (spec["deploy"]?["resources"]?["limits"]?["memory"] is JsonNode memory)
+        {
+            yield return "--memory";
+            yield return (string)memory!;
+        }
+        // PostgreSQL parallel index workers share this tmpfs within the container limit.
+        if (spec["shm_size"] is JsonNode shmSize)
+        {
+            yield return "--shm-size";
+            yield return (string)shmSize!;
+        }
+    }
+
     public static void Validate(JsonObject stack)
     {
         foreach (var (name, node) in stack["services"]!.AsObject())
@@ -67,7 +82,8 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             var spec = node!.AsObject();
             foreach (var field in spec.Select(x => x.Key))
                 if (field is not ("image" or "command" or "entrypoint" or "environment" or "user" or "hostname" or "labels"
-                    or "deploy" or "volumes" or "configs" or "secrets" or "networks" or "ports" or "healthcheck"))
+                    or "deploy" or "volumes" or "configs" or "secrets" or "networks" or "ports" or "healthcheck")
+                    && (name != "postgres" || field != "shm_size"))
                     throw new InvalidDataException($"{name}: unsupported service setting {field}.");
             var deploy = spec["deploy"]!.AsObject();
             foreach (var field in deploy.Select(x => x.Key))
@@ -314,7 +330,13 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
                 ? mappings.ContainsKey("native-access")
                 : spec["networks"]!.AsArray().Any(n => (string?)n == "native-access");
             if (!attached) continue;
-            int replicas = (int?)spec["deploy"]?["replicas"] ?? 1;
+            if (service == "console")
+        {
+            var budget = DeploymentProfile.DatabaseMemory(profile.Document);
+            var key = budget.EmbeddingWarning.Length > 0 ? "ROKORAG_EMBEDDING_MEMORY_WARNING" : "ROKORAG_EMBEDDING_MEMORY_GUIDANCE";
+            spec["environment"]![key] = budget.EmbeddingGuidance;
+        }
+        int replicas = (int?)spec["deploy"]?["replicas"] ?? 1;
             for (int i = 1; i <= replicas; i++) allowed.Add(ReplicaName(service, i));
         }
         var network = commands.Inspect("network", Network("native-access"))
@@ -558,12 +580,7 @@ internal sealed class Runtime(DeploymentProfile profile, Session session, Comman
             args.AddRange(["-e", $"{key}={value}"]);
         foreach (var field in new[] { ("user", "--user"), ("hostname", "--hostname") })
             if (spec[field.Item1] != null) args.AddRange([field.Item2, (string)spec[field.Item1]!]);
-        if (spec["deploy"]?["resources"]?["limits"]?["memory"] is JsonNode memory)
-            args.AddRange(["--memory", (string)memory!]);
-        // Parallel index builds use dynamic shared memory. This is a tmpfs ceiling;
-        // resident pages are charged against the same PostgreSQL container budget.
-        if (spec["shm_size"] is JsonNode shmSize)
-            args.AddRange(["--shm-size", (string)shmSize!]);
+        args.AddRange(ContainerMemoryArguments(spec));
         foreach (var port in spec["ports"]?.AsArray() ?? [])
         {
             // Model replicas are addressed by service DNS; only the first gets a debug port.

@@ -27,6 +27,15 @@ internal static class WindowsProfileMigrations
                 ingress["port"] = 443;
             if (profile["wsl_containers"] is JsonObject wsl && !wsl.ContainsKey("memory_mb"))
                 wsl["memory_mb"] = 8192u;
+            // Preserve the saved allocation on ordinary startup. Setup recalculates
+            // automatic budgets only when resources are reviewed and applied.
+            if (profile["wsl_containers"] is JsonObject limits && limits.Remove("postgres_memory_gib", out var legacy))
+            {
+                if (limits.ContainsKey("postgres_memory_mib") || legacy is not JsonValue value ||
+                    !value.TryGetValue<uint>(out var gib) || gib == 0 || gib > uint.MaxValue / 1024)
+                    throw new InvalidDataException("Invalid or conflicting PostgreSQL memory budgets in deployment profile.");
+                limits["postgres_memory_mib"] = gib * 1024;
+            }
         }
         while (version < target)
         {
