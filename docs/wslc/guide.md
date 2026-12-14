@@ -16,6 +16,8 @@ Review the Windows identity used for document access, the Console address and th
 
 On the storage page, **Embedding memory budget (MiB)** is a planning allowance shared across all local embedding replicas. New installs default to 2,048 MiB. Use zero for hosted-only planning. We recommend 2,048 MiB or more for local embedding in production. Evaluation workloads can use less. Larger models and concurrent requests may need more memory. Setup and the Console show a warning below 2,048 MiB and allow either provider. **PostgreSQL memory budget (MiB)** sets the database limit. We recommend 2,048 MiB or more for PostgreSQL in production. Evaluation workloads can use less. Setup shows the estimated remainder and accepts a smaller budget or one above the estimate within the WSL allocation. Choose **Use recommended budget** to resume automatic sizing.
 
+Under **Docling device**, choose a compatible NVIDIA GPU to accelerate document parsing. Parsing speed can be up to 20 times faster for documents with images.
+
 To change the budget later, open **RokoRAG Setup → Change settings** and save the new value. Saving restarts the deployment. During upgrade review, **Back** opens the resource choices.
 
 ## Sign in and manage access {#sign-in}

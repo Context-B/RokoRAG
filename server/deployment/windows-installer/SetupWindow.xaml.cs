@@ -675,6 +675,9 @@ public partial class SetupWindow : Window
         }
         var pipelines = Count("File _pipelines", 4, 64, saved.Pipelines);
         var docling = Processor("_Docling device", saved.DoclingGpu);
+        const string gpuNote = "Parsing speed can be up to 20 times faster for documents with images.";
+        AutomationProperties.SetHelpText(docling, gpuNote);
+        panel.Children.Add(new TextBlock { Text = gpuNote, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
         var parsing = Count("Concurrent parsing _conversions", 1, saved.Pipelines, saved.Parsing);
         var embed = Processor("_FastEmbed device", saved.FastEmbedGpu);
         var audio = new CheckBox { Content = "Install audio transcription", IsChecked = saved.InstallAudio,

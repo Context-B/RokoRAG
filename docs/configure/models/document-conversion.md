@@ -9,6 +9,9 @@ where they are stored, and what optional features download.
 
 Document conversion uses pinned upstream Docling Serve CPU or GPU images directly.
 Setup selects the variant from the Docling device choice, independently of FastEmbed.
+With a compatible NVIDIA GPU selected, Docling can accelerate document parsing.
+Parsing speed can be up to 20 times faster for documents with images.
+
 RokoRAG's admission wrapper, logging helper and model-path configuration are
 versioned Swarm configs. Upstream baseline models remain in the image; picture
 classification and chart extraction are disabled in RokoRAG requests. Old

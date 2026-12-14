@@ -11,6 +11,7 @@ deployment/.env.native-agent
 /dist/
 /tmp/
 /build/dist/
+/build/ocr-trial-*/
 /build/build.local.json
 /build/build.ci.json
 /build/registry/certs/

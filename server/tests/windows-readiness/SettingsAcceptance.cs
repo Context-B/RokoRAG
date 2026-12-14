@@ -224,6 +224,11 @@ internal static class SettingsAcceptance
             var audio = controls.OfType<CheckBox>().Single();
             void Check(SetupInstallation.Resources expected, bool changed)
             {
+                if (controls[controls.IndexOf(choices[1]) + 1] is not TextBlock
+                    { Text: "Parsing speed can be up to 20 times faster for documents with images.",
+                      Visibility: Visibility.Visible, TextWrapping: TextWrapping.Wrap } note ||
+                    System.Windows.Automation.AutomationProperties.GetHelpText(choices[1]) != note.Text)
+                    throw new Exception("The Docling device selector must show its GPU guidance for either device choice.");
                 var range = expected.Budget;
                 bool feasible = range.Suggested > 0;
                 string text = expected.PostgresMiB?.ToString() ?? (feasible ? range.Suggested.ToString() : "");
