@@ -51,6 +51,7 @@ public partial class SetupWindow : Window
     SetupInstallation.Opening CurrentOpening => new(openingRoute, openedWithProfile, openedWithResume);
     string? imagePreflightDetails;
     object? updateReview;
+    UpgradeCoordinator.UpdateReview? reviewedUpdate;
     UpgradeCoordinator.DriveBudget[]? updateSpace;
     SetupInstallation.Resources? updateResources;
     Action? reviewBack;
@@ -1597,6 +1598,7 @@ public partial class SetupWindow : Window
         // Each visit has its own estimate so a late result can't enable an
         // action on a different visit after Back or Cancel.
         var review = updateReview = new object();
+        reviewedUpdate = null;
         updateSpace = null;
         Heading.Text = "Review update";
         Description.Text = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
@@ -1614,8 +1616,14 @@ public partial class SetupWindow : Window
         Back.Focus();
         try
         {
-            var (description, drives) = await Task.Run(() => inspect != null ? inspect() : InspectUpdate(versions, resources));
+            var (description, drives, plan) = await Task.Run(() =>
+            {
+                if (inspect == null) return InspectUpdate(versions, resources);
+                var fixture = inspect();
+                return (fixture.Description, fixture.Drives, (UpgradeCoordinator.UpdateReview?)null);
+            });
             if (updateReview != review) return;
+            reviewedUpdate = plan;
             Description.Text = description;
             if (resources != null)
             {
@@ -1684,7 +1692,7 @@ public partial class SetupWindow : Window
             UIElementAutomationPeer.CreatePeerForElement(ReviewStatusText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    static (string, UpgradeCoordinator.DriveBudget[]) InspectUpdate((SetupRelease Previous, SetupRelease Target) versions,
+    static (string, UpgradeCoordinator.DriveBudget[], UpgradeCoordinator.UpdateReview?) InspectUpdate((SetupRelease Previous, SetupRelease Target) versions,
         SetupInstallation.Resources? resources)
     {
         string description = $"Update from {versions.Previous.Version} to {versions.Target.Version}.";
@@ -1712,7 +1720,8 @@ public partial class SetupWindow : Window
                 $"\nInstall audio transcription: {(resources.InstallAudio ? "Yes" : "No")}";
             static string Device(string gpu) => gpu.Length == 0 ? "CPU" : gpu;
         }
-        return (description, UpgradeCoordinator.ReviewSpace(resources));
+        var review = UpgradeCoordinator.ReviewSpace(resources);
+        return (description + "\n\n" + review.Summary, review.Drives, review);
     }
 
     internal void ShowSettingsEditor(SetupRelease release, string reviewedProfile, WindowsHost? host = null)
@@ -2212,7 +2221,7 @@ public partial class SetupWindow : Window
                     resources, drives => Dispatcher.Invoke(() => { updateSpace = drives; }),
                     runs => Dispatcher.InvokeAsync(() => Decide("Stop indexing before upgrading?",
                         $"Active indexing runs:\n{runs}\n\nStopped runs stay stopped after the upgrade. You can resume them from Indexing.",
-                        "_Stop indexing and upgrade", cancelLabel: "_Go back")).Task.Unwrap().GetAwaiter().GetResult()));
+                        "_Stop indexing and upgrade", cancelLabel: "_Go back")).Task.Unwrap().GetAwaiter().GetResult(), resume ? null : reviewedUpdate));
             }
             finally { timer.Stop(); }
             finishedTarget = target;

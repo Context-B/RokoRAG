@@ -147,7 +147,12 @@ and FastEmbed on the review page. Leave a GPU field blank to use CPU, or enter
 a GPU UUID shown by `nvidia-smi -L`. If Setup lists running
 Setup or Control windows, choose **Close windows and continue**. The running
 deployment stays available during the incoming release checks. After Windows prepares
-the packages, review recovery space and downtime. Choose **Back** to
+the packages, Review lists added, changed and removed services, changed migration
+files, and whether the Native package changes. It estimates recovery space for
+the whole installation. A single local inventory identifies installed images
+that are still available. Setup checks changed or missing images before stopping
+the deployment. It measures the recovery volumes together and checks their
+size again after writers stop. Choose **Back** to
 return to the version summary or **Install update** to begin. If Setup finds
 active indexing runs, choose **Go back** to keep them running, or **Stop
 indexing and upgrade** to cancel the listed runs. Setup releases unfinished

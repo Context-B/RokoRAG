@@ -118,20 +118,78 @@ internal static partial class UpgradeCoordinator
     static void CheckSpace(string state, string storage, long staging, long candidate) =>
         Require(Budget(state, storage, staging, 0, 0, candidate));
 
-    internal static DriveBudget[] ReviewSpace(SetupInstallation.Resources? resources)
+    internal sealed record UpdateReview(SetupRelease Previous, SetupRelease Target, string OriginalProfile,
+        string CandidateProfile, string? LedgerHash, Guid Controller, Dictionary<string, string> TargetReferences,
+        HashSet<string> InstalledImages, long RecoveryBytes, string Summary, DriveBudget[] Drives)
     {
-        using var operation = MaintenanceStop.UpdateLock();
-        return EstimateUpdate(resources);
+        internal void RequireCurrent(SetupRelease previous, SetupRelease target, string original, string candidate,
+            string? ledgerHash, Guid controller)
+        {
+            if (Previous != previous || Target != target || OriginalProfile != original || CandidateProfile != candidate ||
+                LedgerHash != ledgerHash || Controller != controller)
+                throw new InvalidOperationException("The release, settings, database record or Native pairing changed. Review the update again.");
+        }
     }
 
-    static DriveBudget[] EstimateUpdate(SetupInstallation.Resources? resources)
+    static Guid PairedController(string state)
     {
+        var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(state, "identity", "identity.json")));
+        if (identity?["pending"] != null || !Guid.TryParse((string?)identity?["controller_id"], out var controller))
+            throw new InvalidDataException("Verify the installed Native pairing before updating.");
+        return controller;
+    }
+
+    internal static string DescribeChanges(JsonObject previous, JsonObject target, JsonObject oldManifest, JsonObject newManifest)
+    {
+        var oldServices = previous["services"]!.AsObject();
+        var newServices = target["services"]!.AsObject();
+        var details = new List<string>();
+        void Describe(string label, IEnumerable<string> names)
+        {
+            var items = names.Order(StringComparer.Ordinal).ToArray();
+            if (items.Length > 0) details.Add(label + ": " + string.Join(", ", items));
+        }
+        Describe("Added services", newServices.Where(p => !oldServices.ContainsKey(p.Key)).Select(p => p.Key));
+        Describe("Changed services", newServices.Where(p => oldServices.ContainsKey(p.Key) &&
+            !JsonNode.DeepEquals(p.Value, oldServices[p.Key])).Select(p => p.Key));
+        Describe("Removed services", oldServices.Where(p => !newServices.ContainsKey(p.Key)).Select(p => p.Key));
+        if (details.Count == 0) details.Add("Service definitions are unchanged.");
+        var before = oldManifest["files"]!.AsObject();
+        var after = newManifest["files"]!.AsObject();
+        var changedFiles = before.Select(p => p.Key).Union(after.Select(p => p.Key))
+            .Where(key => !JsonNode.DeepEquals(before[key], after[key])).ToArray();
+        Describe("Changed migration files", changedFiles.Where(key => key.StartsWith("deployment/sql/migrations/", StringComparison.Ordinal)
+            && key.EndsWith(".sql", StringComparison.Ordinal)).Select(key => key["deployment/sql/migrations/".Length..]));
+        bool nativeChanged = !JsonNode.DeepEquals(oldManifest["native"], newManifest["native"]) ||
+            changedFiles.Any(key => key.StartsWith("native/", StringComparison.Ordinal));
+        details.Add(nativeChanged ? "The Native package changes." : "The Native package is unchanged.");
+        return string.Join("\n", details);
+    }
+
+    internal static UpdateReview ReviewSpace(SetupInstallation.Resources? resources)
+    {
+        using var operation = MaintenanceStop.UpdateLock();
         var (installation, storage) = Storage();
-        var incoming = SetupRelease.Incoming;
+        var (previous, incoming) = CheckRelease();
         string source = Directory.Exists(incoming.DirectoryPath) ? incoming.Payload : SetupInstallation.Source;
-        var installed = SetupInstallation.Open(CheckRelease().Previous.Payload);
+        if (!previous.MatchesManifest() || (source == incoming.Payload && !incoming.MatchesManifest()))
+            throw new InvalidDataException("The staged release identity changed. Repair the installation before updating.");
+        var installed = SetupInstallation.Open(previous.Payload);
+        var oldPlan = installed.Plan();
+        string ledgerPath = Path.Combine(installation.State, "runtime.json");
+        string? ledgerHash = File.Exists(ledgerPath) ? Hash(ledgerPath) : null;
+        var ledger = ledgerHash == null ? null : JsonNode.Parse(File.ReadAllText(ledgerPath));
+        bool hasBaseline = Guid.TryParse((string?)ledger?["id"], out _) && (string?)ledger?["migration"] != null &&
+            (string?)ledger?["databaseCreated"] != null;
+        var installedImages = oldPlan["services"]!.AsObject().Select(p => (string)p.Value!["image"]!).ToHashSet();
+        var status = SetupInstallation.CurrentStatus();
+        if (status.Stage == "ready" && status.ImageReferences != null)
+            installedImages.IntersectWith(status.ImageReferences.Values);
+        if (!hasBaseline) installedImages.Clear();
+        Guid controller = PairedController(installation.State);
         long staging = InstallationSpace.StagingRequirement(incoming, 0);
-        var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+        string original = File.ReadAllText(SetupInstallation.ProfilePath);
+        var profile = DeploymentProfile.Parse(original);
         resources?.Apply(profile.Document);
         DeploymentProfile.EnableUpdateServices(profile.Document);
         var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");
@@ -142,17 +200,26 @@ internal static partial class UpgradeCoordinator
             using var startLock = offline ? MaintenanceStop.StartLock() : null;
             if (offline) SetupInstallation.CheckSessionName();
             DriveBudget[] drives = [];
-            new Installation(DeploymentProfile.Read(preview), preview, source, source).CheckUpgradeImages(null, offline,
-                (count, bytes) => drives = Budget(installation.State, storage, staging, count, bytes, volumeBytes: installed.RecoveryBytes()),
-                estimateOnly: true);
-            return drives;
+            var candidate = new Installation(DeploymentProfile.Read(preview), preview, source, source);
+            var targetPlan = candidate.Plan();
+            long recovery = 0;
+            candidate.CheckUpgradeImages(null, offline, (count, bytes) =>
+            {
+                recovery = installed.RecoveryBytes(new Commands(profile.Name), (string)oldPlan["services"]!["postgres"]!["image"]!);
+                drives = Budget(installation.State, storage, staging, count, bytes, volumeBytes: recovery);
+            }, estimateOnly: true, targetPlan: targetPlan, installedImages: installedImages);
+            static JsonObject Manifest(string root) => JsonNode.Parse(File.ReadAllText(Path.Combine(root, "release-manifest.json")))!.AsObject();
+            return new(previous, incoming, original, profile.Document.ToJsonString(), ledgerHash, controller,
+                targetPlan["services"]!.AsObject().ToDictionary(p => p.Key, p => (string)p.Value!["image"]!), installedImages, recovery,
+                DescribeChanges(oldPlan, targetPlan, Manifest(previous.Payload), Manifest(source)) +
+                (hasBaseline ? "" : "\nChecking all images because the installed database record is incomplete."), drives);
         }
         finally { File.Delete(preview); }
     }
 
     internal static void Execute(IProgress<string> progress, Func<string, MachineBroker> requestApproval,
         SetupInstallation.Resources? resources = null, Action<DriveBudget[]>? reportSpace = null,
-        Func<string, bool>? confirmStop = null)
+        Func<string, bool>? confirmStop = null, UpdateReview? review = null)
     {
         using var operation = new FileStream(Path.Combine(SetupInstallation.Root, "update.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -186,34 +253,34 @@ internal static partial class UpgradeCoordinator
             reportSpace?.Invoke(drives);
             Require(drives);
         }
+        string originalProfile = File.ReadAllText(SetupInstallation.ProfilePath);
+        var profile = DeploymentProfile.Parse(originalProfile);
+        if (resources == null && profile.Document["wsl_containers"]?["postgres_memory_mib"] == null)
+            throw new InvalidOperationException("Review and confirm the PostgreSQL memory budget before updating.");
+        resources?.Apply(profile.Document);
+        DeploymentProfile.EnableUpdateServices(profile.Document);
+        string candidateProfile = profile.Document.ToJsonString();
+        Guid controller = PairedController(installation.State);
+        string ledgerPath = Path.Combine(installation.State, "runtime.json");
+        review?.RequireCurrent(previous, incoming, originalProfile, candidateProfile,
+            File.Exists(ledgerPath) ? Hash(ledgerPath) : null, controller);
         WindowsDisk.Require(SetupInstallation.Root, InstallationSpace.StagingRequirement(incoming, 0));
         previous.Verify();
         var priorInstallation = SetupInstallation.Open(previous.Payload);
         progress.Report("Staging and verifying the incoming release files…");
         incoming.Stage();
-        var identity = JsonNode.Parse(File.ReadAllText(Path.Combine(installation.State, "identity", "identity.json")));
-        if (identity?["pending"] != null || !Guid.TryParse((string?)identity?["controller_id"], out var controller))
-            throw new InvalidDataException("Verify the installed Native pairing before updating.");
         progress.Report(offline ? "Preparing the release images…" :
             "Preparing the release images. The current release is still running.");
-        string originalProfile = File.ReadAllText(SetupInstallation.ProfilePath);
-        string candidateProfile;
         using (offline ? MaintenanceStop.StartLock() : null)
         {
             if (offline) SetupInstallation.CheckSessionName();
-            var profile = DeploymentProfile.Parse(originalProfile);
-            if (resources == null && profile.Document["wsl_containers"]?["postgres_memory_mib"] == null)
-                throw new InvalidOperationException("Review and confirm the PostgreSQL memory budget before updating.");
-            resources?.Apply(profile.Document);
-            DeploymentProfile.EnableUpdateServices(profile.Document);
-            // Apply exactly the migrated settings that passed target-release preflight.
-            candidateProfile = profile.Document.ToJsonString();
             var preview = Path.Combine(SetupInstallation.Root, $"update-preview-{Guid.NewGuid():N}.json");
             try
             {
                 Installation.Write(preview, candidateProfile);
                 new Installation(DeploymentProfile.Read(preview), preview, incoming.Payload, incoming.Payload).CheckUpgradeImages(progress, offline,
-                    (count, bytes) => Check(Budget(installation.State, storage, 0, count, bytes, volumeBytes: priorInstallation.RecoveryBytes())));
+                    (count, bytes) => Check(Budget(installation.State, storage, 0, count, bytes, volumeBytes: review?.RecoveryBytes ?? priorInstallation.RecoveryBytes())),
+                    installedImages: review?.InstalledImages, stagedAndVerified: true, reviewedReferences: review?.TargetReferences);
             }
             finally { File.Delete(preview); }
         }

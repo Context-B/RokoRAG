@@ -209,6 +209,11 @@ try
         UpgradeSpaceAcceptance.Run(directory.FullName);
         return;
     }
+    if (args is ["--measure-warm-review", var previousPayload, var targetPayload])
+    {
+        UpgradeSpaceAcceptance.MeasureWarmReview(previousPayload, targetPayload);
+        return;
+    }
     if (args is ["--measure-release-staging", var applicationFiles])
     {
         long bytes = RecoveryFiles.Files(new DirectoryInfo(applicationFiles)).Sum(file => file.Length);

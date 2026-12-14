@@ -221,13 +221,21 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
     }
 
     internal void CheckUpgradeImages(IProgress<string>? progress, bool offline,
-        Action<int, long>? checkSpace = null, bool estimateOnly = false)
+        Action<int, long>? checkSpace = null, bool estimateOnly = false, JsonObject? targetPlan = null,
+        IReadOnlySet<string>? installedImages = null, bool stagedAndVerified = false, IReadOnlyDictionary<string, string>? reviewedReferences = null)
     {
         if (!estimateOnly) Helper("capture-image-sources");
-        var plan = Plan();
+        var plan = targetPlan?.DeepClone().AsObject() ?? Plan();
         Runtime.Validate(plan);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
-        if (!estimateOnly) VerifyReleaseFiles(release, manifest);
+        if (reviewedReferences != null)
+        {
+            var services = plan["services"]!.AsObject();
+            if (services.Count != reviewedReferences.Count || services.Any(service =>
+                !reviewedReferences.TryGetValue(service.Key, out var reference) || reference != (string?)service.Value!["image"]))
+                throw new InvalidOperationException("The release image selection changed. Review the update again.");
+        }
+        if (!estimateOnly && !stagedAndVerified) VerifyReleaseFiles(release, manifest);
         // The VHDX carries its image cache into the update. If the installer
         // stopped the server, open its session just for image pulls.
         var commands = new Commands(profile.Name);
@@ -238,9 +246,38 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         session?.Start();
         try
         {
+            if (installedImages is { Count: > 0 })
+            {
+                // A pruned cache must still be repaired before taking the running release offline.
+                // One guest inventory covers every unchanged service, including shared images.
+                string inventory = commands.Wsl("system", "session", "run", "docker", "image", "ls",
+                    "--digests", "--no-trunc", "--format", "{{.Repository}}@{{.Digest}}");
+                ScopeUpgradeImages(plan["services"]!.AsObject(), installedImages,
+                    inventory.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet());
+            }
             AcquireRegistryImages(commands, plan, manifest, progress == null ? null : progress.Report, checkSpace, estimateOnly);
         }
         finally { if (session != null) commands.Wsl("system", "session", "terminate"); }
+    }
+
+    internal static void ScopeUpgradeImages(JsonObject services, IReadOnlySet<string> installed, IReadOnlySet<string> cached)
+    {
+        foreach (var (name, spec) in services.ToArray())
+        {
+            string reference = (string)spec!["image"]!;
+            if (!installed.Contains(reference)) continue;
+            // Docker lists official Hub repositories by their familiar name.
+            var separator = reference.IndexOf('@');
+            if (separator <= 0) continue;
+            string repository = reference[..separator];
+            int tag = repository.LastIndexOf(':');
+            if (tag > repository.LastIndexOf('/')) repository = repository[..tag];
+            string canonical = repository + reference[separator..];
+            string familiar = canonical.StartsWith("docker.io/library/", StringComparison.Ordinal)
+                ? canonical["docker.io/library/".Length..] : canonical.StartsWith("docker.io/", StringComparison.Ordinal)
+                    ? canonical["docker.io/".Length..] : canonical;
+            if (cached.Contains(canonical) || cached.Contains(familiar)) services.Remove(name);
+        }
     }
 
     internal static void VerifyReleaseFiles(string root, JsonObject manifest)
@@ -324,6 +361,7 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         if ((string?)manifest["imageDelivery"] != "registry-v1" || manifest["imageArchive"] != null)
             throw new InvalidDataException("This installer requires a registry-based release.");
         var selected = plan["services"]!.AsObject().Select(item => (string)item.Value!["image"]!).Distinct().ToArray();
+        foreach (string reference in selected) ValidateRegistryReference(reference);
         string? Inspect(string reference, bool justPulled = false)
         {
             try
@@ -337,9 +375,32 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
             }
             catch (InvalidOperationException) { return null; }
         }
+        // A warm session can resolve every requested image in one engine call.
+        // If any reference is missing, individual lookup preserves mirror fallback and pull diagnostics.
+        var warm = new Dictionary<string, string>();
+        if (selected.Length > 1)
+        {
+            const string projection = "{{.Os}} {{.Architecture}} {{.Id}} {{json .RepoDigests}}";
+            try
+            {
+                var rows = commands.Wsl(["system", "session", "run", "docker", "image", "inspect",
+                    "--format", projection, "--", .. selected]).Split('\n', StringSplitOptions.TrimEntries);
+                if (rows.Length == selected.Length)
+                    for (int i = 0; i < rows.Length; i++)
+                    {
+                        var fields = rows[i].Split(' ', 4);
+                        if (fields.Length == 4 && fields[0] == "linux" && fields[1] == "amd64" &&
+                            JsonNode.Parse(fields[3]) is JsonArray aliases &&
+                            aliases.Any(alias => ((string?)alias)?.Split('@').Last() == selected[i].Split('@').Last()))
+                            warm[selected[i]] = fields[2];
+                    }
+            }
+            catch (InvalidOperationException) { /* A partially cached release needs per-reference lookup. */ }
+        }
         var images = ResolveRegistryImages(selected, reference =>
         {
             if (stop?.WaitOne(0) == true) throw new OperationCanceledException();
+            if (warm.TryGetValue(reference, out var verified)) return verified;
             activity?.Invoke($"Checking cached {ImageName(reference)} image");
             return Inspect(reference);
         });
@@ -362,14 +423,19 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
         }
     }
 
+    static void ValidateRegistryReference(string reference)
+    {
+        if (!Regex.IsMatch(reference, @"\A[^@]+@sha256:[a-f0-9]{64}\z"))
+            throw new InvalidDataException($"Missing release digest: {reference}");
+    }
+
     internal static Dictionary<string, (string Reference, string? Id)> ResolveRegistryImages(IEnumerable<string> selected,
         Func<string, string?> inspect)
     {
         var images = new Dictionary<string, (string Reference, string? Id)>();
         foreach (string reference in selected.Distinct())
         {
-            if (!Regex.IsMatch(reference, @"\A[^@]+@sha256:[a-f0-9]{64}\z"))
-                throw new InvalidDataException($"Missing release digest: {reference}");
+            ValidateRegistryReference(reference);
             string digest = reference.Split('@')[1];
             // Another selected registry alias may already bind the same digest locally.
             if (images.TryGetValue(digest, out var first) && first.Id != null) continue;

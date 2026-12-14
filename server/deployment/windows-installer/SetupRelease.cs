@@ -35,6 +35,8 @@ internal sealed record SetupRelease(string Id, string Version, string Artifact)
         return new(hash + "-" + metadata.InstallerVersion, metadata.InstallerVersion!, artifact);
     }
 
+    internal bool MatchesManifest() => ReadFiles(DirectoryPath) == this;
+
     internal SetupRelease Stage()
     {
         Installation.EnsurePrivateState(SetupInstallation.Root);
@@ -49,7 +51,10 @@ internal sealed record SetupRelease(string Id, string Version, string Artifact)
         var staging = Path.Combine(Releases, "incoming-" + Guid.NewGuid().ToString("N"));
         try
         {
-            RecoveryFiles.CopyTree(AppContext.BaseDirectory, staging);
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "payload", "release-manifest.json")))!;
+            var covered = manifest["files"]!.AsObject().Select(file =>
+                Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "payload", file.Key))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            RecoveryFiles.CopyTree(AppContext.BaseDirectory, staging, verifiedByManifest: covered);
             VerifyAt(staging);
             Directory.Move(staging, DirectoryPath);
         }
@@ -99,7 +104,8 @@ internal static class RecoveryFiles
     }
 
     // The root ACL protects the ciphertext, TLS keys, and deployment credentials.
-    internal static void CopyTree(string from, string to, Action<string, string>? verified = null)
+    internal static void CopyTree(string from, string to, Action<string, string>? verified = null,
+        IReadOnlySet<string>? verifiedByManifest = null)
     {
         var source = new DirectoryInfo(from);
         AssertLocal(source);
@@ -108,10 +114,11 @@ internal static class RecoveryFiles
         {
             AssertLocal(entry);
             var target = Path.Combine(to, entry.Name);
-            if (entry is DirectoryInfo) CopyTree(entry.FullName, target, verified);
+            if (entry is DirectoryInfo) CopyTree(entry.FullName, target, verified, verifiedByManifest);
             else
             {
                 File.Copy(entry.FullName, target);
+                if (verifiedByManifest?.Contains(entry.FullName) == true) continue;
                 using var original = File.OpenRead(entry.FullName);
                 using var copy = File.OpenRead(target);
                 var hash = SHA256.HashData(copy);

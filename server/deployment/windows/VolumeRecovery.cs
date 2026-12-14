@@ -44,14 +44,18 @@ internal sealed partial class Installation
     {
         var result = new Dictionary<string, string>();
         string names = commands.Wsl("volume", "list", "-q", "--filter", $"label=rokorag.installation={owner}");
-        foreach (string name in names.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        var selected = names.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(name => name != owner + "-volatile-keys").ToHashSet(StringComparer.Ordinal);
+        if (selected.Count == 0) return result;
+        var inventory = JsonNode.Parse(commands.Wsl(["system", "session", "run", "docker", "volume", "inspect", .. selected]))!.AsArray();
+        foreach (var info in inventory)
         {
-            if (name == owner + "-volatile-keys") continue;
-            var info = JsonNode.Parse(commands.Wsl("volume", "inspect", name))![0]!;
-            if ((string?)info["Labels"]?["rokorag.installation"] != owner)
+            string name = (string)info!["Name"]!;
+            if (!selected.Remove(name) || (string?)info["Labels"]?["rokorag.installation"] != owner)
                 throw new InvalidDataException($"Volume {name} changed ownership during recovery.");
             result.Add(name, (string?)info["CreatedAt"] ?? throw new IOException($"Missing volume identity for {name}."));
         }
+        if (selected.Count != 0) throw new IOException("Recovery volume inventory changed during inspection.");
         return result;
     }
 
@@ -59,15 +63,22 @@ internal sealed partial class Installation
 
     internal long RecoveryBytes(Commands commands, string image)
     {
+        var volumes = OwnedVolumes(commands, profile.Name);
+        if (volumes.Count == 0) return 0;
+        // Mount every volume read-only in a single short-lived sizing container.
+        var args = new List<string> { "system", "session", "run", "docker", "run", "--rm", "--pull=never", "--network", "none", "-u", "0" };
+        int index = 0;
+        foreach (string name in volumes.Keys)
+            args.AddRange(["-v", $"{name}:/rokorag-recovery/v{index++}:ro"]);
+        args.AddRange(["--entrypoint", "/bin/sh", image, "-ec",
+            """for p in /rokorag-recovery/v*; do du -sb "$p"; du --inodes -s "$p"; done"""]);
+        var sizes = commands.Wsl([.. args]).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => long.Parse(line.Split('\t')[0])).ToArray();
+        if (sizes.Length != volumes.Count * 2) throw new IOException("Incomplete recovery volume sizes.");
         long bytes = 0;
-        foreach (string name in OwnedVolumes(commands, profile.Name).Keys)
-        {
-            // Include tar headers, padding, and two end blocks; du alone misses small files.
-            string usage = commands.Wsl("run", "--rm", "--pull=never", "--network", "none", "-u", "0", "-v", name + ":/rokorag-recovery-data:ro",
-                "--entrypoint", "/bin/sh", image, "-ec", "du -sb /rokorag-recovery-data && du --inodes -s /rokorag-recovery-data");
-            var sizes = usage.Split('\n').Select(line => long.Parse(line.Split('\t')[0])).ToArray();
-            bytes = checked(bytes + sizes[0] + sizes[1] * 1024 + 10240);
-        }
+        // Allow tar headers and padding per inode, and an end record per archive.
+        for (int i = 0; i < sizes.Length; i += 2)
+            bytes = checked(bytes + sizes[i] + sizes[i + 1] * 1024 + 10240);
         return bytes;
     }
 

@@ -27,6 +27,32 @@ internal static class UpgradeSpaceAcceptance
         }
     }
 
+    // Replay the image review against staged releases on a running qualification host.
+    // Uses its real registry mirrors and cache. Neither release is activated.
+    internal static void MeasureWarmReview(string previous, string target)
+    {
+        var profile = DeploymentProfile.Read(SetupInstallation.ProfilePath);
+        var commands = new Commands(profile.Name);
+        var oldPlan = SetupInstallation.Open(previous).Plan();
+        var installation = SetupInstallation.Open(target);
+        var plan = installation.Plan();
+        var selected = plan["services"]!.AsObject();
+        var images = oldPlan["services"]!.AsObject().Select(p => (string)p.Value!["image"]!).ToHashSet();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        string inventory = commands.Wsl("system", "session", "run", "docker", "image", "ls",
+            "--digests", "--no-trunc", "--format", "{{.Repository}}@{{.Digest}}");
+        var scoped = selected.DeepClone().AsObject();
+        Installation.ScopeUpgradeImages(scoped, images, inventory.Split('\n', StringSplitOptions.TrimEntries).ToHashSet());
+        Console.WriteLine($"{selected.Count} services; {scoped.Count} require image checks: {string.Join(", ", scoped.Select(p => p.Key))}");
+        clock.Restart();
+        installation.CheckUpgradeImages(null, false, (count, bytes) =>
+            Console.WriteLine($"{count} missing images; {bytes} pull bytes."), estimateOnly: true, targetPlan: plan, installedImages: images);
+        Console.WriteLine($"Image review: {clock.Elapsed.TotalSeconds:F2}s.");
+        clock.Restart();
+        long recovery = installation.RecoveryBytes(commands, (string)plan["services"]!["postgres"]!["image"]!);
+        Console.WriteLine($"Volume sizing: {clock.Elapsed.TotalSeconds:F2}s; {recovery} recovery bytes.");
+    }
+
     internal static void Run(string directory)
     {
         const long gb = 1_000_000_000;
@@ -44,6 +70,49 @@ internal static class UpgradeSpaceAcceptance
             var missing = images.Values.Where(i => i.Id == null).Select(i => i.Reference).ToArray();
             if (missing.Length != count || Installation.MissingImageBytes(missing, manifest) != bytes)
                 throw new Exception("Unexpected disk charge for selected or cached image digests.");
+        }
+        // An application-only update can reuse installed images. A pruned reference, new digest,
+        // or a registry change still needs verification, even when another service shares the image.
+        string tagged = "registry.example:5000/library/parser:1@" + cpu.Split('@')[1];
+        string hub = "docker.io/library/audio@" + audio.Split('@')[1];
+        var before = new JsonObject { ["parser"] = Entry(tagged, gb), ["audio"] = Entry(hub, gb),
+            ["removed"] = Entry(cpu, gb) };
+        var after = new JsonObject { ["parser"] = Entry(tagged, gb), ["audio"] = Entry(hub, gb),
+            ["worker"] = Entry(gpu, gb), ["alias"] = Entry(alias, gb), ["pruned"] = Entry(cpu, gb) };
+        foreach (var spec in before.Concat(after)) spec.Value!["image"] = (string?)spec.Value["reference"];
+        var scoped = after.DeepClone().AsObject();
+        Installation.ScopeUpgradeImages(scoped, new HashSet<string> { tagged, hub, cpu },
+            new HashSet<string> { tagged.Replace("parser:1@", "parser@"), hub.Replace("docker.io/library/", ""), gpu });
+        if (!scoped.Select(p => p.Key).ToHashSet().SetEquals(["worker", "alias", "pruned"]))
+            throw new Exception("The image review skipped a changed or missing image, or rechecked an installed image.");
+        var oldManifest = new JsonObject { ["files"] = new JsonObject { ["native/agent.dll"] = "old" } };
+        var newManifest = oldManifest.DeepClone().AsObject();
+        newManifest["files"]!["deployment/sql/migrations/ai/100_new.sql"] = "added";
+        after["audio"]!["concurrency"] = 2;
+        string summary = UpgradeCoordinator.DescribeChanges(new JsonObject { ["services"] = before },
+            new JsonObject { ["services"] = after }, oldManifest, newManifest);
+        foreach (string expected in new[] { "Changed services: audio", "Removed services: removed", "Added services: alias, pruned, worker",
+            "ai/100_new.sql", "Native package is unchanged" })
+            if (!summary.Contains(expected)) throw new Exception("Incomplete update summary: " + summary);
+        var previousRelease = new SetupRelease("old", "1.0", "old");
+        var nextRelease = new SetupRelease("new", "2.0", "new");
+        var controller = Guid.NewGuid();
+        var review = new UpgradeCoordinator.UpdateReview(previousRelease, nextRelease, "original", "candidate",
+            "ledger", controller, new(), new(), gb, summary, []);
+        review.RequireCurrent(previousRelease, nextRelease, "original", "candidate", "ledger", controller);
+        foreach (var changed in new[] {
+            (nextRelease, "other", "candidate", "ledger", controller),
+            (nextRelease, "original", "changed", "ledger", controller),
+            (nextRelease, "original", "candidate", "other", controller),
+            (nextRelease, "original", "candidate", "ledger", Guid.NewGuid()),
+            (previousRelease, "original", "candidate", "ledger", controller) })
+        {
+            try
+            {
+                review.RequireCurrent(previousRelease, changed.Item1, changed.Item2, changed.Item3, changed.Item4, changed.Item5);
+                throw new Exception("A stale review passed update admission.");
+            }
+            catch (InvalidOperationException error) when (error.Message.Contains("Review the update again")) { }
         }
         manifest["images"]!["audio"]!["gpu"]!.AsObject().Remove("sizeBytes");
         try { Installation.MissingImageBytes([audio], manifest); throw new Exception("Accepted a missing image size."); }
