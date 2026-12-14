@@ -589,6 +589,12 @@ class ReindexControlTemplateTests(unittest.TestCase):
             folder={'folder_id':'folder-1','folder_path':'Reports','is_active':active},
             has_embedding_profile=ready, result=IndexingServiceTests.job_payload(**job) if job else None)
 
+    def test_publication_shows_confirmed_submissions_and_completed_items(self):
+        """GIVEN an unfinished scan WHEN workers have started THEN the card reports confirmed submissions and completions separately."""
+        html = self.card(status='preparing', phase='publishing', discovered=1623, queued=1623, completed=3)
+        self.assertIn('<strong>1623</strong> submitted · <strong>3</strong> processed', html)
+        self.assertNotIn('role="progressbar"', html)
+
     def test_index_controls_have_their_own_page_and_one_overview_poll(self):
         """
         GIVEN the indexing console case configured with root and folders.

@@ -148,21 +148,25 @@ class CorpusReconciliation:
     def delete_batch(self):
         from app.services.embedding_rebuild_service import EmbeddingRebuildService
         from app.services.persistence_service import PersistenceService
-        with self.transaction(indexing=True) as conn:
+        with self.transaction() as conn:
             state = conn.execute('SELECT * FROM indexing.corpus_scan_runs WHERE scan_id=%s', (self.scan_id,)).fetchone()
-            rows = conn.execute('SELECT d.file_path FROM indexing.documents d WHERE d.file_path>%s '
+            rows = conn.execute('SELECT d.file_path,d.id,d.xmin::text AS revision FROM indexing.documents d WHERE d.file_path>%s '
                 'AND d.created_at < (SELECT scan_started_at FROM indexing.bulk_index_jobs WHERE id=%s) '
                 'AND NOT EXISTS(SELECT 1 FROM indexing.corpus_scan_files f WHERE f.scan_id=%s AND f.file_path=d.file_path) '
                 'ORDER BY d.file_path LIMIT 100', (state['delete_cursor'],self.job_id,self.scan_id)).fetchall()
             if not rows:
                 self.phase(conn,'publishing'); return False
+        # Native metadata requests may stall. If a file changes during this check,
+        # its newer database revision takes precedence over this scan's observation.
+        missing = [row for row in rows if self.in_scope(row['file_path'])
+                   and not EmbeddingRebuildService._file_exists(row['file_path'])]
+        with self.transaction(indexing=bool(missing)) as conn:
             deleted = 0
-            for row in rows:
-                path = row['file_path']
-                if self.in_scope(path) and not EmbeddingRebuildService._file_exists(path):
-                    # No queued delete: verify immediately before deleting under
-                    # the same indexing gate used by file workers and activation.
-                    PersistenceService(connection=conn).delete_document(path)
+            for row in missing:
+                current = conn.execute('SELECT id FROM indexing.documents WHERE id=%s AND xmin::text=%s FOR UPDATE',
+                                       (row['id'],row['revision'])).fetchone()
+                if current:
+                    PersistenceService(connection=conn).delete_document(row['file_path'])
                     deleted += 1
             conn.execute('UPDATE indexing.corpus_scan_runs SET delete_cursor=%s,deleted=deleted+%s WHERE scan_id=%s',
                          (rows[-1]['file_path'],deleted,self.scan_id))
@@ -179,13 +183,16 @@ class CorpusReconciliation:
                 'WHERE scan_id=%s AND f.ordinal>s.published ORDER BY ordinal LIMIT 100', (self.scan_id,)).fetchall()
 
     def published(self, ordinal):
+        """Commit the confirmed publication cursor and visible submitted count together, including on replay."""
         with self.transaction() as conn:
             conn.execute('UPDATE indexing.corpus_scan_runs SET published=GREATEST(published,%s) WHERE scan_id=%s',
                          (ordinal,self.scan_id))
+            conn.execute('UPDATE indexing.bulk_index_jobs SET upsert_count=GREATEST(upsert_count,%s),updated_at=now() '
+                         'WHERE id=%s', (ordinal,self.job_id))
 
     def finish(self):
         completed = None
-        with self.transaction(indexing=True) as conn:
+        with self.transaction(indexing=bool(self.rebuild_id)) as conn:
             if self.rebuild_id:
                 conn.execute('INSERT INTO indexing.embedding_rebuild_items(job_id,document_id,source_generation_id) '
                     'SELECT %s,d.id,d.embedding_generation_id FROM indexing.corpus_scan_files f '

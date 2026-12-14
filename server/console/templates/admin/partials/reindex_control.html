@@ -81,7 +81,11 @@
             <p class="mt-1 text-sm text-slate-700">
               <strong>{{ 'Complete' if result.status == 'completed' else {'scanning':'Scanning folders','reconciling':'Reconciling files','deleting':'Removing deleted references','publishing':'Submitting indexing work','indexing':'Indexing'}.get(result.phase, 'Scanning folders') }}</strong><br>
               {% if result.status == 'backoff' %}Waiting before retrying automatically. Choose Resume to retry now.<br>{% endif %}
+              {% if result.phase == 'publishing' %}
+              <strong>{{ result.queued - result.deleted }}</strong> submitted · <strong>{{ result.completed }}</strong> processed
+              {% else %}
               Processed <strong>{{ result.completed }}</strong> of <strong>{{ result.queued }}</strong> work items.
+              {% endif %}
               {% if result.failed or result.unsupported %}<strong class="{% if result.failed %}text-red-800{% else %}text-amber-800{% endif %}">{{ result.failed + result.unsupported }} require attention.</strong>{% endif %}
             </p>
           </div>
@@ -91,7 +95,7 @@
           </div>
         </div>
 
-        {% if result.queued %}
+        {% if result.queued and result.phase != 'publishing' %}
         <div class="mt-3 h-2 overflow-hidden rounded-full bg-white/80" role="progressbar" aria-label="Bulk index progress" aria-valuemin="0" aria-valuemax="{{ result.queued }}" aria-valuenow="{{ result.completed }}">
           <div class="h-full rounded-full {% if result.status == 'completed' %}bg-emerald-500{% else %}bg-blue-600{% endif %}" style="width: {{ [100, (result.completed * 100 / result.queued)] | min }}%"></div>
         </div>

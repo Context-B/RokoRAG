@@ -11,7 +11,8 @@ import os
 import runpy
 from pathlib import Path
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -23,6 +24,15 @@ from psycopg.conninfo import conninfo_to_dict
 
 from app.services import file_runner as runner
 from shared.rabbitmq import Publisher, canonical_file_path, file_queue
+
+
+def _read_settings_after_restart(url, job):
+    """Open a fresh worker process and DB session. Any provider lookup here would repeat initialization."""
+    event = dict(bulk_job_id=str(job), bulk_run_number=1)
+    with psycopg.connect(url, autocommit=True) as conn, patch.object(
+            runner, '_resolve_embedding_profile', side_effect=AssertionError('Repeated settings lookup')):
+        profile, _ = runner.run_embedding_settings(conn, event, runner.index_target(conn))
+        return profile['generation_preparation_id']
 
 
 class RoutingTests(unittest.TestCase):
@@ -153,6 +163,9 @@ class FileRetryWaitTests(unittest.IsolatedAsyncioTestCase):
 class RetryLimitTests(unittest.TestCase):
     def setUp(self):
         """Provide the persisted size setting while retry tests isolate the database."""
+        self.enterContext(patch.object(runner, 'legacy_publication_profile', return_value=(None, None)))
+        self.enterContext(patch.object(runner, 'run_embedding_settings', side_effect=lambda *args:
+            (runner.resolve_preparation(runner._resolve_embedding_profile()), (None, None))))
         self.enterContext(patch.object(runner, 'read_limit_mb', return_value=100))
         rebuild = patch('app.services.embedding_rebuild_service.EmbeddingRebuildService')
         rebuild_mock = rebuild.start()
@@ -181,7 +194,7 @@ class RetryLimitTests(unittest.TestCase):
             with self.subTest(outcome=outcome), ExitStack() as stack:
                 rebuild = EmbeddingRebuildService.return_value
                 rebuild.reset_mock()
-                rebuild.active.side_effect = [True, False]
+                rebuild.active.side_effect = lambda _: not stop.wait.called
                 event = {'message_id': str(uuid4()), 'bulk_job_id': str(uuid4()), 'bulk_scan_id': str(uuid4()),
                          'bulk_run_number': 1, 'force_reindex': True, 'folder_id': str(uuid4()),
                          'file_path': '/new-folder/new-file.txt', 'operation': 'update'}
@@ -208,7 +221,6 @@ class RetryLimitTests(unittest.TestCase):
                 def wait(seconds):
                     # The replacement worker must be able to acquire the exclusive
                     # gate, and this file must still be unfinished in its scan.
-                    self.assertIn('pg_advisory_unlock_shared', session.execute.call_args.args[0])
                     self.assertFalse(any('pg_try_advisory_lock' in c.args[0] for c in session.execute.call_args_list))
                     parse.assert_not_called()
                     jobs.record_message_result.assert_not_called()
@@ -531,6 +543,50 @@ class RunnerPostgresTests(unittest.TestCase):
     def rows(self):
         with psycopg.connect(self.url) as c:
             return c.execute('SELECT d.status,c.chunk_text FROM indexing.documents d JOIN indexing.document_chunks c ON c.document_id=d.id WHERE d.file_path=%s ORDER BY c.chunk_index', (self.event['file_path'],)).fetchall()
+
+    def test_unchanged_files_share_one_settings_lookup_per_run(self):
+        """GIVEN four workers and unchanged files WHEN a worker restarts THEN the run reuses its one resolved profile."""
+        job, scan = uuid4(), uuid4()
+        with psycopg.connect(self.url) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,scan_id,mode,status,roots,glob_patterns,upsert_count) "
+                         "VALUES (%s,%s,'update','running','[]','[]',6)", (job, scan))
+        def process(number):
+            """Process a distinct delivery with its own database session, as a restarted worker would."""
+            event = dict(self.event, file_path=f'/unchanged/{number}', message_id=str(uuid4()),
+                         bulk_job_id=str(job), bulk_scan_id=str(scan), bulk_run_number=1)
+            return runner.run_file(event, self.stop)['status']
+
+        runner.FileIdentityService.return_value.evaluate.side_effect = lambda e: {'status': 'unchanged'}
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            self.assertEqual(list(workers.map(process, range(4))), ['unchanged'] * 4)
+        with ProcessPoolExecutor(1, mp_context=get_context('spawn')) as restarted:
+            self.assertEqual(restarted.submit(_read_settings_after_restart, self.url, job).result(30), 'test')
+        self.assertEqual(process(4), 'unchanged')
+        self.assertEqual(runner.resolve_preparation.call_count, 1)
+        self.embed.assert_not_called()
+        self.chunks.assert_not_called()
+        self.assertEqual(runner.BulkIndexJobService(self.url).get(job).unchanged, 5)
+
+    def test_failed_settings_lookup_can_retry_and_next_run_resolves_again(self):
+        """GIVEN an unavailable provider WHEN initialization retries THEN only successful results persist for that run."""
+        job = uuid4()
+        event = dict(bulk_job_id=str(job), bulk_run_number=1)
+        with psycopg.connect(self.url, autocommit=True) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,mode,status,roots,glob_patterns) "
+                         "VALUES (%s,'update','running','[]','[]')", (job,))
+            runner.resolve_preparation.side_effect = [TimeoutError('provider busy'), {'model_reference':'A'}, {'model_reference':'B'}]
+            target = runner.index_target(conn)
+            with self.assertRaises(TimeoutError):
+                runner.run_embedding_settings(conn, event, target)
+            for _ in range(2):
+                profile, _ = runner.run_embedding_settings(conn, event, target)
+                self.assertEqual(profile['model_reference'], 'A')
+            with self.assertRaisesRegex(ValueError, 'Start a new sync'):
+                runner.run_embedding_settings(conn, event, (uuid4(), 'different-revision'))
+            event['bulk_run_number'] = 2
+            profile, _ = runner.run_embedding_settings(conn, event, target)
+            self.assertEqual(profile['model_reference'], 'B')
+        self.assertEqual(runner.resolve_preparation.call_count, 3)
 
     def test_preparation_revision_is_saved_and_stale_files_bypass_unchanged_detection(self):
         """
@@ -955,6 +1011,9 @@ class RunnerPostgresTests(unittest.TestCase):
             first = pool.submit(runner.run_file, self.event, self.stop)
             try:
                 self.assertTrue(entered.wait(5))
+                from app.services.index_version_service import INDEXING_GATE
+                with psycopg.connect(self.url) as control:
+                    self.assertTrue(control.execute('SELECT pg_try_advisory_xact_lock(%s)', (INDEXING_GATE,)).fetchone()[0])
                 same = pool.submit(runner.run_file, self.event, self.stop)
                 other = {**self.event, 'message_id': str(uuid4()), 'file_path': '/test/' + str(uuid4())}
                 self.assertEqual(pool.submit(runner.run_file, other, self.stop).result(5)['status'], 'indexed')
@@ -965,6 +1024,76 @@ class RunnerPostgresTests(unittest.TestCase):
                 release.set()
             self.assertEqual(first.result(5)['status'], 'indexed')
             self.assertEqual(same.result(5)['status'], 'indexed')
+
+    def test_delete_during_embedding_cannot_resurrect_file(self):
+        """GIVEN a deletion during inference WHEN the delayed vector returns THEN the document stays absent."""
+        def remove(*args, **kwargs):
+            """Simulate scan reconciliation deleting this document on its independent connection."""
+            from app.services.index_version_service import INDEXING_GATE
+            with psycopg.connect(self.url) as conn:
+                self.assertTrue(conn.execute('SELECT pg_try_advisory_xact_lock(%s)', (INDEXING_GATE,)).fetchone()[0])
+                runner.PersistenceService(connection=conn).delete_document(self.event['file_path'])
+            return [[.1, .2, .3]]
+
+        self.embed.side_effect = remove
+        with self.assertRaises(runner.IndexTargetChanged):
+            runner.run_file(self.event, self.stop)
+        with psycopg.connect(self.url) as conn:
+            self.assertIsNone(conn.execute('SELECT id FROM indexing.documents WHERE file_path=%s',
+                                           (self.event['file_path'],)).fetchone())
+            self.assertIsNone(runner.BulkIndexJobService(connection=conn).get_message_result(self.event))
+
+    def test_cancel_during_embedding_discards_returned_vector(self):
+        """GIVEN a running folder job WHEN cancelled during inference THEN no returned vector becomes searchable."""
+        job, scan = uuid4(), uuid4()
+        event = {**self.event, 'bulk_job_id': str(job), 'bulk_scan_id': str(scan), 'bulk_run_number': 1}
+        with psycopg.connect(self.url) as conn:
+            conn.execute("INSERT INTO indexing.bulk_index_jobs(id,scan_id,mode,status,roots,glob_patterns) "
+                         "VALUES (%s,%s,'force','running','[]','[]')", (job,scan))
+        def cancel(*args, **kwargs):
+            """Deliver a cancellation before inference returns to the file worker."""
+            with psycopg.connect(self.url) as conn:
+                conn.execute("UPDATE indexing.bulk_index_jobs SET status='cancel_requested' WHERE id=%s",(job,))
+            return [[.1, .2, .3]]
+
+        self.embed.side_effect = cancel
+        self.assertEqual(runner.run_file(event, self.stop)['status'], 'cancelled')
+        self.assertEqual(self.rows(), [])
+
+    def test_index_switch_during_embedding_retries_without_publishing(self):
+        """GIVEN an in-flight file WHEN the active index switches THEN its old vectors and receipt are never published."""
+        from app.services.index_version_service import INDEXING_GATE
+        replacement = uuid4()
+        def switch(*args, **kwargs):
+            """Switch the active index on a second connection before returning the delayed model response."""
+            with psycopg.connect(self.url) as conn:
+                self.assertTrue(conn.execute('SELECT pg_try_advisory_xact_lock(%s)', (INDEXING_GATE,)).fetchone()[0])
+                old, profile = conn.execute("UPDATE indexing.index_versions SET role='prior' WHERE role='active' RETURNING id,profile").fetchone()
+                conn.execute("INSERT INTO indexing.index_versions(id,role,profile) VALUES (%s,'active',%s)",
+                             (replacement, psycopg.types.json.Jsonb(profile)))
+                self.addCleanup(restore, old)
+            return [[.1, .2, .3]]
+
+        def restore(old):
+            """Restore the shared fixture's active index after verifying the replacement."""
+            with psycopg.connect(self.url) as conn:
+                conn.execute('DELETE FROM indexing.index_versions WHERE id=%s', (replacement,))
+                conn.execute("UPDATE indexing.index_versions SET role='active' WHERE id=%s", (old,))
+
+        self.embed.side_effect = switch
+        with self.assertRaises(runner.IndexTargetChanged):
+            runner.run_file(self.event, self.stop)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM indexing.index_vectors WHERE index_id=%s",
+                                          (replacement,)).fetchone()[0], 0)
+            self.assertIsNone(runner.BulkIndexJobService(connection=conn).get_message_result(self.event))
+        self.embed.side_effect = None
+        retried = runner.run_file(self.event, self.stop)
+        self.assertEqual(retried['status'], 'indexed')
+        self.assertEqual(runner.run_file(self.event, self.stop), retried)
+        with psycopg.connect(self.url) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM indexing.index_vectors WHERE index_id=%s',
+                                          (replacement,)).fetchone()[0], 2)
 
     def test_transient_embedding_failure_retries_the_current_chunk(self):
         """

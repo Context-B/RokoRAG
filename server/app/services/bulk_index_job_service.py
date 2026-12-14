@@ -1,3 +1,8 @@
+"""Track folder indexing runs, durable receipts and progress in PostgreSQL.
+
+BulkIndexJobService creates and controls scans and records file outcomes.
+Completing a job also emits an audit event through Native.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -19,9 +24,13 @@ from app.services.file_scanner import FileScanner, FullScanUnavailableError
 
 
 class BulkIndexJobService:
-    def __init__(self, database_url: str | None = None, connection=None) -> None:
+    """Persist job state using a supplied session or a connection opened for each transaction."""
+
+    def __init__(self, database_url: str | None = None, connection=None, *, receipt_completion=None) -> None:
+        """Let callers with an outer transaction defer receipt completion notifications until commit."""
         self.database_url = database_url or settings.database_url
         self.connection = connection
+        self.receipt_completion = receipt_completion
 
     @contextmanager
     def _connect(self):
@@ -405,7 +414,8 @@ class BulkIndexJobService:
                      int(status == "skipped" and result.get('reason') != 'no_text'), int(status == "unsupported"),
                      int(status == "deleted"), int(status == "failed"), json.dumps(sample), job_id, scan_id))
             completed = self._complete_ready(connection, job_id) if job_id else None
-        self.record_completion(completed)
+        if completed:
+            (self.receipt_completion or self.record_completion)(completed)
         return result
 
     @staticmethod

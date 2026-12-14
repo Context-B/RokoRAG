@@ -61,7 +61,26 @@ def finish_document(conn, index_id, document_id, generation):
                  (index_id,document_id,generation))
 
 
-def publish_file_generation(conn, document_id, generation, profile):
+def legacy_publication_profile(conn, resolved=None):
+    """Resolve a populated legacy index's provider metadata before acquiring the corpus write lock.
+
+    Return its stored and resolved profiles as a pair, or an empty pair for modern/empty indexes.
+    Resolution can contact the embedding service.
+    """
+    row = conn.execute("SELECT profile FROM indexing.index_versions v WHERE role='active' "
+                       "AND profile->>'generation_preparation_id' IS NULL AND EXISTS "
+                       "(SELECT 1 FROM indexing.index_documents d WHERE d.index_id=v.id)").fetchone()
+    if not row:
+        return None, None
+    # Publication compares embedding spaces. The same provider/model uses the
+    # already resolved document format regardless of batching or chunk length.
+    if resolved and all(row[0].get(k) == resolved.get(k) for k in ('route_type', 'model_reference', 'vector_dimensions')):
+        return row[0], resolved
+    return row[0], validate_profile(row[0])
+
+
+def publish_file_generation(conn, document_id, generation, profile, legacy=None):
+    """Publish staged vectors and membership together, checking any pre-resolved legacy profile against the locked row."""
     row = conn.execute("SELECT id,profile FROM indexing.index_versions WHERE role='active' FOR UPDATE").fetchone()
     if row is None:
         index_id = uuid4()
@@ -70,7 +89,14 @@ def publish_file_generation(conn, document_id, generation, profile):
     else:
         index_id, saved = row
         populated = conn.execute('SELECT EXISTS(SELECT 1 FROM indexing.index_documents WHERE index_id=%s)',(index_id,)).fetchone()[0]
-        comparable = saved if saved.get('generation_preparation_id') or not populated else validate_profile(saved)
+        comparable = saved
+        if populated and not saved.get('generation_preparation_id'):
+            if legacy is None:
+                comparable = validate_profile(saved)
+            elif saved == legacy[0]:
+                comparable = legacy[1]
+            else:
+                raise IndexVersionError('Legacy index configuration changed during file publication.')
         if populated and embedding_space(comparable) != embedding_space(profile):
             raise IndexVersionError('The searchable model changed while this file was indexing.')
         # The initial migration has no external-provider preparation metadata.

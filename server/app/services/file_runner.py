@@ -20,12 +20,13 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead, BadStatusLine
 from socket import gaierror
-from contextlib import closing
+from contextlib import closing, contextmanager
 from uuid import UUID, uuid4
 from urllib.error import HTTPError, URLError
 
 import grpc
 import psycopg
+from psycopg.types.json import Jsonb
 
 from app.core.config import settings
 from app.dataservices.docling_api_client import NoExtractableText
@@ -38,6 +39,7 @@ from shared.embedding_space import embedding_space
 from app.services.embedding_preparation import resolve_preparation, prepare_chunks
 from app.services.embedding_overflow import embed_with_overflow_recovery
 from app.services.file_identity_service import FileIdentityService
+from app.services.index_version_service import legacy_publication_profile
 from app.services.persistence_service import PersistenceService
 from app.services.native_storage_service import NativeStorageError
 from app.services.pipeline_steps import (
@@ -52,6 +54,47 @@ class TaskCancelled(Exception):
 
 class DeliveryLost(Exception):
     pass
+
+
+class IndexTargetChanged(Exception):
+    """Retry this unacknowledged delivery against the current corpus and embedding configuration."""
+
+
+def index_target(session):
+    """Return the active index UUID and default embedding profile revision for optimistic write checks."""
+    return session.execute("SELECT (SELECT id FROM indexing.index_versions WHERE role='active'), "
+                           "(SELECT ROW(id,xmin)::text FROM ai.embedding_profiles "
+                           "WHERE is_default AND is_active LIMIT 1 FOR SHARE)").fetchone()
+
+
+def run_embedding_settings(session, event, target):
+    """Return a bulk run's persisted profile and legacy publication metadata.
+
+    Only the initializing delivery contacts the provider. Its transaction holds
+    a run-specific lock, independent of corpus writes. Failure rolls back the
+    snapshot and releases the lock for another attempt.
+    """
+    key = (event['bulk_job_id'], event['bulk_run_number'])
+    read = 'SELECT snapshot FROM indexing.run_embedding_settings WHERE job_id=%s AND run_number=%s'
+    row = session.execute(read, key).fetchone()
+    if not row:
+        with session.transaction():
+            session.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',
+                            (f'run-embedding-settings:{key[0]}:{key[1]}',))
+            row = session.execute(read, key).fetchone()
+            if not row:
+                profile = resolve_preparation(_resolve_embedding_profile())
+                snapshot = dict(profile=profile, legacy=legacy_publication_profile(session, profile),
+                                index_id=str(target[0]) if target[0] else None, revision=target[1])
+                if index_target(session) != target:
+                    raise IndexTargetChanged('Index configuration changed while resolving run settings.')
+                session.execute('INSERT INTO indexing.run_embedding_settings(job_id,run_number,snapshot) VALUES (%s,%s,%s)',
+                                (*key, Jsonb(snapshot)))
+                return profile, snapshot['legacy']
+    snapshot = row[0]
+    if snapshot['revision'] != target[1] or (snapshot['index_id'] and snapshot['index_id'] != str(target[0])):
+        raise ValueError('The embedding configuration changed after this run started. Start a new sync.')
+    return snapshot['profile'], snapshot['legacy']
 
 
 logger = logging.getLogger(__name__)
@@ -161,7 +204,10 @@ def run_file(event, stop: threading.Event, retry_budget=None):
     """
     retry_budget = retry_budget or RetryBudget(event['file_path'])
     generation = uuid4()
-    jobs = BulkIndexJobService()
+    # A receipt may complete its folder job. Notify Native only after the outer
+    # transaction commits and releases the corpus lock.
+    completions = []
+    jobs = BulkIndexJobService(receipt_completion=completions.append)
     progress = ActivityProgress({'workflow_id': event['message_id'], 'workflow_run_id': str(generation),
         'activity_id': 'file', 'activity_attempt': 1}, event)
 
@@ -253,8 +299,6 @@ def run_file(event, stop: threading.Event, retry_budget=None):
         jobs.connection = session
         from app.services.embedding_rebuild_service import EmbeddingRebuildService, INDEXING_GATE
         rebuild = EmbeddingRebuildService()
-        # The scheduler takes the exclusive form while freezing the corpus.
-        session.execute('SELECT pg_advisory_lock_shared(%s)', (INDEXING_GATE,))
         while True:
             try:
                 check()
@@ -267,12 +311,9 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 # Keep the original delivery and scan accounting until the full
                 # file pipeline actually runs. Deferring it as a skipped receipt
                 # completes the folder job prematurely and loses its controls.
-                # Release the gate so the replacement can finish or be cancelled.
-                session.execute('SELECT pg_advisory_unlock_shared(%s)', (INDEXING_GATE,))
                 progress.report({'stage': 'Waiting for embedding model switch'})
                 if stop.wait(1):
                     raise DeliveryLost('Broker delivery ended')
-                session.execute('SELECT pg_advisory_lock_shared(%s)', (INDEXING_GATE,))
                 continue
             if session.execute('SELECT pg_try_advisory_lock(hashtextextended(%s,0))',
                                (event['file_path'],)).fetchone()[0]:
@@ -283,24 +324,61 @@ def run_file(event, stop: threading.Event, retry_budget=None):
         previous = jobs.get_message_result(event)
         if previous is not None:
             return previous
+
+        def document_id():
+            """Return the path's current document identity, or None if discovery has not registered it."""
+            return session.execute("SELECT id FROM indexing.documents WHERE file_path=%s", (event['file_path'],)).fetchone()
+
+        original_target = index_target(session)
+        original_document = document_id()
+
+        @contextmanager
+        def corpus_write(*, allow_rebuild=False):
+            """Fence a short database write against activation without locking parsing or provider calls."""
+            completions.clear()
+            with session.transaction():
+                session.execute('SELECT pg_advisory_xact_lock_shared(%s)', (INDEXING_GATE,))
+                if index_target(session) != original_target or (not allow_rebuild and rebuild.active(session)):
+                    raise IndexTargetChanged('Index configuration changed; retry the delivery.')
+                yield
+            for completion in completions:
+                jobs.record_completion(completion)
+
         if event['operation'] == 'delete' and rebuild.active(session):
             normalized_delete = retry(lambda: _normalize_file_change(event))
             if normalized_delete['operation'] == 'delete':
-                persistence.delete_document(event['file_path'])
                 result = {'status': 'deleted'}
-                jobs.record_message_result(event, result)
+                with corpus_write(allow_rebuild=True):
+                    persistence.delete_document(event['file_path'])
+                    jobs.record_message_result(event, result)
                 progress.report({'stage': 'Deleted'})
                 return result
             event = normalized_delete
-        if rebuild.defer(session, event):
-            result = {'status': 'skipped', 'reason': 'embedding_rebuild',
-                      'file_path': event['file_path'], 'operation': event['operation']}
-            jobs.record_message_result(event, result)
+        with corpus_write(allow_rebuild=True):
+            deferred = rebuild.defer(session, event)
+            if deferred:
+                if event.get('bulk_job_id'):
+                    raise IndexTargetChanged('Wait for the replacement before processing this folder delivery.')
+                result = {'status': 'skipped', 'reason': 'embedding_rebuild',
+                          'file_path': event['file_path'], 'operation': event['operation']}
+                jobs.record_message_result(event, result)
+        if deferred:
             progress.report({'stage': 'Indexing deferred until embedding model switch'})
             return result
         request = None
         normalized = event
         count = 0
+
+        def interrupt_generation(reason=None):
+            """Mark only this attempt's still-current generation partial before retry or cancellation."""
+            if request:
+                with corpus_write():
+                    partial = persistence.finish_generation({**request, 'chunk_count': count, 'error': reason},
+                                                           interrupted=True)
+                    if partial['status'] == 'skipped':
+                        raise IndexTargetChanged('File generation was removed during the attempt.')
+                    persistence.record_retry_failure(normalized)
+
         try:
             check()
             normalized = retry(lambda: _normalize_file_change(event))
@@ -309,7 +387,8 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 check_size(normalized['source_size_bytes'], limit)
             if normalized['operation'] == 'delete':
                 check()
-                persistence.delete_document(event['file_path'])
+                with corpus_write(allow_rebuild=True):
+                    persistence.delete_document(event['file_path'])
                 result = {'status': 'deleted'}
             elif normalized['file_path'].lower().endswith(tuple(AUDIO_EXTENSIONS)) and not retry(audio_enabled):
                 result = {'status': 'skipped', 'reason': 'audio_disabled'}
@@ -317,7 +396,10 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 file_type = retry(lambda: _resolve_file_type(normalized))
                 if not file_type['supported']:
                     raise UnsupportedFileFormatError('No configured parser supports this file type')
-                profile = retry(lambda: resolve_preparation(_resolve_embedding_profile()))
+                if event.get('bulk_job_id'):
+                    profile, legacy_profile = retry(lambda: run_embedding_settings(session, event, original_target))
+                else:
+                    profile = retry(lambda: resolve_preparation(_resolve_embedding_profile()))
                 if retry(lambda: persistence.preparation_stale(normalized['file_path'],
                         profile['generation_preparation_id'])):
                     normalized = {**normalized, 'force_reindex': True}
@@ -329,14 +411,34 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                     result = {'status':'skipped','reason':'retry_policy'}
                 else:
                     normalized = identity['event']
-                    request = {'event': normalized, 'max_bytes': limit, 'generation_id': str(generation),
-                               'preparation_id': profile['generation_preparation_id'], 'profile': profile,
-                               'parser_candidates': file_type['parser_candidates'], 'stop': stop, 'check': check}
+                    if not event.get('bulk_job_id'):
+                        legacy_profile = retry(lambda: legacy_publication_profile(session, profile))
                     check()
                     # Retain the attempted fingerprint even if the worker exits abruptly.
-                    persistence.record_retry_failure(normalized)
-                    persistence.begin_embedding_generation(normalized['file_path'], generation,
-                        normalized.get('source_modified_ns'), normalized.get('folder_id'))
+                    with corpus_write():
+                        if original_document != document_id():
+                            raise IndexTargetChanged('File was removed or replaced before parsing.')
+                        if original_target[0] is None:
+                            # Pin the first real target before inference so concurrent first
+                            # files share its identity just as they do on an established index.
+                            session.execute("INSERT INTO indexing.index_versions(role,profile,activated_at) "
+                                            "VALUES ('active',%s,now()) ON CONFLICT (role) DO NOTHING",
+                                            (Jsonb(profile),))
+                            original_target = index_target(session)
+                            if event.get('bulk_job_id'):
+                                # First publication on an empty installation establishes
+                                # the target for later deliveries using this snapshot.
+                                session.execute("UPDATE indexing.run_embedding_settings SET snapshot="
+                                                "jsonb_set(snapshot,'{index_id}',to_jsonb(%s::text)) "
+                                                "WHERE job_id=%s AND run_number=%s AND snapshot->>'index_id' IS NULL",
+                                                (str(original_target[0]),event['bulk_job_id'],event['bulk_run_number']))
+                        persistence.record_retry_failure(normalized)
+                        persistence.begin_embedding_generation(normalized['file_path'], generation,
+                            normalized.get('source_modified_ns'), normalized.get('folder_id'))
+                    request = {'event': normalized, 'max_bytes': limit, 'generation_id': str(generation),
+                               'preparation_id': profile['generation_preparation_id'], 'profile': profile,
+                               'legacy_profile': legacy_profile, 'parser_candidates': file_type['parser_candidates'],
+                               'stop': stop, 'check': check}
                     with closing(_iter_parsed_chunks(request, progress.report)) as chunks:
                         budget = int(os.environ.get('PIPELINE_BUFFER_BYTES', str(4 * 1024 * 1024)))
                         prepared_chunks = prepare_chunks(chunks, profile, check, retry)
@@ -359,21 +461,36 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                                     profile['model_reference'], profile['vector_dimensions'],
                                     sync_run={'job_id': event['bulk_job_id'], 'run_number': event['bulk_run_number']}
                                     if event.get('bulk_job_id') else None, chunk_chars=profile.get('chunk_chars'), chunk_target_tokens=profile.get('chunk_target_tokens', 400)))
-                            for text, vector in embed_with_overflow_recovery(texts, embed_parts, check=check):
-                                check()
-                                progress.report({'stage': 'Saving', 'completed_chunks': count})
-                                persistence.persist_generation_chunk(normalized['file_path'], generation, count,
-                                    text, vector, embedding_space=embedding_space(profile))
-                                count += 1
+                            vectors = embed_with_overflow_recovery(texts, embed_parts, check=check)
+                            check()
+                            progress.report({'stage': 'Saving', 'completed_chunks': count})
+                            with corpus_write():
+                                for offset, (text, vector) in enumerate(vectors):
+                                    if persistence.persist_generation_chunk(normalized['file_path'], generation, count + offset,
+                                            text, vector, embedding_space=embedding_space(profile)) is None:
+                                        raise IndexTargetChanged('File generation was removed or replaced.')
+                            count += len(vectors)
                     check()
-                    result = persistence.finish_generation({**request, 'chunk_count': count})
+                    with corpus_write():
+                        result = persistence.finish_generation({**request, 'chunk_count': count})
+                        if result['status'] == 'skipped':
+                            raise IndexTargetChanged('File generation was removed before publication.')
+                        if result['status'] == 'indexed':
+                            persistence.clear_retry_failure(event['file_path'])
+                            result.update(file_path=event['file_path'], operation=event['operation'])
+                            jobs.record_message_result(event, result)
+                    if result['status'] == 'indexed':
+                        progress.report({'stage': 'Completed', 'completed_chunks': count})
+                        return result
+        except IndexTargetChanged:
+            raise
         except FileTooLarge as error:
             check()
             result = {'status': 'skipped', 'reason': 'file_too_large', 'detail': str(error),
                       'size_bytes': error.size, 'limit_bytes': error.limit,
                       'file_path': event['file_path'], 'operation': event['operation']}
             # Commit removal, retry-state cleanup and the skip receipt together under the path lock.
-            with session.transaction():
+            with corpus_write():
                 persistence.delete_document(event['file_path'])
                 persistence.clear_retry_failure(event['file_path'])
                 jobs.record_message_result(event, result)
@@ -381,12 +498,13 @@ def run_file(event, stop: threading.Event, retry_budget=None):
             return result
         except NoExtractableText:
             check()
-            persistence.finish_generation({**request, 'chunk_count': 0})
+            with corpus_write():
+                finished = persistence.finish_generation({**request, 'chunk_count': 0})
+                if finished['status'] == 'skipped':
+                    raise IndexTargetChanged('File generation was removed before publication.')
             result = {'status': 'skipped', 'reason': 'no_text'}
         except DeliveryLost:
-            if request:
-                persistence.finish_generation({**request, 'chunk_count': count}, interrupted=True)
-                persistence.record_retry_failure(normalized)
+            interrupt_generation()
             raise
         except Exception as error:
             if transient(error):
@@ -399,15 +517,11 @@ def run_file(event, stop: threading.Event, retry_budget=None):
                 # file, and check() waits for Resume before any further work.
                 jobs.pause_provider(UUID(event['bulk_job_id']), event['bulk_run_number'],
                     'Batch paused after repeated transient failures. Resume to retry the pending file. ' + str(error), retry_budget.resume_epoch)
-                if request:
-                    persistence.finish_generation({**request, 'chunk_count': count}, interrupted=True)
-                    persistence.record_retry_failure(normalized)
+                interrupt_generation()
                 retry_budget.failures = 0
                 raise error.__cause__ or error
             if transient(error):
-                if request:
-                    persistence.finish_generation({**request, 'chunk_count': count}, interrupted=True)
-                    persistence.record_retry_failure(normalized)
+                interrupt_generation()
                 if event.get('bulk_job_id'):
                     jobs.backoff(UUID(event['bulk_job_id']), event['bulk_run_number'], retry_budget.resume_epoch,
                                  retry_budget.backoff_seconds())
@@ -415,14 +529,14 @@ def run_file(event, stop: threading.Event, retry_budget=None):
             result = {'status': 'cancelled' if isinstance(error, TaskCancelled) else
                       'unsupported' if isinstance(error, (UnsupportedFileFormatError, UnsupportedParserError)) else 'failed',
                       'error': str(error)[:4000]}
-            if request:
-                persistence.finish_generation({**request, 'chunk_count': count, 'error': str(error)}, interrupted=True)
-        if result['status'] == 'failed' or (request and result['status'] == 'cancelled'):
-            persistence.record_retry_failure(normalized)
-        if result['status'] in {'indexed','deleted','unchanged'} or result.get('reason') == 'no_text':
-            persistence.clear_retry_failure(event['file_path'])
-        result = {**result, 'file_path': event['file_path'], 'operation': event['operation']}
-        jobs.record_message_result(event, result)
+            interrupt_generation(str(error))
+        with corpus_write(allow_rebuild=result['status'] in {'deleted', 'cancelled'}):
+            if result['status'] == 'failed' and not request:
+                persistence.record_retry_failure(normalized)
+            if result['status'] in {'indexed','deleted','unchanged'} or result.get('reason') == 'no_text':
+                persistence.clear_retry_failure(event['file_path'])
+            result = {**result, 'file_path': event['file_path'], 'operation': event['operation']}
+            jobs.record_message_result(event, result)
         progress.report({'stage': 'Completed' if result['status'] == 'indexed' else
             'Retry deferred' if result.get('reason') == 'retry_policy' else
             'No text' if result.get('reason') == 'no_text' else

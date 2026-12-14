@@ -97,7 +97,7 @@ class OcrSettingTests(unittest.TestCase):
         request['profile'] = {'preparation_id': 'ocr-test'}
         with patch('app.services.index_version_service.publish_file_generation') as publish:
             result = PersistenceService(connection=connection).finish_generation(request)
-        publish.assert_called_once_with(connection, document_id, generation_id, request['profile'])
+        publish.assert_called_once_with(connection, document_id, generation_id, request['profile'], None)
         self.assertEqual(result['status'], 'indexed')
         query, params = connection.execute.call_args_list[2].args
         self.assertIn('ocr_requested=CASE', query)

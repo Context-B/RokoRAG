@@ -40,14 +40,14 @@ class CorpusTests(unittest.TestCase):
         self.rebuild=EmbeddingRebuildService(self.url)
         self.install('app.dataservices.crawl_scope_service.CrawlScopeService.get_scope',return_value=self.scope)
         self.inspect=self.install('app.services.native_file_service.NativeFileService.inspect',return_value={'generation':'1:vol:root:time:0','identity':'vol:folder:time:0'})
-        self.exists=self.install('app.services.native_file_service.NativeFileService.is_file',side_effect=lambda p:p in self.present)
+        self.exists=self.install('app.services.native_file_service.NativeFileService.is_file',side_effect=lambda p, **kwargs:p in self.present)
         self.install('app.services.embedding_rebuild_service.resolve_preparation',side_effect=lambda p:p)
         self.install('app.services.embedding_rebuild_service.validate_profile',side_effect=lambda p:p)
         self.install('app.services.index_version_service.validate_profile',side_effect=lambda p:p)
         self.install('app.services.search_service.query_vector',return_value=[1.,0.])
         self.install('app.services.embedding_rebuild_service.prepare_chunks',side_effect=lambda source,*args:source)
         self.install('app.services.embedding_rebuild_service.embed_with_overflow_recovery',side_effect=lambda texts,fn:((t,[1.,0.]) for t in texts))
-        self.install('app.services.pipeline_steps._normalize_file_change',side_effect=lambda e:{**e,'source_modified_ns':1})
+        self.install('app.services.pipeline_steps._normalize_file_change',side_effect=lambda e:{**e,'source_modified_ns':1,'source_size_bytes':4})
         self.install('app.services.file_identity_service.FileIdentityService.calculate',return_value=Mock(file_hash='hash',file_size=4,mime_type='text/plain'))
         self.parse=self.install('app.services.pipeline_steps._iter_parsed_chunks',side_effect=lambda *a:iter(['text']))
         self.install('app.services.embedding_rebuild_service.EmbeddingRebuildService.publish_deferred',return_value=False)
@@ -115,6 +115,24 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual((state.discovered,state.deleted,state.queued,state.phase),(2,1,3,'indexing'))
         self.assertEqual(publisher.file.await_count,2)
 
+    def test_submitted_count_is_visible_before_finalization(self):
+        """GIVEN a confirmed batch WHEN finalization has yet to run THEN the operator already sees its submitted count."""
+        self.discovered = [self.root + '/a.txt', self.root + '/b.txt']
+        finish = CorpusReconciliation.finish
+        def finish_while_file_is_busy(scan):
+            """Read the visible checkpoint and finalize with another connection holding a shared corpus lock."""
+            from app.services.index_version_service import INDEXING_GATE
+            state = self.jobs.get(scan.job_id)
+            self.assertEqual((state.phase, state.queued), ('publishing', 2))
+            with psycopg.connect(self.url) as worker:
+                worker.execute('SELECT pg_advisory_xact_lock_shared(%s)', (INDEXING_GATE,))
+                finish(scan)
+
+        # A lock regression must fail this test rather than deadlocking the runner.
+        with patch.dict(os.environ, PGOPTIONS='-c lock_timeout=3000'), patch.object(CorpusReconciliation, 'finish', finish_while_file_is_busy):
+            job, _ = self.sync()
+        self.assertEqual(self.jobs.get(job.job_id).phase, 'indexing')
+
     def test_incomplete_scan_cannot_delete_or_publish_and_can_resume(self):
         """
         GIVEN the corpus reconciliation case configured with job and req.
@@ -149,7 +167,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(self.rebuild.latest()['status'],'paused')
         self.assertFalse(self.rebuild.latest()['activated'])
         with psycopg.connect(self.url) as c: self.assertEqual(c.execute('SELECT count(*) FROM indexing.documents').fetchone()[0],1)
-        self.exists.side_effect=lambda p:False
+        self.exists.side_effect=lambda p, **kwargs:False
         self.rebuild.resume(job['id']);self.rebuild.work_once();self.rebuild.work_once()
         self.assertTrue(self.rebuild.latest()['activated'])
 

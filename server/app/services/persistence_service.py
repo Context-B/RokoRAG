@@ -1,3 +1,8 @@
+"""Persist file identity, staged chunks and searchable generations in PostgreSQL.
+
+Workers use PersistenceService with their delivery session so generation writes
+and publication participate in the worker's transaction.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -370,7 +375,7 @@ class PersistenceService:
                     from app.services.pipeline_steps import _resolve_embedding_profile
                     from app.services.embedding_preparation import resolve_preparation
                     profile = resolve_preparation(_resolve_embedding_profile())
-                publish_file_generation(connection, row[0], generation, profile)
+                publish_file_generation(connection, row[0], generation, profile, request.get('legacy_profile'))
                 connection.execute(
                     "DELETE FROM indexing.document_chunks WHERE document_id=%s AND embedding_generation_id IS DISTINCT FROM %s",
                     (row[0], generation))
