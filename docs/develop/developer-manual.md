@@ -92,6 +92,55 @@ The Docker TAR and Windows EXE contain release metadata and deployment code. Set
 
 From `server/build/dist`, use `..\..\..\build.ps1 docker-win` to invoke the root script.
 
+#### Configure the Windows installer for `wslc-win`
+
+Only the `wslc-win` build produces the Windows Setup EXE and reads `windows-installer.local.json`. The `all` target includes this build. You can skip this section for `docker-win`, `docker-server` and `native`.
+
+Run these commands from the repository root. All filenames in the table are relative to `server/build/`.
+
+| Command | Installer configuration | Release configuration |
+| --- | --- | --- |
+| `.\build.ps1 docker-win` | None. This target produces archives and skips Setup. | `build.local.json` if present, otherwise `build.json` |
+| `.\build.ps1 wslc-win` or `.\build.ps1 all` | `windows-installer.local.json` | `ReleaseBuildConfig` from the installer JSON, otherwise `windows-release.json` |
+
+For a first Setup build, copy the [example configuration](../../server/build/windows-installer.example.json) to **`server/build/windows-installer.local.json`**. Keep an existing local copy. Git ignores this file. To keep it elsewhere, run `.\build.ps1 wslc-win -InstallerConfig C:\RokoRAG\config\windows-installer.local.json`. Use `-Config` to override the release configuration independently.
+
+The following example includes optional settings for local upgrade testing and repackaging. Replace the tool paths and checksum for your machine. Relative paths inside the JSON resolve from the directory containing the JSON file. Use doubled backslashes in JSON strings for Windows paths.
+
+```json
+{
+  "ReleaseBuildConfig": "windows-release.json",
+  "PythonRuntimeZip": "C:\\RokoRAG\\tools\\python-3.13.17-embed-amd64.zip",
+  "PythonRuntimeSha256": "REPLACE_WITH_THE_PUBLISHED_SHA256",
+  "Version": "0.2.24",
+  "Wix": "C:\\RokoRAG\\tools\\wix-6.0.2\\wix.exe",
+  "UpgradeInstalledRelease": true,
+  "NativeRelease": "C:\\RokoRAG\\releases\\rc-001\\native",
+  "ApplicationRelease": "C:\\RokoRAG\\releases\\rc-001\\application"
+}
+```
+
+| Setting | When needed | Purpose |
+| --- | --- | --- |
+| `ReleaseBuildConfig` | Optional | Selects the configuration for building Native and the application. Omit it to use the repository's `server/build/windows-release.json`, including when the installer JSON lives elsewhere. |
+| `PythonRuntimeZip` | Required | Windows x64 embeddable Python 3.13 ZIP bundled with Setup so the deployment helper can run without a separate Python installation. |
+| `PythonRuntimeSha256` | Required | Published 64-character SHA-256 checksum for that exact ZIP. The build stops if the archive differs. Update both Python settings together. |
+| `Version` | Required | Minimum numeric installer version. Each build reserves an unused version for Setup and both MSIs. Failed builds consume their numbers too. |
+| `Wix` | Required | Path to the WiX 6.0.2 executable that compiles the MSIs and Setup EXE. See [build prerequisites](../../server/deployment/windows-installer/README.md#build-inputs) for the required extensions. |
+| `UpgradeInstalledRelease` | Optional | Set to `true` to verify the active installation on the build PC, if present, and target it for upgrade with a higher version. Omit or set to `false` to skip detection. For an explicit upgrade source, supply `UpgradeFrom` and `UpgradeFromManifest` together with detection disabled. |
+| `NativeRelease` | Prepared releases only | Directory containing the extracted Windows Native ZIP, including `release-manifest.json`. |
+| `ApplicationRelease` | Prepared releases only | Directory containing the extracted Linux x64 server TAR, including `release-manifest.json` and the registry image references. |
+
+**Rebuild Setup from existing releases.** For normal builds, omit both release directories. The root script extracts fresh archives into temporary directories, writes their paths to a temporary `prepared.json` and removes the staging files after the build. Your local JSON stays unchanged.
+
+To iterate on the installer without rebuilding Native or the images, retain the matching signed Native ZIP and server TAR from a coordinated build such as `.\build.ps1 all`. Extract each archive into its own directory and set the two paths above to the directories containing the manifests. Then run the installer script directly from the repository root.
+
+```powershell
+.\server\build\build-windows-installer.ps1 -UsePreparedRelease
+```
+
+This produces a new `server/build/dist/RokoRAG-Setup-<installer-version>.exe`. The direct script writes to `dist/`, while the root build places Setup in `dist/wslc/`.
+
 ### Package and publish WSLC Help
 
 The WSLC release download is the signed Setup EXE. Build from the intended local release snapshot. The default build embeds the full guide. Use the second command when you want every Help link to open a local **No help** page.
