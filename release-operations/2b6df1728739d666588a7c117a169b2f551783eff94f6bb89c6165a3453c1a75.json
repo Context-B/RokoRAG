@@ -184,6 +184,15 @@
       "digest": "sha256:8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69",
       "managed": true,
       "tag": "content-8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69"
+    },
+    {
+      "service": "mcp-tunnel-manager",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-mcp-tunnel-manager",
+      "digest": "sha256:a514bb54ede52176a6b5fa6c8c9de6ae5b08c81a491b7db1e48028b7ac202481",
+      "managed": true,
+      "tag": "content-a514bb54ede52176a6b5fa6c8c9de6ae5b08c81a491b7db1e48028b7ac202481"
     }
   ],
   "sources": {
