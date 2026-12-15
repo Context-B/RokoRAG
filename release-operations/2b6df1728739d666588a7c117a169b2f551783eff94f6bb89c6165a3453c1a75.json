@@ -256,6 +256,14 @@
       "digest": "sha256:5a5e99a7124462fd7fd94d900ca067bf0fe68adb533ae567991630b14264f664",
       "managed": true,
       "tag": "content-5a5e99a7124462fd7fd94d900ca067bf0fe68adb533ae567991630b14264f664"
+    },
+    {
+      "service": "native-gateway",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/envoyproxy/envoy",
+      "digest": "sha256:be87c8b52663c1164a5bdf3c5419017a269cb3d8c74be1ec93638a71f1ffbd4b",
+      "managed": false
     }
   ],
   "sources": {
