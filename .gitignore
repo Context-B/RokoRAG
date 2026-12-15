@@ -6,6 +6,9 @@
 **/*.pyc
 **/.venv/
 
+# Local architecture proposal
+/docs/develop/future_architecture.md
+
 # Private review records belong in the security companion project.
 **/SECURITY_IMPLEMENTATION_PLAN.md
 **/SECURITY_STRATEGY_REVIEW.md

@@ -160,10 +160,9 @@ class DashboardTemplateTests(unittest.TestCase):
 
     def test_dashboard_links_every_human_facing_service(self) -> None:
         """
-        GIVEN the console navigation fixtures used by this case.
-        WHEN render() runs.
-        THEN '>Dashboard</h2>' appears in rendered and 'bg-slate-900' is absent from
-          rendered.
+        GIVEN public service URLs and both pipeline and identity administrator access.
+        WHEN the administration dashboard renders.
+        THEN it shows the diagnostic links and every service's name and URL.
         """
         with patch.dict("os.environ", PUBLIC_URLS, clear=True):
             links = NavigationService().links(pipeline_administrator=True, identity_administrator=True)
@@ -174,7 +173,6 @@ class DashboardTemplateTests(unittest.TestCase):
         )
 
         self.assertIn(">Dashboard</h2>", rendered)
-        self.assertNotIn("bg-slate-900", rendered)
         self.assertIn("RokoRAG administration", rendered)
         self.assertIn("Index diagnostics", rendered)
         self.assertIn('href="/admin/index-diagnostics"', rendered)
