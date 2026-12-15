@@ -1,0 +1,23 @@
+{
+  "tag": "v0.2.104-preview.1",
+  "operation": "publish",
+  "status": "pending",
+  "sources": {
+    "application": "8761f30ae6153eda695769b4b77148237787305b",
+    "native": "8761f30ae6153eda695769b4b77148237787305b"
+  },
+  "remoteTags": {
+    "application": {
+      "repository": "Context-B/RokoRAG",
+      "object": "e3e41cfc3e79c4da8d2e49be37d998fec2771213",
+      "commit": "8761f30ae6153eda695769b4b77148237787305b"
+    },
+    "native": {
+      "repository": "Context-B/RokoRAG",
+      "object": "e3e41cfc3e79c4da8d2e49be37d998fec2771213",
+      "commit": "8761f30ae6153eda695769b4b77148237787305b"
+    }
+  },
+  "preparedChecksums": {},
+  "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-7py0y2wy"
+}
