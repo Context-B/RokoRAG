@@ -202,6 +202,15 @@
       "digest": "sha256:8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69",
       "managed": true,
       "tag": "content-8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69"
+    },
+    {
+      "service": "mcp-direct",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-mcp-direct",
+      "digest": "sha256:8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69",
+      "managed": true,
+      "tag": "content-8365ea9086cbf68b687955ceac050ffe68565c24895d930a39fde12bd5979d69"
     }
   ],
   "sources": {
