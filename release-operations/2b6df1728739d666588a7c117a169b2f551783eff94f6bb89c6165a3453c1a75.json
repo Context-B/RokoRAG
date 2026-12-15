@@ -41,6 +41,14 @@
       "tag": "content-57cb43a9ce0f1d0c3808ffb5843d62ff1e9009ac7182c3adee080ba2b7b3bc1a"
     },
     {
+      "service": "oauth2-proxy",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "quay.io/oauth2-proxy/oauth2-proxy",
+      "digest": "sha256:a6d60e44288b954ff1a11ed438d1196a2c3a56c64d42f7b22d5846789e5bf614",
+      "managed": false
+    },
+    {
       "service": "signoz-authz",
       "variant": "default",
       "platform": "linux/amd64",
@@ -127,6 +135,14 @@
       "managed": false
     },
     {
+      "service": "one-time-clickhouse-user-scripts",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/clickhouse/clickhouse-server",
+      "digest": "sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "managed": false
+    },
+    {
       "service": "clickhouse",
       "variant": "default",
       "platform": "linux/amd64",
@@ -135,7 +151,7 @@
       "managed": false
     },
     {
-      "service": "otel-collector",
+      "service": "one-time-signoz-schema-migrator",
       "variant": "default",
       "platform": "linux/amd64",
       "repository": "docker.io/signoz/signoz-otel-collector",
@@ -148,6 +164,14 @@
       "platform": "linux/amd64",
       "repository": "docker.io/signoz/signoz-community",
       "digest": "sha256:2b14e5af8d9d2c642c50148aed440d941220820fa2662b30edd4c9c30a4052e1",
+      "managed": false
+    },
+    {
+      "service": "otel-collector",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/signoz/signoz-otel-collector",
+      "digest": "sha256:283adc9cc900551c4820e12e07e718839a7161472371363eceb68b089b06f1f6",
       "managed": false
     },
     {
