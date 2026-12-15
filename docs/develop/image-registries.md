@@ -121,7 +121,29 @@ Copy the `sha256:…` digest from the push. On a different Linux engine run `doc
 
 From the repository root in the configured PowerShell window run `.\build.ps1 docker-server` for the Linux server TAR or `.\build.ps1 wslc-win -no-sign` for a development Windows installer. The build checks source manifests and pushes a small image to `rokorag-registry-check:preflight` before compiling. The release records immutable image references. A registry override must serve those same digests.
 
-On the development target set the same variables **before first setup**. Launch `bash ./setup.sh` as the login user on Linux; the script preserves the source variables when elevating. On Windows launch `.\RokoRAG-Setup-<installer-version>-unsigned-test.exe` from the configured PowerShell session. For a production install start in a fresh shell without overrides. To clear the two example variables in the current shell use `unset ROKORAG_IMAGE_REPOSITORY ROKORAG_DOCKERHUB_REGISTRY` in Bash or `Remove-Item Env:ROKORAG_IMAGE_REPOSITORY, Env:ROKORAG_DOCKERHUB_REGISTRY` in PowerShell.
+On the development target set the same variables **before first setup**. On Linux launch `bash ./setup.sh` as the login user. The script preserves the source variables when elevating. To clear the two example variables in Bash use `unset ROKORAG_IMAGE_REPOSITORY ROKORAG_DOCKERHUB_REGISTRY`.
+
+On Windows launch the Setup EXE from the configured PowerShell session. For each missing process variable, Setup checks the signed-in user's persisted setting, then the machine setting. A fresh terminal alone will not clear persistent overrides. For a production test, check all three scopes before launching Setup.
+
+To verify a development build on a fresh Windows VM, set the two user variables from a separate terminal while leaving the original PowerShell session open. Confirm the original session has no process overrides with `Get-ChildItem Env:ROKORAG*`, then launch the new Setup EXE from that session. After the deployment starts, inspect the locations recorded for this installation.
+
+```powershell
+Get-ChildItem 'HKCU:\Software\Context B\RokoRAG\ImageSources' | Get-ItemProperty
+Get-Content "$env:LOCALAPPDATA\RokoRAG\deployments\rokorag\image-sources\*.json"
+```
+
+Check that the installer version has the expected repository and cache, and that the deployment JSON contains the same values under `rokorag` and `docker.io`. Verify the development registry serves the Keycloak manifest and Setup reaches **Finish**.
+
+**Retry a failed first install.** Correct the Windows user settings on the installation PC, then click **Retry** in the open wizard. For example, substitute your own development endpoints in these commands.
+
+```powershell
+[Environment]::SetEnvironmentVariable('ROKORAG_IMAGE_REPOSITORY', 'images.example.net/rokorag', 'User')
+[Environment]::SetEnvironmentVariable('ROKORAG_DOCKERHUB_REGISTRY', 'hub-cache.example.net', 'User')
+```
+
+Setup checks for changes to persisted settings at the start of each fresh installation attempt, including after a restart. A changed setting takes precedence over the open wizard's inherited value. Setting `$env:` in a separate PowerShell session only affects that session and its children. The Windows registry entry records the original launch. Check the deployment JSON for the latest attempt. An earlier empty `{}` or incorrect selection can be replaced without editing files. Image digests stay pinned.
+
+Once Setup verifies the Console and activates the release, subsequent starts keep that selection. Upgrades select sources for the incoming manifest independently and preserve reviewed choices during rollback.
 
 | Symptom | What to check |
 | --- | --- |
@@ -130,4 +152,4 @@ On the development target set the same variables **before first setup**. Launch 
 | Push denied | Log in on the builder and check write permission for the destination namespace, including the preflight repository. |
 | Pull denied | Check the target's read access with a digest-qualified pull. |
 | Manifest unknown | Compare the exact repository path and digest. Replacing a tag does not restore a deleted manifest. |
-| Pull goes to the production registry | Check the launching shell, use the setup entry point, and check whether this release has already recorded its source selection. |
+| Pull goes to the production registry | For an unfinished Windows install, correct the user settings and retry. Compare the deployment JSON with the expected repository and cache. |

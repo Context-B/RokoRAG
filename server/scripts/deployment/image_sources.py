@@ -1,8 +1,9 @@
 """Resolve release image locations for builds, Linux installs and WSLC helpers.
 
 Use upstream for third-party inputs and resolve for manifest entries. The
-receipt function snapshots non-secret environment overrides in installation
-state so a resumed release keeps its original source selection.
+receipt function snapshots non-secret overrides in installation state.
+refresh_attempt replaces that file only at the start of a fresh Windows
+install attempt. Both use the manifest hash to isolate release selections.
 """
 import json
 import os
@@ -61,6 +62,27 @@ def resolve(item, sources):
     return upstream(ref, sources)
 
 
+def _receipt_path(root, state):
+    """Return the state file for one release directory, independent of its installer version."""
+    name = file_checksum(Path(root) / 'release-manifest.json')
+    return Path(state) / 'image-sources' / (name + '.json')
+
+
+def refresh_attempt(root, state, environment):
+    """Replace provisional Windows sources from a complete variable map before planning.
+
+    The single fresh-install host supplies every supported variable, including
+    blanks for cleared settings. Invalid input must leave the last attempt intact.
+    """
+    from shared.native_enrollment import atomic_write
+
+    if not isinstance(environment, dict) or set(environment) != set(VARIABLES.values()) or not all(
+            isinstance(value, str) for value in environment.values()):
+        raise ValueError('Expected all Windows image source settings for this installation attempt.')
+    selected = overrides(environment)
+    atomic_write(_receipt_path(root, state), json.dumps(selected))
+
+
 def receipt(root, state, *, capture=False):
     """Read the release-specific source map, capturing it once before mutation.
 
@@ -69,9 +91,8 @@ def receipt(root, state, *, capture=False):
     without overwriting a competing installer's first selection.
     """
     import tempfile
-    name = file_checksum(Path(root) / 'release-manifest.json')
-    directory = Path(state) / 'image-sources'
-    path = directory / (name + '.json')
+    path = _receipt_path(root, state)
+    directory = path.parent
     if path.is_file():
         return json.loads(path.read_text(encoding='utf-8'))
     environment = dict(os.environ)

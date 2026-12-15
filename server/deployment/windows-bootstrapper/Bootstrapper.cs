@@ -114,9 +114,7 @@ internal sealed class Bootstrapper : BootstrapperApplication
         {
             var version = engine.GetVariableVersion("WixBundleVersion");
             using var sources = Registry.CurrentUser.CreateSubKey(@"Software\Context B\RokoRAG\ImageSources\" + version);
-            foreach (var variable in new[] { "ROKORAG_IMAGE_REPOSITORY", "ROKORAG_DOCKERHUB_REGISTRY",
-                                             "ROKORAG_GHCR_REGISTRY", "ROKORAG_QUAY_REGISTRY" })
-                sources.SetValue(variable, Environment.GetEnvironmentVariable(variable) ?? "");
+            InstallerImageSources.Capture(sources, Environment.GetEnvironmentVariable);
         }
         // The installed wizard may stay open while a standalone uninstall asks for
         // confirmation. Its normal window handoff would swallow that request.

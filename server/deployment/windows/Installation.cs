@@ -73,12 +73,14 @@ internal sealed partial class Installation(DeploymentProfile profile, string pro
     internal JsonObject Plan() => JsonNode.Parse(Helper("plan"))!.AsObject();
 
     public void Execute(bool apply, InstallInputs? inputs = null, Action<string>? progress = null, EventWaitHandle? stop = null,
-        EventWaitHandle? publish = null, int? maintenancePort = null, Action<string>? activity = null)
+        EventWaitHandle? publish = null, int? maintenancePort = null, Action<string>? activity = null,
+        Dictionary<string, string>? freshSources = null)
     {
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(release, "release-manifest.json")))!.AsObject();
         if ((string?)manifest["platform"] != "linux/amd64" || (string?)manifest["artifact"] != "docker")
             throw new InvalidDataException("Select an extracted linux-amd64 RokoRAG application release.");
-        if (apply) Helper("capture-image-sources");
+        if (apply && freshSources != null) Helper("refresh-image-sources", JsonSerializer.Serialize(freshSources));
+        else if (apply) Helper("capture-image-sources");
         var plan = Plan();
         Runtime.Validate(plan);
         var origin = new UriBuilder("https", (string)profile.Document["ingress"]!["hostname"]!, profile.HttpsPort).Uri;

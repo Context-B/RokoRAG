@@ -1,7 +1,8 @@
 """Bridge the Windows SDK executor to the shared RokoRAG deployment rules.
 
 The C# entry point calls main with a profile, release and isolated state root.
-Planning reads only files. Enrollment contacts Native and persists credentials.
+Planning reads only files. Image source actions save per-release registry
+selections. Enrollment contacts Native and persists credentials.
 Preparation writes scoped mounts for the executor. Secrets never enter the plan.
 """
 from urllib.parse import urlsplit, urlunsplit
@@ -200,7 +201,8 @@ def main():
         print(json.dumps(profile))
         return
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['plan', 'capture-image-sources', 'enroll', 'prepare', 'key', 'generator', 'administrator',
+    parser.add_argument('action', choices=['plan', 'capture-image-sources', 'refresh-image-sources',
+                                          'enroll', 'prepare', 'key', 'generator', 'administrator',
                                           'verify-gateway', 'images', 'verify-restored-database', 'restore-credentials', 'backup-worker', 'reconcile-claude-signin', 'certificate',
                                           'import-certificate', 'generate-certificate'])
     for arg in ('profile', 'release', 'base'):
@@ -211,6 +213,10 @@ def main():
     config = load_profile(args.profile)
     state = args.base / config['stack']
     with installation_base(args.base):
+        if args.action == 'refresh-image-sources':
+            from scripts.deployment.image_sources import refresh_attempt
+            refresh_attempt(args.release, state, json.load(sys.stdin))
+            return
         if args.action == 'capture-image-sources':
             from scripts.deployment.image_sources import receipt
             receipt(args.release, state, capture=True)

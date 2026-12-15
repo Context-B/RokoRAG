@@ -342,6 +342,15 @@ internal static class SetupInstallation
         {
             int? maintenancePort = maintenance ? AllocateProbePort(ConsoleUri().Port) : null;
             installation = Open(Source);
+            // Only an unfinished fresh install may replace its provisional
+            // selection. Maintenance and rollback must reuse the reviewed images.
+            Dictionary<string, string>? freshSources = null;
+            if (!maintenance && transaction == null && !File.Exists(CompletedPath) && SetupRelease.Active == null)
+            {
+                using var sources = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Context B\RokoRAG\ImageSources\" + SetupRelease.Incoming.Version);
+                freshSources = RokoRAG.Bootstrap.InstallerImageSources.ForAttempt(sources, Environment.GetEnvironmentVariable);
+            }
             installation.Execute(true, inputs, value =>
             {
                 // Serialize leaving an interruptible stage with the installer's final
@@ -378,7 +387,7 @@ internal static class SetupInstallation
                 Installation.Write(CompletedPath, "ready");
                 Set("ready", startupWarning);
                 stage = "ready";
-            }, stop, publish, maintenancePort, detail => { activity = detail; Set(stage); });
+            }, stop, publish, maintenancePort, detail => { activity = detail; Set(stage); }, freshSources);
             Set("stopped");
             return 0;
         }
