@@ -83,6 +83,15 @@
       "digest": "sha256:8304e9e016a2364f90ea1b259387d48fb5ad98b8c535a8759fcc73b75197ad57",
       "managed": true,
       "tag": "content-8304e9e016a2364f90ea1b259387d48fb5ad98b8c535a8759fcc73b75197ad57"
+    },
+    {
+      "service": "fastembed",
+      "variant": "gpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-fastembed",
+      "digest": "sha256:c12a556f1b0afaecd36c37a011f6ca5b529f261c0c0087c5d74b83834529303e",
+      "managed": true,
+      "tag": "content-c12a556f1b0afaecd36c37a011f6ca5b529f261c0c0087c5d74b83834529303e"
     }
   ],
   "sources": {
