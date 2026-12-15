@@ -61,6 +61,7 @@ public partial class SetupWindow : Window
     (SetupInstallation.Status Status, bool Locked, bool NeedsSetup, bool NeedsSettings)? displayedControl;
 
     bool resumeBackupSelection;
+    string? verifiedRestartMode;
 
     void OpenHelp(object sender, RoutedEventArgs e) => OpenHelpTopic("index");
 
@@ -141,6 +142,11 @@ public partial class SetupWindow : Window
                         openUpdateReview ? "Update review requested for completed install" : "Completed installation";
                     ShowInstalledSetup(openUpdateReview); return;
                 }
+                // Closing the wizard does not complete Windows servicing. Handle
+                // a relaunch before probing the network, profile, storage or WSL.
+                if (TryShowPendingRestart(Microsoft.Win32.Registry.CurrentUser)) return;
+                // A resume switch selects a page. Only a new boot proves a restart.
+                prerequisiteResume = verifiedRestartMode ?? prerequisiteResume;
                 await Task.Run(() => { address = SetupInstallation.SuggestAddress(); port = SetupInstallation.SuggestPort(); });
                 Restore();
                 if (prerequisiteResume != null)
@@ -149,7 +155,7 @@ public partial class SetupWindow : Window
                     advanced = prerequisiteResume == "--resume-prerequisites-advanced";
                     resumeBackupSelection = prerequisiteResume == "--resume-prerequisites-restore";
                     useGeneratedCertificate = !advanced && !File.Exists(SetupInstallation.ProfilePath);
-                    openingRoute = "Resuming the prerequisite check after restart";
+                    openingRoute = "Resuming the Windows prerequisite check";
                 }
                 Render();
             }
@@ -287,7 +293,7 @@ public partial class SetupWindow : Window
             $"\n\nWSL Containers is configured to use {memory} of RAM{processors}\n\nAllow 16 GiB or more of Windows RAM depending on index size.";
     }
 
-    void Render()
+    void RenderPageHeader()
     {
         ShowActivity("");
         primaryAction = null;
@@ -300,6 +306,11 @@ public partial class SetupWindow : Window
         Next.Content = step switch { 6 => "_Install", 7 => "_Retry", 8 => "_Open Console", _ => "_Next" };
         Next.IsEnabled = true;
         collect = () => { };
+    }
+
+    void Render()
+    {
+        RenderPageHeader();
         switch (step)
         {
             case 0:
@@ -501,25 +512,29 @@ public partial class SetupWindow : Window
                 (!SetupInstallation.CanTuneDraft() || !DriveInfo.GetDrives().Any(d => d.DriveType == DriveType.Fixed && DriveError(d.Name) == null)))
                 throw new IOException(error);
             Report("Checking Windows and WSL Containers");
-            bool ready = await Task.Run(SetupInstallation.WslReady);
-            if (!ready)
+            if (await Task.Run(SetupInstallation.WslProblem) is string initialProblem)
             {
+                installSteps.Add((DateTimeOffset.UtcNow, initialProblem));
                 Report("Requesting Windows approval to update WSL Containers");
                 using var machine = await RequestWindowsApproval("install or update WSL Containers");
                 Report("Installing or updating WSL Containers prerequisites");
-                var result = await Task.Run(() => machine.Run(new { operation = "prerequisites", reportProgress = true },
+                var result = await Task.Run(() => machine.Run(new { operation = "prerequisites", reportProgress = true,
+                        resumingPrerequisites = verifiedRestartMode != null },
                     message => Dispatcher.Invoke(() => Report(message))));
                 if ((bool?)result["restart"] == true)
                 {
-                    SetupInstallation.ResumeAtSignIn(advanced, replacementInput.HasValue || resumeBackupSelection);
                     var reason = (string?)result["reason"] ?? "Windows reported that a prerequisite needs a restart.";
-                    Feedback.Text = $"{reason} RokoRAG Setup will reopen at sign-in.";
-                    AddRestartButton(() => RequestRestart(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0"));
+                    ShowRestart(reason, Microsoft.Win32.Registry.CurrentUser);
                     return;
                 }
                 Report("Verifying WSL Containers after the update");
-                if (!await Task.Run(SetupInstallation.WslReady))
-                    throw new InvalidOperationException("The required WSL version or container components are still missing.");
+                if (await Task.Run(SetupInstallation.WslProblem) is string problem)
+                    throw new InvalidOperationException(problem);
+            }
+            if (verifiedRestartMode != null)
+            {
+                SetupInstallation.CompleteRestart(Microsoft.Win32.Registry.CurrentUser);
+                verifiedRestartMode = null;
             }
             host = WindowsHost.Check();
             Feedback.Text = PcReadiness(host, draftResources);
@@ -548,18 +563,84 @@ public partial class SetupWindow : Window
 
     sealed class FieldValidationException : Exception { }
 
-    internal static async Task RequestRestart(string executable, string arguments)
+    const string ManualRestart = "You can restart Windows manually. Save your work, choose Start → Power → Restart, " +
+        "then sign back in with the same account. If Setup does not reopen, launch RokoRAG Setup again.";
+
+    internal bool TryShowPendingRestart(Microsoft.Win32.RegistryKey user)
     {
-        using var process = Process.Start(new ProcessStartInfo(executable, arguments)
+        var (mode, rebooted) = SetupInstallation.RestartStatus(user);
+        verifiedRestartMode = rebooted ? mode : null;
+        if (mode == null || rebooted) return false;
+        openingRoute = "Waiting for Windows to restart";
+        step = 1;
+        advanced = mode == "--resume-prerequisites-advanced";
+        resumeBackupSelection = mode == "--resume-prerequisites-restore";
+        RenderPageHeader();
+        ShowRestart("Windows still needs to restart to finish setting up WSL Containers.", user);
+        return true;
+    }
+
+    internal void ShowRestart(string reason, Microsoft.Win32.RegistryKey user)
+    {
+        // Do not offer navigation into the configuration pages until the
+        // next boot. A pending-restart launch has no initialized draft yet.
+        Heading.Text = "Restart Windows to continue";
+        Description.Text = reason + " Closing and reopening Setup will not finish this step.";
+        Back.Visibility = Visibility.Collapsed;
+        Next.IsEnabled = false;
+        try
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-        }) ?? throw new IOException("Windows could not start the restart command.");
+            SetupInstallation.ResumeAtSignIn(user, advanced, replacementInput.HasValue || resumeBackupSelection);
+            Feedback.Text = "Save your work. Choose Restart now or use Start → Power → Restart. " +
+                "Windows may ask for administrator approval. Setup will reopen when you sign back in.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // A policy blocking RunOnce must not strand the user in the prerequisite check.
+            Feedback.Text = $"Setup could not schedule automatic resume. {ManualRestart}";
+        }
+        AddRestartButton(() => RequestRestart(RunRestartCommand));
+    }
+
+    internal static async Task RequestRestart(Func<ProcessStartInfo, Task> run)
+    {
+        // Restart only this PC, with no countdown or forced closure of unsaved work.
+        string shutdown = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+        const string arguments = "/r /t 0";
+        try
+        {
+            await run(new ProcessStartInfo(shutdown, arguments)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            });
+        }
+        // ERROR_ACCESS_DENIED and ERROR_PRIVILEGE_NOT_HELD can occur on launch
+        // or as shutdown.exe's exit code. Elevate only this fixed command once.
+        catch (Win32Exception error) when (error.NativeErrorCode is 5 or 1314)
+        {
+            await run(new ProcessStartInfo(shutdown, arguments)
+            {
+                UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+            });
+        }
+    }
+
+    internal static async Task RunRestartCommand(ProcessStartInfo command)
+    {
+        using var process = Process.Start(command) ?? throw new IOException("Windows could not start the restart command.");
+        if (command.UseShellExecute)
+        {
+            // Shell elevation does not support redirecting the child process streams.
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new Win32Exception(process.ExitCode);
+            return;
+        }
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await Task.WhenAll(output, error, process.WaitForExitAsync());
         if (process.ExitCode == 0) return;
         string diagnostic = string.Join(" ", new[] { error.Result.Trim(), output.Result.Trim() }.Where(s => s.Length != 0));
-        throw new IOException($"Windows exit code {process.ExitCode}. {diagnostic}".TrimEnd());
+        throw new Win32Exception(process.ExitCode, $"Windows exit code {process.ExitCode}. {diagnostic}".TrimEnd());
     }
 
     internal Button AddRestartButton(Func<Task> request)
@@ -574,11 +655,14 @@ public partial class SetupWindow : Window
             {
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 await request();
-                Feedback.Text = "Restart requested. RokoRAG Setup will resume when you sign back in.";
+                Feedback.Text = "Restart requested. Sign back in with the same account and reopen Setup if it does not start automatically.";
             }
             catch (Exception error)
             {
-                Feedback.Text = $"Windows could not restart this PC. {error.Message}\n\nTry again, or choose Start → Power → Restart and sign back in to resume Setup.";
+                // ERROR_CANCELLED is the normal result of declining the UAC prompt.
+                var reason = error is Win32Exception { NativeErrorCode: 1223 }
+                    ? "Restart approval was canceled." : $"Windows could not restart this PC. {error.Message}";
+                Feedback.Text = $"{reason}\n\n{ManualRestart}";
                 restart.IsEnabled = Back.IsEnabled = true;
             }
         };

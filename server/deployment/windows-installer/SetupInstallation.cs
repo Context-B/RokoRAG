@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text.Json;
@@ -179,18 +180,34 @@ internal static class SetupInstallation
         return 9443;
     }
 
-    internal static bool WslReady()
+    internal static string? WslProblem()
+    {
+        var cli = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe");
+        return CheckWsl(cli, WslMinimum(), File.Exists,
+            () => Commands.Run(Path.Combine(Environment.SystemDirectory, "wsl.exe"), ["--version"]),
+            () => Microsoft.WSL.Containers.WslcService.GetMissingComponents());
+    }
+
+    internal static string? CheckWsl(string cli, Version minimum, Func<string, bool> exists,
+        Func<string> readVersion, Func<IReadOnlyList<Microsoft.WSL.Containers.Component>> missingComponents)
     {
         // The inbox wsl.exe can prompt to update instead of reporting a version.
         // Without the Containers CLI we already know the WSL package needs attention.
-        if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WSL", "wslc.exe")))
-            return false;
+        if (!exists(cli)) return $"The WSL Containers command is missing from {cli}. Setup requires WSL {minimum} or later.";
         string report;
-        try { report = Commands.Run(Path.Combine(Environment.SystemDirectory, "wsl.exe"), ["--version"]).Replace("\0", "").TrimStart('\uFEFF'); }
-        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        // Redirected wsl.exe output may be UTF-16. Match the first numeric version
+        // independently of the localized label, before kernel and Windows versions.
+        try { report = readVersion().Replace("\0", "").TrimStart('\uFEFF'); }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return $"Could not run wsl.exe --version. {error.Message}";
+        }
         var version = System.Text.RegularExpressions.Regex.Match(report, @"\d+\.\d+\.\d+(?:\.\d+)?").Value;
-        return Version.TryParse(version, out var current) && current >= WslMinimum()
-            && Microsoft.WSL.Containers.WslcService.GetMissingComponents().Count == 0;
+        if (!Version.TryParse(version, out var current)) return "Setup could not read a WSL version from wsl.exe --version.";
+        if (current < minimum) return $"Windows reports WSL {current}. Setup requires WSL {minimum} or later.";
+        var missing = missingComponents();
+        if (missing.Count == 0) return null;
+        return $"WSL {current} is installed. The WSL Containers SDK reports missing components: {string.Join(", ", missing)}.";
     }
 
 
@@ -208,10 +225,56 @@ internal static class SetupInstallation
         Installation.Write(ResumePath, JsonSerializer.Serialize(state));
     }
 
-    internal static void ResumeAtSignIn(bool advanced, bool restoreBackup)
+    const string ProductKey = @"Software\Context B\RokoRAG";
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BootEnvironment
     {
-        using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce");
+        public Guid BootIdentifier;
+        public uint FirmwareType;
+        public ulong BootFlags;
+    }
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQuerySystemInformation(int informationClass, out BootEnvironment environment,
+        int length, out int returned);
+
+    internal static Guid CurrentBoot()
+    {
+        // SystemBootEnvironmentInformation (90) identifies this Windows boot,
+        // independent of user logons, wall clock adjustments and wizard restarts.
+        const int systemBootEnvironmentInformation = 90;
+        int status = NtQuerySystemInformation(systemBootEnvironmentInformation, out var boot,
+            Marshal.SizeOf<BootEnvironment>(), out _);
+        if (status < 0 || boot.BootIdentifier == Guid.Empty)
+            throw new IOException($"Setup could not verify the Windows boot identifier (0x{status:X8}).");
+        return boot.BootIdentifier;
+    }
+
+    internal static (string? Mode, bool Rebooted) RestartStatus(RegistryKey user)
+    {
+        using var product = user.OpenSubKey(ProductKey);
+        if (product?.GetValue("PendingWslRestart") is not string saved) return (null, false);
+        string[] parts = saved.Split(' ', 2);
+        if (parts.Length != 2 || !Guid.TryParse(parts[0], out var boot) || !ElevatedLaunch.PrerequisiteResume(parts[1]))
+            return (null, false);
+        return (parts[1], boot != CurrentBoot());
+    }
+
+    internal static void CompleteRestart(RegistryKey user)
+    {
+        using var product = user.OpenSubKey(ProductKey, writable: true);
+        product?.DeleteValue("PendingWslRestart", false);
+    }
+
+    internal static void ResumeAtSignIn(RegistryKey user, bool advanced, bool restoreBackup)
+    {
         string mode = restoreBackup ? "--resume-prerequisites-restore" : advanced ? "--resume-prerequisites-advanced" : "--resume-prerequisites";
+        // RunOnce can be consumed by signing out and back in without a reboot.
+        // Keep the original boot and navigation mode together across sign-ins.
+        using var product = user.CreateSubKey(ProductKey);
+        product.SetValue("PendingWslRestart", $"{CurrentBoot():D} {mode}");
+        using var run = user.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce");
         run.SetValue("RokoRAGSetup", $"\"{Exe}\" {mode}");
     }
 

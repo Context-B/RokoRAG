@@ -183,6 +183,7 @@ try {
     $mount = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\' + $fixtureKey
     $fakeVendor = 'C:\RokoRAG-uninstall-fixture'
     $run = $fixtureHive.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\RunOnce')
+    $settings = $fixtureHive.CreateSubKey('Software\Context B\RokoRAG')
     $certs = $fixtureHive.CreateSubKey('Software\Microsoft\SystemCertificates\Root\Certificates')
     try {
         $ownedThumb = '1' * 40
@@ -191,13 +192,16 @@ try {
         $certs.CreateSubKey($otherThumb).Dispose()
         $run.SetValue('RokoRAGSetup','"' + $fakeVendor + '\Programs\RokoRAG.Setup.exe"')
         $run.SetValue('Unrelated','untouched')
+        $settings.SetValue('PendingWslRestart', ([guid]::NewGuid().ToString() + ' --resume-prerequisites'))
+        $settings.SetValue('Unrelated','untouched')
         $removeEntries = $assembly.GetType('RokoRAG.Bootstrap.OwnerIntegration',$true).GetMethod('RemoveEntries',[Reflection.BindingFlags]'Static,NonPublic')
         $removeEntries.Invoke($null,@($mount,$fakeVendor,[string[]]@($ownedThumb)))
         if ($run.GetValue('RokoRAGSetup') -or $run.GetValue('Unrelated') -ne 'untouched' -or
+            $settings.GetValue('PendingWslRestart') -or $settings.GetValue('Unrelated') -ne 'untouched' -or
             $certs.GetSubKeyNames() -contains $ownedThumb -or $certs.GetSubKeyNames() -notcontains $otherThumb) {
             throw 'Cleanup did not respect the recorded owner and certificate selection.'
         }
-    } finally { $run.Dispose(); $certs.Dispose() }
+    } finally { $run.Dispose(); $settings.Dispose(); $certs.Dispose() }
 } finally {
     $fixtureHive.Dispose()
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($fixtureKey)

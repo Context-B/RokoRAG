@@ -56,6 +56,7 @@ jobs:
         run: |
           ./tests/Test-Setup.ps1
           ./tests/test-native-startup.ps1
+          ./tests/test-windows-wsl-prerequisites.ps1
           ./tests/test-runtime-account.ps1
           ./tests/test-native-firewall.ps1
           ./tests/test_wsl_account.ps1

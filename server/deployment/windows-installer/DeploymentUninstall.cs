@@ -38,6 +38,7 @@ internal static class DeploymentUninstall
             catch (Exception error) { throw new IOException($"Cannot clean {activeDisk}: {error.Message}", error); }
         }
         SetupInstallation.SetStartAtSignIn(false);
+        SetupInstallation.CompleteRestart(Registry.CurrentUser);
         // Setup can also queue itself once after prerequisite installation.
         // Leave any entry with a different executable or arguments untouched.
         using var runOnce = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce", true);

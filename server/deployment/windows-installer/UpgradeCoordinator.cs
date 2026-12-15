@@ -246,7 +246,7 @@ internal static partial class UpgradeCoordinator
         bool offline = installerStopped || (initialStage == "stopped" && !SetupInstallation.IsRunning());
         if (!offline && initialStage != "ready")
             throw new InvalidOperationException("Start the installed release from RokoRAG Control and wait for it to become ready before updating.");
-        if (!SetupInstallation.WslReady()) throw new InvalidOperationException("The required WSL components must be available before updating.");
+        if (SetupInstallation.WslProblem() is string problem) throw new InvalidOperationException(problem);
         var (installation, storage) = Storage();
         void Check(DriveBudget[] drives)
         {

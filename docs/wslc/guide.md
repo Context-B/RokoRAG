@@ -10,7 +10,11 @@ If you cannot sign in, open **Start → RokoRAG → RokoRAG → Help** and choos
 
 ## Install RokoRAG {#install}
 
-Run the signed RokoRAG Setup executable on the Windows host. On **Check this PC**, resolve any prerequisites shown and reopen Setup if Windows requests a restart. Choose storage on a local disk with enough free space for the application, model files and index.
+Run the signed RokoRAG Setup executable on the Windows host. On **Check this PC**, resolve any prerequisites shown. If WSL requires a restart, save your work and choose **Restart now**. Windows may ask for administrator approval.
+
+If you close Setup before restarting, reopening it returns you to **Restart Windows to continue**. Signing out and back in also leaves the restart pending. Choose **Restart now** or use **Start → Power → Restart** manually. Sign back in with the same Windows account and reopen Setup if it does not start automatically.
+
+Choose storage on a local disk with enough free space for the application, model files and index.
 
 Review the Windows identity used for document access, the Console address and the resources allocated to WSL. Record the administrator username and keep the temporary password privately. At the review screen confirm the settings and choose **Install**. The first installation pulls container images and checks services. When **RokoRAG is ready** appears, choose **Open Console**.
 

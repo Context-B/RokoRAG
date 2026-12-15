@@ -80,6 +80,8 @@ internal static class OwnerIntegration
         using var certificates = Open(mount, @"Software\Microsoft\SystemCertificates\Root\Certificates");
         foreach (var thumb in thumbs) certificates?.DeleteSubKey(thumb, false);
         const string product = @"Software\Context B\RokoRAG";
+        using var settings = Open(mount, product);
+        settings?.DeleteValue("PendingWslRestart", false);
         using var diagnostics = Open(mount, product + @"\Diagnostics");
         diagnostics?.DeleteValue("LastBundleLaunch", false);
         diagnostics?.DeleteValue("UninstalledNativeController", false);

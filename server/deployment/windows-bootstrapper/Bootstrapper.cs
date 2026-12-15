@@ -721,6 +721,8 @@ internal sealed class Bootstrapper : BootstrapperApplication
         foreach (string path in new[] { MaintenanceStop.Root, Path.Combine(MaintenanceStop.Vendor, "Programs"), MaintenanceStop.Vendor })
             if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
         const string product = @"Software\Context B\RokoRAG";
+        using (var settings = Registry.CurrentUser.OpenSubKey(product, true))
+            settings?.DeleteValue("PendingWslRestart", false);
         using (var diagnostics = Registry.CurrentUser.OpenSubKey(product + @"\Diagnostics", true))
             diagnostics?.DeleteValue("LastBundleLaunch", false);
         using (var media = Registry.CurrentUser.OpenSubKey(product + @"\ImageMedia", true))

@@ -1,4 +1,7 @@
 using System.Reflection;
+using System.ComponentModel;
+using System.Diagnostics;
+using Microsoft.Win32;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
@@ -75,20 +78,126 @@ internal static class SetupPageAcceptance
         }
     }
 
+    static void CheckWslDiagnostics()
+    {
+        // Keep each failure distinguishable on Check this PC and in saved diagnostics.
+        var minimum = new Version(3, 0, 5);
+        string? Probe(string version, params Microsoft.WSL.Containers.Component[] missing) =>
+            SetupInstallation.CheckWsl("wslc.exe", minimum, _ => true, () => version, () => missing);
+        if (SetupInstallation.CheckWsl("wslc.exe", minimum, _ => false, () => throw new Exception("Legacy prompt"),
+                () => [])?.Contains("wslc.exe") != true ||
+            Probe("WSL 3.0.4.0")?.Contains("3.0.4.0") != true ||
+            Probe("unknown")?.Contains("could not read") != true ||
+            Probe("WSL 3.0.5.0", Microsoft.WSL.Containers.Component.VirtualMachinePlatform)?.Contains("VirtualMachinePlatform") != true ||
+            Probe(string.Join("\0", "WSL 3.0.5.0".ToCharArray())) != null)
+            throw new Exception("The WSL diagnostic did not distinguish missing tools, versions and SDK components.");
+    }
+
     static void CheckRestart(string directory)
     {
+        // Stand in for the user's hive. No real RunOnce entry is created.
+        string fixture = @"Software\RokoRAG-Restart-Test-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var user = Registry.CurrentUser.CreateSubKey(fixture);
+            using var restricted = Registry.CurrentUser.OpenSubKey(fixture, writable: false)!;
+            var blocked = new SetupWindow(false);
+            blocked.ShowRestart("WSL requires a restart.", restricted);
+            if (!blocked.Feedback.Text.Contains("could not schedule automatic resume") ||
+                !blocked.Feedback.Text.Contains("Start → Power → Restart"))
+                throw new Exception("Setup lost the manual restart instructions when RunOnce was blocked.");
+            blocked.Close();
+            foreach (var (advanced, restore, mode) in new[] {
+                (false, false, "--resume-prerequisites"), (true, false, "--resume-prerequisites-advanced"),
+                (true, true, "--resume-prerequisites-restore") })
+            {
+                if (!advanced && !restore)
+                {
+                    var original = new SetupWindow(false);
+                    original.ShowRestart("WSL requires a restart.", user);
+                    original.Cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                else SetupInstallation.ResumeAtSignIn(user, advanced, restore);
+                // Repeatedly close without pressing Restart now. A fresh wizard
+                // must not offer configuration or start another WSL update.
+                foreach (var launch in new[] { "first", "second", "third" })
+                {
+                    using var hive = Registry.CurrentUser.OpenSubKey(fixture, writable: true)!;
+                    // RunOnce also fires on a plain sign-out/sign-in. Simulate
+                    // the consumed entry and resume argument on the second launch.
+                    bool signIn = launch == "second";
+                    if (signIn)
+                    {
+                        using var consumed = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce", true)!;
+                        consumed.DeleteValue("RokoRAGSetup");
+                    }
+                    var wizard = new SetupWindow(false, prerequisiteResume: signIn ? mode : null);
+                    if (!wizard.TryShowPendingRestart(hive) || wizard.Heading.Text != "Restart Windows to continue" ||
+                        wizard.Next.IsEnabled || wizard.Back.Visibility != Visibility.Collapsed ||
+                        !wizard.Feedback.Text.Contains("Start → Power → Restart") ||
+                        !wizard.Fields.Children.OfType<Button>().Any(b => b.IsEnabled && Equals(b.Content, "_Restart now")))
+                        throw new Exception($"The {launch} relaunch did not return to the restart prompt.");
+                    wizard.Cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                using var reopened = Registry.CurrentUser.OpenSubKey(fixture)!;
+                using var run = reopened.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce")!;
+                if (SetupInstallation.RestartStatus(reopened) != (mode, false) ||
+                    (string?)run.GetValue("RokoRAGSetup") != $"\"{Environment.ProcessPath}\" {mode}")
+                    throw new Exception("Reopening Setup lost the pending restart or selected installation mode.");
+                // Simulate a previous boot in the persisted record. It must be
+                // recognized even if RunOnce was blocked and Setup opened manually.
+                using var product = user.OpenSubKey(@"Software\Context B\RokoRAG", true)!;
+                product.SetValue("PendingWslRestart", $"{Guid.NewGuid():D} {mode}");
+                var resumed = new SetupWindow(false, prerequisiteResume: mode);
+                if (resumed.TryShowPendingRestart(user) || SetupInstallation.RestartStatus(user) != (mode, true))
+                    throw new Exception("The resumed prerequisite check would loop on restart.");
+                resumed.Close();
+                var manual = new SetupWindow(false);
+                if (manual.TryShowPendingRestart(user))
+                    throw new Exception("A manual launch after a verified reboot requested a second restart.");
+                manual.Close();
+                SetupInstallation.CompleteRestart(user);
+                if (SetupInstallation.RestartStatus(user) != (null, false))
+                    throw new Exception("Successful prerequisite verification retained the restart request.");
+            }
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(fixture, false); }
+
         // Drive the real button and process reader without requesting a Windows reboot.
         var window = new SetupWindow(false);
         string cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        int attempts = 0;
-        var button = window.AddRestartButton(() => ++attempts switch
+        int attempts = 0, approvals = 0;
+        Task Simulate(ProcessStartInfo command)
         {
-            1 => SetupWindow.RequestRestart(cmd, "/d /c \"echo Test policy denied restart 1>&2 & exit /b 5\""),
-            2 => SetupWindow.RequestRestart(cmd, "/d /c exit 17"),
-            3 => SetupWindow.RequestRestart(Path.Combine(directory, "missing-restart.exe"), ""),
-            _ => SetupWindow.RequestRestart(cmd, "/d /c exit 0")
+            if (command.FileName != Path.Combine(Environment.SystemDirectory, "shutdown.exe") || command.Arguments != "/r /t 0")
+                throw new Exception("Unexpected restart command.");
+            if (command.UseShellExecute)
+            {
+                if (command.Verb != "runas") throw new Exception("Missing approval prompt.");
+                approvals++;
+                return attempts switch
+                {
+                    1 => throw new Win32Exception(5, "Test policy denied restart"),
+                    2 => throw new Win32Exception(1223),
+                    5 => Task.CompletedTask,
+                    _ => throw new Exception("Unexpected request for administrator approval.")
+                };
+            }
+            if (attempts == 2) throw new Win32Exception(1314);
+            // Only run a harmless stand-in, never the production executable or verb.
+            return SetupWindow.RunRestartCommand(new ProcessStartInfo(
+                attempts == 4 ? Path.Combine(directory, "missing-restart.exe") : cmd,
+                attempts == 3 ? "/d /c exit 17" : "/d /c exit 5")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            });
+        }
+        var button = window.AddRestartButton(() =>
+        {
+            attempts++;
+            return SetupWindow.RequestRestart(Simulate);
         });
-        foreach (string outcome in new[] { "Test policy denied restart", "exit code 17", "missing-restart.exe", "Restart requested" })
+        foreach (string outcome in new[] { "Test policy denied restart", "approval was canceled", "exit code 17", "missing-restart.exe", "Restart requested" })
         {
             int previous = attempts;
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -98,10 +207,15 @@ internal static class SetupPageAcceptance
             var wait = System.Diagnostics.Stopwatch.StartNew();
             while (window.Feedback.Text.StartsWith("Requesting") && wait.Elapsed < TimeSpan.FromSeconds(5))
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            bool failed = outcome != "Restart requested";
             if (attempts != previous + 1 || !window.Feedback.Text.Contains(outcome) ||
-                button.IsEnabled != (attempts < 4) || (attempts < 4 && !window.Feedback.Text.Contains("Start → Power → Restart")))
+                button.IsEnabled != failed || (failed && (!window.Feedback.Text.Contains("Start → Power → Restart") ||
+                    !window.Feedback.Text.Contains("restart Windows manually"))))
                 throw new Exception("Unexpected restart result: " + window.Feedback.Text);
         }
+        if (approvals != 3) throw new Exception("Only permission failures should request elevation.");
+        SetupWindow.RequestRestart(command => command.UseShellExecute
+            ? throw new Exception("An ordinary restart prompted for approval.") : Task.CompletedTask).GetAwaiter().GetResult();
         window.Close();
     }
 
@@ -116,6 +230,7 @@ internal static class SetupPageAcceptance
             !small.Contains("Windows currently has") || !resumed.Contains($"{4353:N0} MiB") || !resumed.Contains("WSL default"))
             throw new Exception("Host capacity and selected WSL settings were not reported separately.");
 
+        CheckWslDiagnostics();
         CheckRestart(directory);
         var window = new SetupWindow(false);
         CheckProcessorEditor(window);

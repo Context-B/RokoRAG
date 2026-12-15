@@ -109,15 +109,29 @@ function Update-WslForSetup {
     foreach ($featureName in 'Microsoft-Windows-Subsystem-Linux','VirtualMachinePlatform') {
         Report-Stage "Checking Windows feature $featureName"
         $feature = Get-WindowsOptionalFeature -Online -FeatureName $featureName
+        Report-Stage "Windows feature $featureName is $($feature.State)"
         if ($feature.State -eq 'EnablePending') { $pendingFeatures += $featureName }
         elseif ($feature.State -ne 'Enabled') {
             Report-Stage "Enabling Windows feature $featureName"
             $result = Enable-WindowsOptionalFeature -Online -FeatureName $featureName -All -NoRestart
-            if ($result.RestartNeeded) { $pendingFeatures += $featureName }
+            # The WSLC SDK requires a reboot after adding Virtual Machine Platform.
+            # DISM can finish staging it before the host compute service is available.
+            if ($result.RestartNeeded -or $featureName -eq 'VirtualMachinePlatform') {
+                $pendingFeatures += $featureName
+            }
         }
     }
     if ($pendingFeatures.Count) {
         return @{ restart=$true; reason="Windows must restart to finish enabling $($pendingFeatures -join ' and '). Setup will check the WSL version after sign-in." }
+    }
+    # A staged Virtual Machine Platform can report Enabled before its service
+    # is registered. A stopped service is fine: Windows starts it on demand.
+    Report-Stage 'Checking the Windows Host Compute Service (vmcompute)'
+    if (!(Get-Service -Name vmcompute -ErrorAction SilentlyContinue)) {
+        if ($request.resumingPrerequisites) {
+            throw 'Virtual Machine Platform is enabled, but the Windows Host Compute Service (vmcompute) is still missing after restart. Save diagnostics and check the Windows feature installation before retrying.'
+        }
+        return @{ restart=$true; reason='Virtual Machine Platform is enabled, but Windows has not registered the Host Compute Service (vmcompute). Restart Windows so Setup can check again.' }
     }
     if (Test-Path (Join-Path $env:ProgramFiles 'WSL\wslc.exe')) {
         # Legacy WSL can emit an update prompt on stderr. In Windows PowerShell
