@@ -149,6 +149,15 @@
       "repository": "docker.io/signoz/signoz-community",
       "digest": "sha256:2b14e5af8d9d2c642c50148aed440d941220820fa2662b30edd4c9c30a4052e1",
       "managed": false
+    },
+    {
+      "service": "indexing-worker",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-indexing-worker",
+      "digest": "sha256:5a5e99a7124462fd7fd94d900ca067bf0fe68adb533ae567991630b14264f664",
+      "managed": true,
+      "tag": "content-5a5e99a7124462fd7fd94d900ca067bf0fe68adb533ae567991630b14264f664"
     }
   ],
   "sources": {
