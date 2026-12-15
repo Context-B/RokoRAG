@@ -133,6 +133,14 @@
       "repository": "docker.io/clickhouse/clickhouse-server",
       "digest": "sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
       "managed": false
+    },
+    {
+      "service": "one-time-signoz-schema-migrator",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/signoz/signoz-otel-collector",
+      "digest": "sha256:283adc9cc900551c4820e12e07e718839a7161472371363eceb68b089b06f1f6",
+      "managed": false
     }
   ],
   "sources": {
