@@ -65,6 +65,15 @@
       "digest": "sha256:1d0bfb06ed95ba842116da191cc74f4853025e7da2f67b5dd28be52849912ae5",
       "managed": true,
       "tag": "content-1d0bfb06ed95ba842116da191cc74f4853025e7da2f67b5dd28be52849912ae5"
+    },
+    {
+      "service": "rokorag",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-rokorag",
+      "digest": "sha256:fed56322bc3d6ed75b2015fc36b4809a1ce72f8b0daa027a0f5e4a38d0f1ea56",
+      "managed": true,
+      "tag": "content-fed56322bc3d6ed75b2015fc36b4809a1ce72f8b0daa027a0f5e4a38d0f1ea56"
     }
   ],
   "sources": {
