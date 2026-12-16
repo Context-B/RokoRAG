@@ -92,6 +92,15 @@
       "digest": "sha256:d8ea231dcee00e21eae1620de8f2e54c0ae03c657046d43ca431a402b839eb2f",
       "managed": true,
       "tag": "content-d8ea231dcee00e21eae1620de8f2e54c0ae03c657046d43ca431a402b839eb2f"
+    },
+    {
+      "service": "one-time-db-migrate",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-one-time-db-migrate",
+      "digest": "sha256:d99a7a6a901a179b6b843d4cac6e7b0b68d336938bcb3ac7633a204214428a27",
+      "managed": true,
+      "tag": "content-d99a7a6a901a179b6b843d4cac6e7b0b68d336938bcb3ac7633a204214428a27"
     }
   ],
   "sources": {
