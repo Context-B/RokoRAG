@@ -2,6 +2,11 @@
   "tag": "v0.2.105-preview.1",
   "operation": "publish",
   "status": "pending",
+  "preparedChecksums": {
+    "native": "88c324553c7a7f089ab6f1aa4f6ae225ca4e2b98a02248abed6333c6386071df",
+    "docker": "f9a5f80828443386093781182f01f9893a5b74380f554eb20532ba891132c867"
+  },
+  "images": [],
   "sources": {
     "application": "0eaa1f6d5177bd35140ff3018c3ad1feedbb9048",
     "native": "0eaa1f6d5177bd35140ff3018c3ad1feedbb9048"
@@ -18,6 +23,5 @@
       "commit": "0eaa1f6d5177bd35140ff3018c3ad1feedbb9048"
     }
   },
-  "preparedChecksums": {},
   "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-7s5pkhq6"
 }
