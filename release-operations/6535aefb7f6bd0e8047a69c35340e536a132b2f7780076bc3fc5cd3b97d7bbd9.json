@@ -56,6 +56,15 @@
       "digest": "sha256:4d5a72b27b4443bea077889ccc3a632e7a804ccb6c6824a2f4273bbab6ea16ca",
       "managed": true,
       "tag": "content-4d5a72b27b4443bea077889ccc3a632e7a804ccb6c6824a2f4273bbab6ea16ca"
+    },
+    {
+      "service": "console",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-console",
+      "digest": "sha256:364897a4447a6d192b03bbfe481b6b5ceee998aa771dba561a6bb839700828f2",
+      "managed": true,
+      "tag": "content-364897a4447a6d192b03bbfe481b6b5ceee998aa771dba561a6bb839700828f2"
     }
   ],
   "sources": {
