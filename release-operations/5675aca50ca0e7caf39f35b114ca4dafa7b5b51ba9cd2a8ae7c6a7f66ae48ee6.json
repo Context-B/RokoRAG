@@ -135,7 +135,7 @@
       "managed": false
     },
     {
-      "service": "one-time-signoz-schema-migrator",
+      "service": "otel-collector",
       "variant": "default",
       "platform": "linux/amd64",
       "repository": "docker.io/signoz/signoz-otel-collector",
