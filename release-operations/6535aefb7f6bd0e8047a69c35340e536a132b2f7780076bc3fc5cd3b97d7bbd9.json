@@ -125,6 +125,14 @@
       "repository": "docker.io/clickhouse/clickhouse-keeper",
       "digest": "sha256:5493b0fba2fdfc3bf51115db4fb378fac8b0a953c116db442fd4297a8f49a9d7",
       "managed": false
+    },
+    {
+      "service": "one-time-clickhouse-user-scripts",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/clickhouse/clickhouse-server",
+      "digest": "sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+      "managed": false
     }
   ],
   "sources": {
