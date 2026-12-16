@@ -1,0 +1,23 @@
+{
+  "tag": "v0.2.107-preview.1",
+  "operation": "publish",
+  "status": "pending",
+  "sources": {
+    "application": "adc58ad1f6ad6ad67890a5fab0f943269f07dfb0",
+    "native": "adc58ad1f6ad6ad67890a5fab0f943269f07dfb0"
+  },
+  "remoteTags": {
+    "application": {
+      "repository": "Context-B/RokoRAG",
+      "object": "19ace1a38ba0b8cefd33f488595edff07a162003",
+      "commit": "adc58ad1f6ad6ad67890a5fab0f943269f07dfb0"
+    },
+    "native": {
+      "repository": "Context-B/RokoRAG",
+      "object": "19ace1a38ba0b8cefd33f488595edff07a162003",
+      "commit": "adc58ad1f6ad6ad67890a5fab0f943269f07dfb0"
+    }
+  },
+  "preparedChecksums": {},
+  "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-nf681l_v"
+}
