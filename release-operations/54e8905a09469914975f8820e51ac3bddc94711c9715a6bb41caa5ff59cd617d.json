@@ -158,6 +158,15 @@
       "digest": "sha256:b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08",
       "managed": true,
       "tag": "content-b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08"
+    },
+    {
+      "service": "scan-worker",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-scan-worker",
+      "digest": "sha256:b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08",
+      "managed": true,
+      "tag": "content-b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08"
     }
   ],
   "sources": {
