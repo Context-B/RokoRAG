@@ -229,6 +229,15 @@
       "digest": "sha256:b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08",
       "managed": true,
       "tag": "content-b5ae40ef831e2d7ed08633bd6370add009ee240b3592b1b992dad8e222fb8f08"
+    },
+    {
+      "service": "docling-audio",
+      "variant": "cpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-docling-audio",
+      "digest": "sha256:a95dfe52aabea04df1593e5e5325caf9e23c39108be0ae3003336f3f8489b985",
+      "managed": true,
+      "tag": "content-a95dfe52aabea04df1593e5e5325caf9e23c39108be0ae3003336f3f8489b985"
     }
   ],
   "sources": {
