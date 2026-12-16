@@ -74,6 +74,15 @@
       "digest": "sha256:f40552ead14316e5105d61a459599eba2ba84b8f61b4a7a00bd33aa29de6ea22",
       "managed": true,
       "tag": "content-f40552ead14316e5105d61a459599eba2ba84b8f61b4a7a00bd33aa29de6ea22"
+    },
+    {
+      "service": "fastembed",
+      "variant": "cpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-fastembed",
+      "digest": "sha256:609437cfdd0689b6c64906613c8d809220b6587cd85234b37fe09b9fcf3fe6f8",
+      "managed": true,
+      "tag": "content-609437cfdd0689b6c64906613c8d809220b6587cd85234b37fe09b9fcf3fe6f8"
     }
   ],
   "sources": {
