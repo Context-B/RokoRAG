@@ -211,6 +211,15 @@
       "digest": "sha256:a98acf4f88d5a7762fe7bc96def825d1f921b3be26b36abe81d456dd54afe1df",
       "managed": true,
       "tag": "content-a98acf4f88d5a7762fe7bc96def825d1f921b3be26b36abe81d456dd54afe1df"
+    },
+    {
+      "service": "keycloak-audit-worker",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-keycloak-audit-worker",
+      "digest": "sha256:182e1c2070fdf5722efd2f022feec73ea0c9c9a61d8896c8867da2ca8bee571a",
+      "managed": true,
+      "tag": "content-182e1c2070fdf5722efd2f022feec73ea0c9c9a61d8896c8867da2ca8bee571a"
     }
   ],
   "sources": {
