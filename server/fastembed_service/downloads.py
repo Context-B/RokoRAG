@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from threading import Lock, Thread
+from time import monotonic
 
 from shared.fastembed_cache import model_cache_directory, model_ready_marker
 
@@ -38,7 +39,7 @@ class Downloads:
                 self.external.remove(name)
 
     def start(self, name):
-        """Start or join a transfer and return immediately; verified models need no work."""
+        """Start or join a transfer by model name without resetting elapsed time on a rejoin."""
         with self.lock:
             if name in self.external:
                 raise ValueError('Another model operation is in progress.')
@@ -46,7 +47,7 @@ class Downloads:
                 return
             directory = model_cache_directory(self.manager.cache_root, name)
             stage = directory.with_name(directory.name + '.downloading')
-            job = dict(state='waiting', active=True, process=None, stage=stage)
+            job = dict(state='waiting', active=True, process=None, stage=stage, started=monotonic())
             self.jobs[name] = job
             Thread(target=self._run, args=(name, directory, job), daemon=True).start()
 
@@ -100,7 +101,7 @@ class Downloads:
                     process.kill()
 
     def status(self, name):
-        """Return state, byte counters when available, and a terminal error for the wizard."""
+        """Return a model's state, optional byte counts, active elapsed seconds or terminal error."""
         with self.lock:
             job = self.jobs.get(name)
             if not job or not job['active']:
@@ -111,6 +112,15 @@ class Downloads:
             if job['state'] == 'stopping':
                 return {'state': 'stopping'}
             try:
-                return json.loads((job['stage'] / 'progress.json').read_text())
+                snapshot = json.loads((job['stage'] / 'progress.json').read_text())
             except FileNotFoundError:
-                return {'state': 'waiting'}
+                snapshot = {'state': 'waiting'}
+            # The wizard already polls here. A monotonic clock keeps elapsed
+            # time accurate across page reloads and wall-clock adjustments.
+            now = monotonic()
+            snapshot['elapsed_seconds'] = int(now - job['started'])
+            # The worker and supervisor share the host's monotonic clock.
+            # Keep raw timestamps private and send only durations to the UI.
+            if 'step_started' in snapshot:
+                snapshot['step_seconds'] = max(0, int(now - snapshot.pop('step_started')))
+            return snapshot

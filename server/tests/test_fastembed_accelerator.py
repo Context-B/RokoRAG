@@ -1,3 +1,7 @@
+"""Check FastEmbed device selection and readiness through FastEmbedAcceleratorTests.
+
+Tests simulate inference and write model markers in temporary directories.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -10,6 +14,7 @@ from unittest.mock import Mock, patch
 from fastembed_service.accelerator import use_cuda
 if importlib.util.find_spec('fastembed'):
     from fastembed_service.model_manager import ModelInferenceError, ModelManager
+    from shared.fastembed_cache import model_ready_marker
 
 
 @unittest.skipUnless(importlib.util.find_spec('fastembed'), 'FastEmbed service extra required')
@@ -46,7 +51,7 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
         """
         GIVEN the FastEmbed accelerator fixtures used by this case.
         WHEN manager.download_model() runs.
-        THEN device choice applies to download and inference.
+        THEN both devices report verification in order and publish a ready model.
         """
         for cuda in (False, True):
             with self.subTest(cuda=cuda), tempfile.TemporaryDirectory() as directory, \
@@ -55,7 +60,10 @@ class FastEmbedAcceleratorTests(unittest.TestCase):
                 manager = ModelManager(directory)
                 manager.get_model = Mock(return_value=Mock(dimensions=3))
                 model.return_value.embed.return_value = [[1, 2, 3]]
-                manager.download_model('test')
+                steps = []
+                manager.download_model('test', progress=steps.append)
+                self.assertEqual(steps, ['metadata', 'embedding', 'dimensions', 'saving'])
+                self.assertTrue(model_ready_marker(manager.cache_root, 'test').is_file())
                 self.assertIs(model.call_args.kwargs['cuda'], cuda)
                 manager._load_model('test')
                 self.assertIs(model.call_args.kwargs['cuda'], cuda)

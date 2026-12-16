@@ -29,7 +29,7 @@ URL = '/admin/first-index'
 DEFAULT_MODEL = 'BAAI/bge-small-en-v1.5'
 TITLES = {
     'embedding': 'Where should embeddings be created?', 'provider': 'Add or choose a cloud provider',
-    'model': 'Choose an embedding model', 'download': 'Download your embedding model', 'docling': 'What should Docling extract?',
+    'model': 'Choose an embedding model', 'download': 'Download and verify your embedding model', 'docling': 'What should Docling extract?',
     'review': 'Confirm your indexing pipeline', 'location': 'Add your first location',
     'folder': 'Add your first watched folder', 'schedule': 'Would you like to schedule future syncs?',
     'index': 'Start your first full index',

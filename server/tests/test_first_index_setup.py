@@ -36,20 +36,54 @@ def test_storage_wizard_opens_creation_forms(step):
         assert '*.pdf</textarea>' in html
     assert re.search(r'<button id="wizard-primary"[^>]*disabled\s*>', html)
 
-@pytest.mark.parametrize('status', ['waiting', 'downloading', 'verifying', 'stopping', 'stopped', 'failed', 'complete'])
+@pytest.mark.parametrize('status', ['waiting', 'downloading', 'preparing', 'verifying', 'stopping', 'stopped', 'failed', 'complete'])
 @pytest.mark.parametrize('total', [None, 2000])
 def test_download_page_navigation(status, total):
     """GIVEN a transfer snapshot WHEN the wizard renders THEN controls and progress reflect verified state."""
     html = wizard.templates.get_template('admin/first_index.html').render(
         step='download', revision=1, choices={'model_label': wizard.DEFAULT_MODEL}, can_edit=True,
-        download=dict(state=status, received=1000, total=total, error='Connection lost'))
+        download=dict(state=status, received=1000, total=total, elapsed_seconds=625, error='Connection lost'))
     for action, enabled in [('continue', status == 'complete'), ('back', status in ('failed', 'complete', 'stopped'))]:
         button = re.search(fr'<button[^>]*value="{action}"[^>]*>', html)
         assert ('disabled ' not in button.group()) == enabled
-    assert ('value="stop"' in html) == (status in ('waiting','downloading','verifying'))
+    active = status in ('waiting', 'downloading', 'preparing', 'verifying')
+    assert ('value="stop"' in html) == active
+    assert ('can take 15 minutes or longer' in html) == active
+    assert ('10 min 25 sec' in html) == active
+    if status in ('preparing', 'verifying'):
+        assert 'Verifying' in html and ' received</span>' not in html
+    assert ('hx-trigger="refreshDownload, every 1s"' in html) == (active or status == 'stopping')
     assert ('Retry download' in html) == (status in ('failed','stopped'))
     assert ('max="2000"' in html) == (status == 'downloading' and total is not None)
     assert ('Connection lost' in html) == (status == 'failed')
+
+
+@pytest.mark.parametrize('step, label', [
+    ('files', 'Verify downloaded files'),
+    ('loading', 'Load the model'),
+    ('metadata', 'Read the tokenizer'),
+    ('embedding', 'Generate one test embedding'),
+    ('dimensions', 'Check the embedding dimensions'),
+    ('saving', 'Save the verified model'),
+])
+def test_model_step_progress(step, label):
+    """GIVEN a live worker step WHEN the wizard polls THEN highlight it and keep Continue disabled."""
+    status = 'preparing' if step in ('files', 'loading') else 'verifying'
+    html = wizard.templates.get_template('admin/first_index.html').render(
+        step='download', choices={}, can_edit=True,
+        download=dict(state=status, step=step, elapsed_seconds=625, step_seconds=72))
+    current = html.split('aria-current="step"')[1].split('</li>')[0]
+    assert label in current
+    assert 'This step: 1 min 12 sec' in html
+    assert 'Total time elapsed: 10 min 25 sec' in html
+    assert re.search(r'<button[^>]*value="continue"[^>]*disabled', html)
+
+
+def test_local_model_time_estimate_before_download():
+    """GIVEN a local model choice WHEN the selector opens THEN the user sees the verification estimate before starting."""
+    html = wizard.templates.get_template('admin/first_index.html').render(
+        step='model', choices={'route': 'local_fastembed'}, models=[], can_edit=True)
+    assert 'can take 15 minutes or longer after the download finishes' in html
 
 
 @pytest.mark.parametrize('cloud', [False, True])

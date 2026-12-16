@@ -1,3 +1,8 @@
+"""Manage the local embedding catalogue, verified cache and inference sessions.
+
+ModelManager downloads model files and publisher metadata, writes readiness
+markers and runs local inference. The wizard can observe each verification step.
+"""
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Context B LLC
 
@@ -45,6 +50,8 @@ class ModelRecord:
 
 
 class ModelManager:
+    """Resolve catalog names into cached models under one service cache root."""
+
     def __init__(self, cache_root: str) -> None:
         self.cache_root = Path(cache_root).resolve()
         self.cuda = use_cuda()
@@ -60,26 +67,33 @@ class ModelManager:
             raise ModelManagerError("The selected model is not supported by this FastEmbed version.")
         return model
 
-    def download_model(self, model_name: str, *, verifying=None) -> ModelRecord:
+    def download_model(self, model_name: str, *, progress=None) -> ModelRecord:
         """Download a catalog model and publish readiness after a dimension-checked probe.
 
-        An optional no-argument callback reports the transition to verification.
+        The optional callback receives a step name before each operation.
+        Only the supervisor can report completion after publishing the cache.
         """
         model = self.get_model(model_name)
         cache_dir = model_cache_directory(self.cache_root, model_name)
         cache_dir.mkdir(parents=True, exist_ok=True)
         try:
             embedding_model = TextEmbedding(model_name=model_name, cache_dir=str(cache_dir), cuda=self.cuda)
-            if verifying:
-                verifying()
             from fastembed_service.preparation import resolve
+            if progress:
+                progress('metadata')
             resolve(model_name, embedding_model.model, cache_dir, fetch_metadata=True)
             self.preparation.cache_clear()
+            if progress:
+                progress('embedding')
             vector = next(iter(embedding_model.embed(["RokoRAG local model readiness check."])))
+            if progress:
+                progress('dimensions')
             if len(vector) != model.dimensions:
                 raise ModelManagerError(
                     f"FastEmbed returned {len(vector)} dimensions; the catalog reports {model.dimensions}."
                 )
+            if progress:
+                progress('saving')
             marker = model_ready_marker(self.cache_root, model_name)
             temporary_marker = marker.with_suffix(".tmp")
             temporary_marker.write_text(

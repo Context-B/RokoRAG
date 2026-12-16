@@ -27,17 +27,68 @@
   <div id="wizard-controls">
   {% if step == 'download' %}
   {% set status = download.state if download else 'unavailable' %}
-  {% set active = status in ('waiting', 'downloading', 'verifying') %}
+  {% set active = status in ('waiting', 'downloading', 'preparing', 'verifying') %}
+  {% set steps = {
+    'files': 'Verify downloaded files',
+    'loading': 'Load the model and initialize ONNX Runtime',
+    'metadata': 'Read the tokenizer and check publisher metadata',
+    'embedding': 'Generate one test embedding',
+    'dimensions': 'Check the embedding dimensions',
+    'saving': 'Save the verified model'
+  } %}
+  {% set current = download.step|default('') if active else '' %}
+  {% set position = (steps.keys()|list).index(current) if current in steps else steps|length %}
   <p id="download-request-error" role="alert" hidden></p>
   <section id="download-panel" class="space-y-4"
-    {% if active or status in ('stopping', 'unavailable') %}hx-get="/admin/first-index" hx-trigger="load delay:1s, refreshDownload" hx-select="#download-panel" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    {% if active or status in ('stopping', 'unavailable') %}hx-get="/admin/first-index" hx-trigger="refreshDownload, every 1s" hx-sync="this:drop" hx-select="#download-panel" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    <div data-poll-error {% if status != 'unavailable' %}hidden{% endif %}>
+      <p role="alert">Couldn’t refresh model status. Retrying automatically…</p>
+      <button type="button" data-refresh-download class="rounded border px-4 py-2">Refresh status</button>
+    </div>
     <p>{{ choices.model_label }}</p>
-    <p role="status">{{ {'waiting':'Waiting for the download to start', 'downloading':'Downloading', 'verifying':'Verifying model', 'stopping':'Stopping and removing partial files…', 'stopped':'Download stopped', 'failed':'Download failed', 'complete':'Download complete', 'unavailable':'Checking download status…'}[status] }}</p>
+    {% if current in steps %}
+    <p role="status">Download complete. Preparing and verifying the model (step {{ position + 1 }} of {{ steps|length }}).<span class="sr-only"> {{ steps[current] }}</span></p>
+    {% else %}
+    <p role="status">{{ {
+      'waiting': 'Waiting for the download to start…',
+      'downloading': 'Downloading model files…',
+      'preparing': 'Download complete. Verifying files and loading the model…',
+      'verifying': 'Verifying the model with a test embedding…',
+      'stopping': 'Stopping and removing partial files…',
+      'stopped': 'Download stopped',
+      'failed': 'Model setup failed',
+      'complete': 'Model verified and ready',
+      'unavailable': 'Checking model status…'
+    }[status] }}</p>
+    {% endif %}
+    {% if active %}
+      <p class="rounded bg-blue-50 p-3 text-blue-900">
+        <strong>Preparing and verifying the model can take 15 minutes or longer after the download finishes.</strong>
+        Wait until <strong>Continue</strong> becomes available.
+      </p>
+    {% endif %}
     {% if status == 'downloading' %}
       <progress aria-label="Model download progress" {% if download.total %}value="{{ download.received }}" max="{{ download.total }}"{% endif %}></progress>
       {% if download.received is number %}<span>{{ download.received | filesizeformat }}{% if download.total %} of {{ download.total | filesizeformat }}{% endif %} received</span>{% endif %}
-    {% elif status in ('waiting', 'verifying', 'stopping') %}
-      <progress aria-label="Model download activity"></progress>
+    {% elif status in ('waiting', 'preparing', 'verifying', 'stopping') %}
+      <progress aria-label="Model setup activity"></progress>
+    {% endif %}
+    {% if current in steps or status == 'complete' %}
+      {# A dimension check may finish between polls. Keep completed steps visible. #}
+      <ol aria-label="Model preparation steps" class="space-y-1 text-sm">
+        {% for key, label in steps.items() %}
+          <li {% if loop.index0 == position %}aria-current="step" class="font-semibold text-blue-900"{% elif loop.index0 > position %}class="text-slate-500"{% endif %}>
+            {% if loop.index0 < position %}<span aria-hidden="true">✓</span><span class="sr-only">Completed</span>{% else %}{{ loop.index }}.{% endif %}
+            {{ label }}
+          </li>
+        {% endfor %}
+      </ol>
+    {% endif %}
+    {% if active and download.elapsed_seconds is number %}
+      <p class="text-sm text-slate-600">
+        {% if download.step_seconds is number %}This step: {{ download.step_seconds // 60 }} min {{ download.step_seconds % 60 }} sec · {% endif %}
+        Total time elapsed: {{ download.elapsed_seconds // 60 }} min {{ download.elapsed_seconds % 60 }} sec
+      </p>
     {% endif %}
     {% if status == 'failed' %}<p role="alert">{{ download.error }}</p>{% endif %}
     <form hx-post="/admin/first-index" hx-select="#first-index-page" hx-target="#first-index-page" hx-swap="outerHTML" hx-sync="#download-panel:replace" hx-disabled-elt="#download-navigation">
@@ -67,7 +118,7 @@
         {% for model in models %}<option value="{{ model.model_name }}" {% if model.model_name == choices.get('model', default_model) %}selected{% endif %}>{{ model.model_name }} · {{ 'Downloaded' if model.downloaded else ('%.2f GB'|format(model.size_gb)) }}</option>{% endfor %}
       </select>
     </label>
-    <p>Downloaded models are reused on this machine.</p>
+    <p>Downloaded models are reused on this machine. Preparing and verifying a new model can take 15 minutes or longer after the download finishes.</p>
     {% elif step == 'model' %}
     <label>Embedding model for {{ choices.provider_label }} <select name="model" required>{% for model in models %}<option value="{{ model.model_id }}" {% if model.model_id|string == choices.model %}selected{% endif %}>{{ model.model_name }}</option>{% endfor %}</select></label>
     <label class="block">Vector dimensions, if the provider did not report them <input name="dimensions" type="number" min="1" value="{{ choices.get('dimensions','') }}"></label>
