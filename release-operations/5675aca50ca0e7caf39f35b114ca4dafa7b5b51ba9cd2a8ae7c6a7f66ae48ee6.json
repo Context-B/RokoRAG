@@ -14,6 +14,14 @@
       "repository": "docker.io/databasus/databasus",
       "digest": "sha256:221e7d7d171692340e114f42463e0f7706ebcfa6f2162fbfd267b3d6fccc9ad8",
       "managed": false
+    },
+    {
+      "service": "traefik",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/library/traefik",
+      "digest": "sha256:2b459431e350cfb7a5fd1a432f3bf7ad7787c36ef557c5344b8125e0489de589",
+      "managed": false
     }
   ],
   "sources": {
