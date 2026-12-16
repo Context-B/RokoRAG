@@ -220,6 +220,15 @@
       "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
       "managed": true,
       "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+    },
+    {
+      "service": "native-configuration-worker",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-native-configuration-worker",
+      "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+      "managed": true,
+      "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
     }
   ],
   "sources": {
