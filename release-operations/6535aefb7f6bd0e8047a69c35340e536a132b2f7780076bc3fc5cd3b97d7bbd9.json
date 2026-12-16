@@ -41,7 +41,7 @@
       "tag": "content-cf806d6336ea70e8f51720f79a1cba6987cadf7cf97428c23c288e1ff31e7877"
     },
     {
-      "service": "oauth2-proxy",
+      "service": "signoz-authz",
       "variant": "default",
       "platform": "linux/amd64",
       "repository": "quay.io/oauth2-proxy/oauth2-proxy",
