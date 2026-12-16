@@ -1,0 +1,23 @@
+{
+  "tag": "v0.2.106-preview.1",
+  "operation": "publish",
+  "status": "pending",
+  "sources": {
+    "application": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d",
+    "native": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+  },
+  "remoteTags": {
+    "application": {
+      "repository": "Context-B/RokoRAG",
+      "object": "65092a13136a64a2f3f7bafd0d182ecef4ec7957",
+      "commit": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+    },
+    "native": {
+      "repository": "Context-B/RokoRAG",
+      "object": "65092a13136a64a2f3f7bafd0d182ecef4ec7957",
+      "commit": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+    }
+  },
+  "preparedChecksums": {},
+  "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-9k0airsu"
+}
