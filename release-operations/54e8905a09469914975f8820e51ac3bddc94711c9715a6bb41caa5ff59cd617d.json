@@ -39,6 +39,14 @@
       "digest": "sha256:683d5e4a412083ddcdeeea806f60d65f72134868a8b205f86c67c6775b54f142",
       "managed": true,
       "tag": "content-683d5e4a412083ddcdeeea806f60d65f72134868a8b205f86c67c6775b54f142"
+    },
+    {
+      "service": "oauth2-proxy",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "quay.io/oauth2-proxy/oauth2-proxy",
+      "digest": "sha256:a6d60e44288b954ff1a11ed438d1196a2c3a56c64d42f7b22d5846789e5bf614",
+      "managed": false
     }
   ],
   "sources": {
