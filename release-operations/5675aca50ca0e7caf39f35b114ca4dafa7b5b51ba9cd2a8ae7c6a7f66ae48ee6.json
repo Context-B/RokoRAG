@@ -1,7 +1,7 @@
 {
   "tag": "v0.2.106-preview.1",
   "operation": "publish",
-  "status": "pending",
+  "status": "complete",
   "preparedChecksums": {
     "native": "f85d29f5207dff9fd6ea1e473e7d45dc02cd52e5b376bc84ff3f1df596de9cf4",
     "docker": "d8a74534c88397cf78c09bcbb2e3e1b5ed596801f92cb7dce0fa341cc337e55b"
@@ -306,5 +306,341 @@
       "commit": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
     }
   },
-  "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-9k0airsu"
+  "workspace": "C:\\Users\\build-user\\AppData\\Local\\Temp\\rokorag-tagged-release-9k0airsu",
+  "manifest": {
+    "schemaVersion": 1,
+    "repository": "Context-B/RokoRAG",
+    "tag": "v0.2.106-preview.1",
+    "remoteTags": {
+      "application": {
+        "repository": "Context-B/RokoRAG",
+        "object": "65092a13136a64a2f3f7bafd0d182ecef4ec7957",
+        "commit": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+      },
+      "native": {
+        "repository": "Context-B/RokoRAG",
+        "object": "65092a13136a64a2f3f7bafd0d182ecef4ec7957",
+        "commit": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+      }
+    },
+    "preparedChecksums": {
+      "native": "f85d29f5207dff9fd6ea1e473e7d45dc02cd52e5b376bc84ff3f1df596de9cf4",
+      "docker": "d8a74534c88397cf78c09bcbb2e3e1b5ed596801f92cb7dce0fa341cc337e55b"
+    },
+    "images": [
+      {
+        "service": "databasus",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/databasus/databasus",
+        "digest": "sha256:221e7d7d171692340e114f42463e0f7706ebcfa6f2162fbfd267b3d6fccc9ad8",
+        "managed": false
+      },
+      {
+        "service": "traefik",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/library/traefik",
+        "digest": "sha256:2b459431e350cfb7a5fd1a432f3bf7ad7787c36ef557c5344b8125e0489de589",
+        "managed": false
+      },
+      {
+        "service": "postgres",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/percona/percona-distribution-postgresql",
+        "digest": "sha256:cb5f7ccfe482645b373732944759821a233261f7d6ff77d15814b780fd136dbc",
+        "managed": false
+      },
+      {
+        "service": "keycloak",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-keycloak",
+        "digest": "sha256:6a93512b175fa8e66a1fcfe39ee8cfe8ab3c655b98c0c9f3d05cb855975246ce",
+        "managed": true,
+        "tag": "content-6a93512b175fa8e66a1fcfe39ee8cfe8ab3c655b98c0c9f3d05cb855975246ce"
+      },
+      {
+        "service": "oauth2-proxy",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "quay.io/oauth2-proxy/oauth2-proxy",
+        "digest": "sha256:a6d60e44288b954ff1a11ed438d1196a2c3a56c64d42f7b22d5846789e5bf614",
+        "managed": false
+      },
+      {
+        "service": "signoz-authz",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "quay.io/oauth2-proxy/oauth2-proxy",
+        "digest": "sha256:a6d60e44288b954ff1a11ed438d1196a2c3a56c64d42f7b22d5846789e5bf614",
+        "managed": false
+      },
+      {
+        "service": "bifrost",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-bifrost",
+        "digest": "sha256:26f62062807128e172602af8691b3ea9fc8a94a9122281f80246ba92b503a9a7",
+        "managed": true,
+        "tag": "content-26f62062807128e172602af8691b3ea9fc8a94a9122281f80246ba92b503a9a7"
+      },
+      {
+        "service": "console",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-console",
+        "digest": "sha256:78edc2064f48dd6fa5cfb1f903e16eba60d1a1bbb30d586aa5120d18883a8608",
+        "managed": true,
+        "tag": "content-78edc2064f48dd6fa5cfb1f903e16eba60d1a1bbb30d586aa5120d18883a8608"
+      },
+      {
+        "service": "rokorag",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-rokorag",
+        "digest": "sha256:f40552ead14316e5105d61a459599eba2ba84b8f61b4a7a00bd33aa29de6ea22",
+        "managed": true,
+        "tag": "content-f40552ead14316e5105d61a459599eba2ba84b8f61b4a7a00bd33aa29de6ea22"
+      },
+      {
+        "service": "fastembed",
+        "variant": "cpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-fastembed",
+        "digest": "sha256:609437cfdd0689b6c64906613c8d809220b6587cd85234b37fe09b9fcf3fe6f8",
+        "managed": true,
+        "tag": "content-609437cfdd0689b6c64906613c8d809220b6587cd85234b37fe09b9fcf3fe6f8"
+      },
+      {
+        "service": "fastembed",
+        "variant": "gpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-fastembed",
+        "digest": "sha256:00de74e10e3f2192a5715aa00fcedd9bb0940ea89ceba4ddc471a3a127f54c20",
+        "managed": true,
+        "tag": "content-00de74e10e3f2192a5715aa00fcedd9bb0940ea89ceba4ddc471a3a127f54c20"
+      },
+      {
+        "service": "one-time-db-migrate",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-one-time-db-migrate",
+        "digest": "sha256:35994dfd2d6dc27c28f6578282750acff2c3c7fe9502d2cdbef1f4233194c5ad",
+        "managed": true,
+        "tag": "content-35994dfd2d6dc27c28f6578282750acff2c3c7fe9502d2cdbef1f4233194c5ad"
+      },
+      {
+        "service": "docling",
+        "variant": "cpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/docling-project/docling-serve-cpu",
+        "digest": "sha256:17943182f85bd404714bb69600e295ce7f678983ed6255a02064fe77e129efe2",
+        "managed": false
+      },
+      {
+        "service": "docling",
+        "variant": "gpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/docling-project/docling-serve",
+        "digest": "sha256:33f6e7efab6e54eb670926df7910b604ee70ce50b0c9645850db1219b99d203a",
+        "managed": false
+      },
+      {
+        "service": "keeper",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/clickhouse/clickhouse-keeper",
+        "digest": "sha256:5493b0fba2fdfc3bf51115db4fb378fac8b0a953c116db442fd4297a8f49a9d7",
+        "managed": false
+      },
+      {
+        "service": "one-time-clickhouse-user-scripts",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/clickhouse/clickhouse-server",
+        "digest": "sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+        "managed": false
+      },
+      {
+        "service": "clickhouse",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/clickhouse/clickhouse-server",
+        "digest": "sha256:10f54f04de6c61b756c4eaf9f1d17464a4ac3e1f94b5b410e0dec92a24dbeda8",
+        "managed": false
+      },
+      {
+        "service": "one-time-signoz-schema-migrator",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/signoz/signoz-otel-collector",
+        "digest": "sha256:283adc9cc900551c4820e12e07e718839a7161472371363eceb68b089b06f1f6",
+        "managed": false
+      },
+      {
+        "service": "signoz",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/signoz/signoz-community",
+        "digest": "sha256:2b14e5af8d9d2c642c50148aed440d941220820fa2662b30edd4c9c30a4052e1",
+        "managed": false
+      },
+      {
+        "service": "otel-collector",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/signoz/signoz-otel-collector",
+        "digest": "sha256:283adc9cc900551c4820e12e07e718839a7161472371363eceb68b089b06f1f6",
+        "managed": false
+      },
+      {
+        "service": "indexing-worker",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-indexing-worker",
+        "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+        "managed": true,
+        "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+      },
+      {
+        "service": "scan-worker",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-scan-worker",
+        "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+        "managed": true,
+        "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+      },
+      {
+        "service": "rabbitmq",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/library/rabbitmq",
+        "digest": "sha256:c78c250462af4beec86e70cf35c600bc6af968a2410aaf465a77df018abce640",
+        "managed": false
+      },
+      {
+        "service": "mcp",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-mcp",
+        "digest": "sha256:20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897",
+        "managed": true,
+        "tag": "content-20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897"
+      },
+      {
+        "service": "mcp-tunnel-manager",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-mcp-tunnel-manager",
+        "digest": "sha256:d619b85e955a9ff537e8a502957c1eb5e68196472900516136f19e5f29851d27",
+        "managed": true,
+        "tag": "content-d619b85e955a9ff537e8a502957c1eb5e68196472900516136f19e5f29851d27"
+      },
+      {
+        "service": "mcp-claude",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-mcp-claude",
+        "digest": "sha256:20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897",
+        "managed": true,
+        "tag": "content-20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897"
+      },
+      {
+        "service": "mcp-direct",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-mcp-direct",
+        "digest": "sha256:20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897",
+        "managed": true,
+        "tag": "content-20dcfbe3868a1009da359a1993f57bdb6918cb1868a134225fc5c86463d48897"
+      },
+      {
+        "service": "keycloak-audit-worker",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-keycloak-audit-worker",
+        "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+        "managed": true,
+        "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+      },
+      {
+        "service": "native-configuration-worker",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-native-configuration-worker",
+        "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+        "managed": true,
+        "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+      },
+      {
+        "service": "docling-audio",
+        "variant": "cpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-docling-audio",
+        "digest": "sha256:580835153eae16a027a1c8c3be3d7f0c6d5b3d56080710b2d7f26b0a4dcfbe51",
+        "managed": true,
+        "tag": "content-580835153eae16a027a1c8c3be3d7f0c6d5b3d56080710b2d7f26b0a4dcfbe51"
+      },
+      {
+        "service": "docling-audio",
+        "variant": "gpu",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-docling-audio",
+        "digest": "sha256:5cc48f486486981e23c43015bb652932af36014fbd6d746dd500bece62a8a232",
+        "managed": true,
+        "tag": "content-5cc48f486486981e23c43015bb652932af36014fbd6d746dd500bece62a8a232"
+      },
+      {
+        "service": "docling-model-worker",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "ghcr.io/context-b/rokorag-docling-model-worker",
+        "digest": "sha256:b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f",
+        "managed": true,
+        "tag": "content-b9d717b4aa8e48b2beeec7cf03930e68b90fe71a13c9773929f4e50d3bfd049f"
+      },
+      {
+        "service": "native-gateway",
+        "variant": "default",
+        "platform": "linux/amd64",
+        "repository": "docker.io/envoyproxy/envoy",
+        "digest": "sha256:be87c8b52663c1164a5bdf3c5419017a269cb3d8c74be1ec93638a71f1ffbd4b",
+        "managed": false
+      }
+    ],
+    "assets": [
+      {
+        "name": "rokorag-docker-v0.2.106-preview.1-linux-amd64.tar",
+        "size": 29399040,
+        "sha256": "46e2c2f9417525fc6a43a1ee25e8b9b6f3fa4e5d0fed050c0150295e22885562"
+      },
+      {
+        "name": "rokorag-docker-v0.2.106-preview.1-linux-amd64.tar.sha256",
+        "size": 117,
+        "sha256": "70b00624a994cba65d631ff2dd953b2a129850f9aa6cd727b67ce70f08cc09c1"
+      },
+      {
+        "name": "rokorag-native-v0.2.106-preview.1-win-x64.zip",
+        "size": 6286644,
+        "sha256": "f85d29f5207dff9fd6ea1e473e7d45dc02cd52e5b376bc84ff3f1df596de9cf4"
+      },
+      {
+        "name": "rokorag-native-v0.2.106-preview.1-win-x64.zip.sha256",
+        "size": 113,
+        "sha256": "5c54343618a52eb76d34a09ddd8dad9597055b3f7fa40e991c67846dac9ab3a6"
+      }
+    ],
+    "sources": {
+      "application": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d",
+      "native": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
+    },
+    "sourceMode": "committed",
+    "sourceVersions": {
+      "application": "0.1.0",
+      "native": "2.0.0"
+    }
+  }
 }
