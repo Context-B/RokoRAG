@@ -193,6 +193,15 @@
       "digest": "sha256:5250004dfa4a736f89ba4ffb460d41725295a71ee4a5c59de2680495c1f27d71",
       "managed": true,
       "tag": "content-5250004dfa4a736f89ba4ffb460d41725295a71ee4a5c59de2680495c1f27d71"
+    },
+    {
+      "service": "mcp-claude",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-mcp-claude",
+      "digest": "sha256:a98acf4f88d5a7762fe7bc96def825d1f921b3be26b36abe81d456dd54afe1df",
+      "managed": true,
+      "tag": "content-a98acf4f88d5a7762fe7bc96def825d1f921b3be26b36abe81d456dd54afe1df"
     }
   ],
   "sources": {
