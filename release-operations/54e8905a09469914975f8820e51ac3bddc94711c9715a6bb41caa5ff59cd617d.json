@@ -127,7 +127,7 @@
       "managed": false
     },
     {
-      "service": "one-time-clickhouse-user-scripts",
+      "service": "clickhouse",
       "variant": "default",
       "platform": "linux/amd64",
       "repository": "docker.io/clickhouse/clickhouse-server",
