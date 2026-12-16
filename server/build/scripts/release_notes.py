@@ -1,9 +1,47 @@
-"""Installation guidance used when maintainers do not supply release notes."""
+"""Generate GitHub release guidance for the publisher.
+
+release_notes reads an optional custom Markdown file. Otherwise it formats
+the deployment choices without network access or changes to release assets.
+"""
 
 MARKER = '<!-- rokorag-generated-installation-notes -->'
 
 
+def download_sections(native, docker, installer=None):
+    """Return Markdown for two deployment paths using release asset filenames.
+
+    Windows Setup is attached separately and has its own version sequence.
+    Until its filename is known, describe the optional asset by pattern.
+    """
+    setup = installer or 'RokoRAG-Setup-<version>.exe'
+    availability = '' if installer else ' Use this option only if the release includes the Setup EXE.'
+    return f'''## Downloads
+
+Choose **one** deployment below. Find the files under **Assets**. The **Source code** downloads are not installation bundles. You can skip `release-artifacts.json` unless you need the release inventory for support.
+
+### WSLC + Win
+
+**One Windows x64 PC.**{availability} Setup installs the Native Agent and the application using WSL Containers (WSLC). Skip the ZIP and TAR files.
+
+- **Installer** — `{setup}`
+- **Checksum** — `{setup}.sha256`
+
+In PowerShell, run `Get-FileHash .\\{setup} -Algorithm SHA256` using the downloaded filename. Compare the result with the checksum before running Setup. Windows may require a restart.
+
+### Docker/Linux + Win
+
+**Two machines.** Download **both archives from this release** and their checksums. Skip the Windows Setup EXE.
+
+| Machine | Download | Checksum |
+| --- | --- | --- |
+| Windows x64 | `{native}` | `{native}.sha256` |
+| Linux x86-64 | `{docker}` | `{docker}.sha256` |
+
+Setup downloads container images separately from GHCR and upstream registries.'''
+
+
 def release_notes(args):
+    """Return Markdown for publisher arguments, preserving supplied notes verbatim."""
     if args.notes:
         return args.notes.read_text(encoding='utf-8')
     tag = args.tag
@@ -12,31 +50,21 @@ def release_notes(args):
     docs = f'https://github.com/{args.repository}/blob/{tag}/docs/install/install.md'
     status = ('**Private testing draft.** The build and upload process verifies the artifacts; '
               'this is not a public release or a claim of completed installation testing. '
-              'Container images may still be private. The Linux Docker host needs its own '
+              'Container images may still be private. The WSLC or Linux Docker host needs its own '
               'GHCR login with package read access; the publisher\'s login is not transferred.'
               if getattr(args, 'private', False) else
-              'Matching Windows and Linux installation bundles. Internet access is required '
+              'Internet access is required '
               'to download container images and installation prerequisites.')
     return f'''{MARKER}
 # RokoRAG {tag}
 
 {status}
 
-## Choose your downloads
+{download_sections(native, docker)}
 
-A complete installation uses **both bundles from the same release**: Native on Windows x64 and the server on a separate Linux x86-64 machine.
+#### Install and pair the two machines
 
-| Asset | What it is for |
-| --- | --- |
-| `{native}` | Windows Native agent and setup scripts. Download to the Windows machine. |
-| `{docker}` | Linux server setup scripts and deployment files. Download to the Linux host. Container images are fetched separately from GHCR and upstream registries, not included in this TAR. |
-| Files ending in `.sha256` | Checksums to verify the matching ZIP or TAR download. |
-| `release-artifacts.json` | Release inventory, image references and checksums for support. You do not run this file. |
-| **Source code (zip)** / **Source code (tar.gz)** | GitHub-generated source snapshots for developers, not installation bundles. |
-
-## Install
-
-1. Download both installation bundles and their matching `.sha256` files. Verify each archive before extracting it.
+1. On Windows, run `Get-FileHash ./{native} -Algorithm SHA256` and compare the result with `{native}.sha256`.
 2. **Windows first:** extract `{native}`. Open PowerShell **as Administrator** in the extracted folder and run `./setup.ps1`. Follow the service-account and pairing prompts; keep the pairing code for Linux setup. Windows does not need Docker or a .NET SDK.
 3. **Linux:** use a separate x86-64 Ubuntu, Debian, Fedora or Rocky Linux host with systemd. From the download directory:
 
@@ -48,13 +76,8 @@ cd rokorag-install
 sudo bash ./setup.sh
 ```
 
-Use an empty extraction directory. Setup prepares Docker and Python prerequisites and requests the Windows pairing details. The Linux host must reach the Windows host and image registries. For private testing, authenticate GHCR for the account running Docker (setup runs as root), using a classic GitHub PAT with package read access. WSL one-machine installation and macOS are not supported by this release workflow.
-
-On Windows, run `Get-FileHash ./{native} -Algorithm SHA256` and compare the result with the value in `{native}.sha256` before extracting.
+Use an empty extraction directory. Setup prepares Docker and Python prerequisites and requests the Windows pairing details. The Linux host must reach the Windows host and image registries. For private testing, authenticate GHCR for the account running Docker (setup runs as root), using a classic GitHub PAT with package read access.
 
 See the [full setup and pairing instructions]({docs}) for host requirements, firewall ports and reruns.
 
-## Releases versus Tags
-
-**Releases** is the installation download page: built bundles plus GitHub's automatic source downloads. **Tags** identifies the source revision used to build a version; its ZIP and TAR.GZ downloads contain source code only. To install, choose the `rokorag-native-…zip` and `rokorag-docker-…tar` files under **Assets**.
 '''

@@ -82,17 +82,22 @@ class FakeGitHub:
 class ReleaseManagementTests(unittest.TestCase):
     def test_default_release_notes_explain_downloads_and_private_testing(self):
         """
-        GIVEN the release management fixtures used by this case.
-        WHEN m.release_notes() runs.
-        THEN 'Private testing draft' appears in notes and
-          'rokorag-native-v0.1.0-win-x64.zip' appears in notes.
+        GIVEN a release whose Windows Setup EXE may be attached separately.
+        WHEN the publisher generates installation guidance.
+        THEN each deployment lists its own files and only drafts carry the private notice.
         """
         args = self.tagged_args('.')
         args.private = True
         notes = m.release_notes(args)
         self.assertIn('Private testing draft', notes)
-        self.assertIn('rokorag-native-v0.1.0-win-x64.zip', notes)
-        self.assertIn('rokorag-docker-v0.1.0-linux-amd64.tar', notes)
+        windows, separate = notes.split('### WSLC + Win')[1].split('### Docker/Linux + Win')
+        self.assertIn('only if the release includes', windows)
+        self.assertIn('RokoRAG-Setup-<version>.exe.sha256', windows)
+        self.assertNotIn('RokoRAG-Setup-', separate)
+        for archive in ('rokorag-native-v0.1.0-win-x64.zip', 'rokorag-docker-v0.1.0-linux-amd64.tar'):
+            self.assertNotIn(archive, windows)
+            self.assertIn(f'`{archive}`', separate)
+            self.assertIn(f'`{archive}.sha256`', separate)
         self.assertIn('not installation bundles', notes)
         self.assertIn('sudo bash ./setup.sh', notes)
         args.private = False

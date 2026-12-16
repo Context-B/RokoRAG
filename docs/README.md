@@ -2,15 +2,32 @@
 
 # RokoRAG documentation
 
-RokoRAG is a self-hosted document search system. A Windows service, **Native**,
-checks Windows file permissions; a **Docker application** on a separate Linux
-host indexes documents and serves search to the **Console** and to chat clients
-such as Claude and ChatGPT. See [Terms](reference/terms.md) for the names used
-throughout.
+## Engineering Preview — Evaluation Only
 
-On a Windows WSL Containers installation, choose **Help** in the Console or Windows Setup/Control to open the operator guide for your installed release. Help can be read while offline.
+RokoRAG indexes your documents and lets you search them directly from the web and desktop versions of Claude and ChatGPT. Search results respect each user’s Windows file permissions. I’m sharing this preview so you can evaluate these capabilities and review the architecture.
 
-The development branch also includes a single-workstation Windows deployment. See the [WSL Containers developer setup](../server/deployment/windows/README.md).
+The current implementation uses more memory and takes longer to deploy than I intended. I’m planning a revised implementation to address both issues and recommend waiting for that release before adopting RokoRAG in production.
+
+## Downloads
+
+Open [GitHub Releases](https://github.com/Context-B/RokoRAG/releases), expand **Assets** for the release you want, and choose **one** deployment below. Download the matching `.sha256` file for each installer or archive to verify it. You can skip the source code and `release-artifacts.json`.
+
+### WSLC + Win
+
+**One Windows x64 PC.** Download **`RokoRAG-Setup-<version>.exe`**. Setup installs both the Windows Native Agent and the application using WSL Containers (WSLC). Skip the ZIP and TAR files.
+
+See the [Windows installation guide](wslc/guide.md). Offline help is available from Windows Setup, Control and the Console.
+
+### Docker/Linux + Win
+
+**Two machines.** Download **both archives from the same release**. Skip the Windows Setup EXE.
+
+1. **Windows x64** — `rokorag-native-<tag>-win-x64.zip` installs the Native Agent, which checks Windows file permissions.
+2. **Linux x86-64** — `rokorag-docker-<tag>-linux-amd64.tar` installs the Docker application, which indexes documents and serves search requests.
+
+Follow the [installation and pairing guide](install/install.md), starting on Windows.
+
+## Documentation
 
 The documentation is being reorganised. Guides not yet rewritten in the task
 format are listed under [Other tasks](how-can-i.md#other-tasks).
