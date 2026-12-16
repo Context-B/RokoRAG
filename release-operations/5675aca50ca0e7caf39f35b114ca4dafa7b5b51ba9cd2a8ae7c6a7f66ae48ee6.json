@@ -101,6 +101,14 @@
       "digest": "sha256:35994dfd2d6dc27c28f6578282750acff2c3c7fe9502d2cdbef1f4233194c5ad",
       "managed": true,
       "tag": "content-35994dfd2d6dc27c28f6578282750acff2c3c7fe9502d2cdbef1f4233194c5ad"
+    },
+    {
+      "service": "docling",
+      "variant": "cpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/docling-project/docling-serve-cpu",
+      "digest": "sha256:17943182f85bd404714bb69600e295ce7f678983ed6255a02064fe77e129efe2",
+      "managed": false
     }
   ],
   "sources": {
