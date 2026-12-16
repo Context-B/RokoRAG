@@ -247,6 +247,15 @@
       "digest": "sha256:e423ddbc23878f5591d58cd0dd82750984df7d21e5eb2a25421da4c7185bc50e",
       "managed": true,
       "tag": "content-e423ddbc23878f5591d58cd0dd82750984df7d21e5eb2a25421da4c7185bc50e"
+    },
+    {
+      "service": "docling-model-worker",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-docling-model-worker",
+      "digest": "sha256:182e1c2070fdf5722efd2f022feec73ea0c9c9a61d8896c8867da2ca8bee571a",
+      "managed": true,
+      "tag": "content-182e1c2070fdf5722efd2f022feec73ea0c9c9a61d8896c8867da2ca8bee571a"
     }
   ],
   "sources": {
