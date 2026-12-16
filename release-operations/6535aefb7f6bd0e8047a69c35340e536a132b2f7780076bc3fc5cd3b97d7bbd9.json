@@ -141,6 +141,14 @@
       "repository": "docker.io/signoz/signoz-otel-collector",
       "digest": "sha256:283adc9cc900551c4820e12e07e718839a7161472371363eceb68b089b06f1f6",
       "managed": false
+    },
+    {
+      "service": "signoz",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/signoz/signoz-community",
+      "digest": "sha256:2b14e5af8d9d2c642c50148aed440d941220820fa2662b30edd4c9c30a4052e1",
+      "managed": false
     }
   ],
   "sources": {
