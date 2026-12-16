@@ -238,6 +238,15 @@
       "digest": "sha256:580835153eae16a027a1c8c3be3d7f0c6d5b3d56080710b2d7f26b0a4dcfbe51",
       "managed": true,
       "tag": "content-580835153eae16a027a1c8c3be3d7f0c6d5b3d56080710b2d7f26b0a4dcfbe51"
+    },
+    {
+      "service": "docling-audio",
+      "variant": "gpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-docling-audio",
+      "digest": "sha256:5cc48f486486981e23c43015bb652932af36014fbd6d746dd500bece62a8a232",
+      "managed": true,
+      "tag": "content-5cc48f486486981e23c43015bb652932af36014fbd6d746dd500bece62a8a232"
     }
   ],
   "sources": {
