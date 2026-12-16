@@ -48,7 +48,7 @@ def test_download_page_navigation(status, total):
         assert ('disabled ' not in button.group()) == enabled
     active = status in ('waiting', 'downloading', 'preparing', 'verifying')
     assert ('value="stop"' in html) == active
-    assert ('can take 15 minutes or longer' in html) == active
+    assert ('can take 10 minutes or longer' in html) == active
     assert ('10 min 25 sec' in html) == active
     if status in ('preparing', 'verifying'):
         assert 'Verifying' in html and ' received</span>' not in html
@@ -83,7 +83,7 @@ def test_local_model_time_estimate_before_download():
     """GIVEN a local model choice WHEN the selector opens THEN the user sees the verification estimate before starting."""
     html = wizard.templates.get_template('admin/first_index.html').render(
         step='model', choices={'route': 'local_fastembed'}, models=[], can_edit=True)
-    assert 'can take 15 minutes or longer after the download finishes' in html
+    assert 'can take 10 minutes or longer, depending on the model' in html
 
 
 @pytest.mark.parametrize('cloud', [False, True])
