@@ -6,7 +6,16 @@
     "native": "f85d29f5207dff9fd6ea1e473e7d45dc02cd52e5b376bc84ff3f1df596de9cf4",
     "docker": "d8a74534c88397cf78c09bcbb2e3e1b5ed596801f92cb7dce0fa341cc337e55b"
   },
-  "images": [],
+  "images": [
+    {
+      "service": "databasus",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/databasus/databasus",
+      "digest": "sha256:221e7d7d171692340e114f42463e0f7706ebcfa6f2162fbfd267b3d6fccc9ad8",
+      "managed": false
+    }
+  ],
   "sources": {
     "application": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d",
     "native": "9bebc6ee8b0bd18e43a9ce13c3ae5ed8ae38021d"
