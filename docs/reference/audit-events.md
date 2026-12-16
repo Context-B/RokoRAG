@@ -62,6 +62,20 @@ Native supplies the timestamp and verified application identity. Event 4001 carr
 
 A successful response means Windows retained the event UUID. The client uses a five-second deadline with retries disabled. On timeout or failure, recording may already have occurred, so it is not retried automatically. There is no audit queue, event database, deduplication or batching.
 
+For the first full index, updates, full reindexing and job resumption, an
+explicit `AUDIT_RECORDING_UNAVAILABLE` response permits the authorized request
+to continue. This applies to request attempts, outcomes and the `index.start`
+event before job creation, including scheduled starts. Cancellation, completion
+and activation already tolerate recording failures. These job events log a
+warning with a fixed description, action, outcome, operation UUID, event UUID
+and error category. Identity, session, target and exception details are omitted.
+The next confirmed event in the same process logs recovery without replaying
+earlier events.
+
+This exception does not cover configuration changes that share the
+`index.request` code, access checks, credentials, or pairing. Authentication,
+authorization, connectivity and protocol errors still block required submissions.
+
 Setup requires an acknowledged audit event through the gateway before loading application images, then checks audit recording from the deployed Console, application and workers before reporting completion. These checks also run on unchanged reinstalls. A failed acknowledgement stops setup without repeating the write. Rejected credentials need pairing repair; denied audit requests need gateway routing and application authorization checked; unavailable Windows recording needs the audit channel and Native service-account permissions checked.
 
 ## Who is recorded

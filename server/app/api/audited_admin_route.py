@@ -1,4 +1,9 @@
-"""Audit protected internal API mutations after verifying the Console session."""
+"""Wrap FastAPI admin mutations with session checks and Native audit submissions.
+
+AuditedAdminRoute and AuditedIdentityRoute run authorization before calling
+handlers. Audit failures may produce HTTP errors or sanitized service logs.
+"""
+from functools import partial
 from fastapi import HTTPException, Request
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
@@ -9,8 +14,13 @@ from uuid import UUID
 
 
 class AuditedAdminRoute(APIRoute):
+    """Guard admin requests and their outcomes, including failed handlers."""
+
     def get_route_handler(self):
+        """Return a request handler with fallback restricted to known job routes."""
         handler = super().get_route_handler()
+        # Use the registered endpoint name, never a path or action supplied by the user.
+        submit = partial(record, route_name=self.name)
 
         async def handle(request: Request):
             authorize = (require_chat_administrator if isinstance(self, AuditedIdentityRoute)
@@ -39,22 +49,22 @@ class AuditedAdminRoute(APIRoute):
                         pass
             target = target[:128]
             try:
-                await record(context, action, 'attempt', 'REQUESTED', target, required=not recovery)
+                await submit(context, action, 'attempt', 'REQUESTED', target, required=not recovery)
             except NativeAuditError as error:
                 raise HTTPException(503, str(error)) from None
             try:
                 response = await handler(request)
             except NativeAuditError as error:
-                await record(context, action, 'failed', 'OPERATION_DID_NOT_COMPLETE', target, required=False)
+                await submit(context, action, 'failed', 'OPERATION_DID_NOT_COMPLETE', target, required=False)
                 raise HTTPException(503, str(error)) from None
             except Exception:
-                await record(context, action, 'failed', 'OPERATION_DID_NOT_COMPLETE', target, required=False)
+                await submit(context, action, 'failed', 'OPERATION_DID_NOT_COMPLETE', target, required=False)
                 raise
             if response.status_code >= 400:
-                await record(context, action, 'failed', 'REQUEST_REJECTED', target, required=False)
+                await submit(context, action, 'failed', 'REQUEST_REJECTED', target, required=False)
                 return response
             try:
-                await record(context, action, 'succeeded', 'COMPLETED', target, required=not recovery)
+                await submit(context, action, 'succeeded', 'COMPLETED', target, required=not recovery)
             except NativeAuditError:
                 raise HTTPException(503, 'The request completed, but its audit outcome could not be confirmed. '
                                     'Inspect the result before retrying.') from None
@@ -64,7 +74,10 @@ class AuditedAdminRoute(APIRoute):
 
 
 class AuditedIdentityRoute(AuditedAdminRoute):
+    """Apply admin auditing only to identity endpoints requiring an administrator."""
+
     def get_route_handler(self):
+        """Return a protected or public handler according to FastAPI dependencies."""
         # Public login/token endpoints keep their existing authentication flow.
         if any(d.call in {require_chat_administrator, require_storage_administrator}
                for d in self.dependant.dependencies):

@@ -17,6 +17,16 @@ are never recorded. For event IDs and fields, see
 sensitive operations such as pairing, certificate renewal and reading stored
 keys. Keep the log healthy.
 
+**Routine indexing can continue during a Windows recording failure.** If Native
+cannot confirm an event for a job, look for `Windows audit recording unconfirmed`
+in the application or worker log. Use the event ID to check whether Windows
+retained that event and the operation ID to find related records. Check job
+status in **Indexing** before retrying. A warning alone does not mean the job
+failed. The next confirmed submission in that process logs recovery.
+
+The service log contains a limited diagnostic summary. It cannot replace the
+Windows audit record. Follow the recording checks below even if indexing works.
+
 ## Which task do I need?
 
 <!-- assistant: ask what the user sees. AUDIT_OUTCOME_UNCONFIRMED means the change may have happened: tell the user to check the result before retrying. Never suggest clearing the audit log; retention is the Windows administrator's decision. -->
