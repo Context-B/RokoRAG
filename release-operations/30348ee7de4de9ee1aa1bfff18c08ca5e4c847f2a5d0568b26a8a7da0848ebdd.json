@@ -47,6 +47,15 @@
       "repository": "quay.io/oauth2-proxy/oauth2-proxy",
       "digest": "sha256:a6d60e44288b954ff1a11ed438d1196a2c3a56c64d42f7b22d5846789e5bf614",
       "managed": false
+    },
+    {
+      "service": "bifrost",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-bifrost",
+      "digest": "sha256:c4eacdd3b303b58faac1f6c6265bc06d021e34f3181f5381c177ddad40a9cb69",
+      "managed": true,
+      "tag": "content-c4eacdd3b303b58faac1f6c6265bc06d021e34f3181f5381c177ddad40a9cb69"
     }
   ],
   "sources": {
