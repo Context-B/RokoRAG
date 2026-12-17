@@ -40,7 +40,7 @@ Each numbered step is one action, grouped into stages that end with a
 ### Stage 1: Check storage
 
 1. **Console:** on the Dashboard, select **Backup exports**.
-   - You should see: **1. Backup storage — ready**, with the export folder and
+   - **1. Backup storage** should show **ready**, with the export folder and
      local staging folder chosen during server setup.
    - If it shows **needs attention**: fix the host storage it reports, then run
      server setup again on the Linux host. To use different folders, answer **y**
@@ -70,8 +70,8 @@ file is stored safely.
 6. **Console:** check **Apply retention; I understand the separate key and
    off-host copy requirements**, then select **Save backup settings**.
 
-**Checkpoint:** the status heading reads **Scheduled backups are on** (or
-**Settings saved — scheduled backups are off** for manual backups only).
+**Checkpoint:** For daily backups, check that the heading reads **Scheduled backups are on**.
+For manual backups only, check that the settings were saved and **scheduled backups are off**.
 
 ### Stage 4: Run the first backup
 

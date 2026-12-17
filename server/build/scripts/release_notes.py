@@ -23,8 +23,8 @@ Choose **one** deployment below. Find the files under **Assets**. The **Source c
 
 **One Windows x64 PC.**{availability} Setup installs the Native Agent and the application using WSL Containers (WSLC). Skip the ZIP and TAR files.
 
-- **Installer** — `{setup}`
-- **Checksum** — `{setup}.sha256`
+- Download `{setup}` to install RokoRAG.
+- Download `{setup}.sha256` to verify the installer.
 
 In PowerShell, run `Get-FileHash .\\{setup} -Algorithm SHA256` using the downloaded filename. Compare the result with the checksum before running Setup. Windows may require a restart.
 
@@ -45,6 +45,7 @@ def release_notes(args):
     if args.notes:
         return args.notes.read_text(encoding='utf-8')
     tag = args.tag
+    heading = f'RokoRAG {tag}' if getattr(args, 'stable', False) else f'Engineering Preview\n\nRokoRAG {tag}'
     native = f'rokorag-native-{tag}-win-x64.zip'
     docker = f'rokorag-docker-{tag}-linux-amd64.tar'
     docs = f'https://github.com/{args.repository}/blob/{tag}/docs/install/install.md'
@@ -56,7 +57,7 @@ def release_notes(args):
               'Internet access is required '
               'to download container images and installation prerequisites.')
     return f'''{MARKER}
-# RokoRAG {tag}
+# {heading}
 
 {status}
 

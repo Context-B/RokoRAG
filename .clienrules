@@ -18,7 +18,7 @@ Never generate unexplained code or tests. Code shows *how* something runs; docum
 
 ## Git Commit Message Rules
 
-When generating commit messages or running `git commit`, write for a maintainer reading the history two years from now—not a diff parser.
+When generating commit messages or running `git commit`, write for a maintainer reading the history two years from now.
 
 ### Core Rule
 Describe **what problem was solved, what capability was added, or what behavior changed**, and **why**. Never summarize the syntax diff (e.g., do not write "Updated foo.py to add helper function and modified tests").

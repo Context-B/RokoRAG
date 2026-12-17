@@ -202,7 +202,7 @@ reachable under the administrator's firewall policy.
 
 ## Future deployment option: WSL containers
 
-**Status: Watch — deferred pending deployment compatibility.**
+**Status: Watch.** Adoption is deferred until deployment is compatible.
 
 Track direct WSL containers as a future supported deployment option for RokoRAG.
 Microsoft's [September 29, 2026 GA announcement](https://blogs.windows.com/windowsdeveloper/2026/09/29/wsl-containers-now-generally-available/)

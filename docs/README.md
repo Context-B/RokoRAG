@@ -1,8 +1,6 @@
 <!-- doc: id=readme; audience=RokoRAG users; applies_to=RokoRAG pre-release (documentation reorganisation in progress); reviewed=2026-11-24 -->
 
-# RokoRAG documentation
-
-## Engineering Preview — Evaluation Only
+# Engineering Preview
 
 RokoRAG indexes your documents and lets you search them directly from the web and desktop versions of Claude and ChatGPT. Search results respect each user’s Windows file permissions. I’m sharing this preview so you can evaluate these capabilities and review the architecture.
 
@@ -22,8 +20,8 @@ See the [Windows installation guide](wslc/guide.md). Offline help is available f
 
 **Two machines.** Download **both archives from the same release**. Skip the Windows Setup EXE.
 
-1. **Windows x64** — `rokorag-native-<tag>-win-x64.zip` installs the Native Agent, which checks Windows file permissions.
-2. **Linux x86-64** — `rokorag-docker-<tag>-linux-amd64.tar` installs the Docker application, which indexes documents and serves search requests.
+1. On **Windows x64**, download `rokorag-native-<tag>-win-x64.zip` to install the Native Agent, which checks Windows file permissions.
+2. On **Linux x86-64**, download `rokorag-docker-<tag>-linux-amd64.tar` to install the Docker application, which indexes documents and serves search requests.
 
 Follow the [installation and pairing guide](install/install.md), starting on Windows.
 
