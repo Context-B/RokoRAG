@@ -1,0 +1,23 @@
+{
+  "tag": "v0.2.108-preview.1",
+  "operation": "publish",
+  "status": "pending",
+  "sources": {
+    "application": "1f5a2f95a6b7fc688500dd7ee5f25333da414b46",
+    "native": "1f5a2f95a6b7fc688500dd7ee5f25333da414b46"
+  },
+  "remoteTags": {
+    "application": {
+      "repository": "Context-B/RokoRAG",
+      "object": "ecb25d37d94fd8854dd97c7e2caedafd9140dc35",
+      "commit": "1f5a2f95a6b7fc688500dd7ee5f25333da414b46"
+    },
+    "native": {
+      "repository": "Context-B/RokoRAG",
+      "object": "ecb25d37d94fd8854dd97c7e2caedafd9140dc35",
+      "commit": "1f5a2f95a6b7fc688500dd7ee5f25333da414b46"
+    }
+  },
+  "preparedChecksums": {},
+  "workspace": "rokorag-tagged-release-evoy0lgv"
+}
