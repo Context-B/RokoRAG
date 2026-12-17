@@ -1,4 +1,8 @@
-"""Build matching remote tags in isolation, publish, and retire releases safely."""
+"""Manage tagged releases through publish, remove and the command-line interface.
+
+Operations use temporary local builds, Docker, GHCR and GitHub's release and
+Git APIs. The shared release journal must not expose a builder's profile path.
+"""
 import argparse
 import base64
 from contextlib import contextmanager, nullcontext
@@ -562,13 +566,21 @@ def build_tagged(workspace, args, config):
 
 
 def resume_workspace(previous, args):
+    """Resolve a journal entry to a retained build under the local temporary root.
+
+    Older journals contain absolute paths. New entries contain a single folder
+    name so public release records do not reveal the builder's Windows account.
+    """
     if (not previous or previous.get('operation') != 'publish'
             or previous.get('remoteTags') != args.remote_tags
             or previous.get('sources') != args.sources
             or set(previous.get('preparedChecksums', {})) != {'native', 'docker'}):
         raise ValueError('No matching completed build is recorded for resume. Run Publish without -resume.')
-    workspace = Path(previous.get('workspace') or '').resolve()
-    if (workspace.parent != Path(tempfile.gettempdir()).resolve()
+    root = Path(tempfile.gettempdir()).resolve()
+    recorded = Path(previous.get('workspace') or '')
+    workspace = (root / recorded).resolve()
+    if ((not recorded.is_absolute() and recorded.parts != (recorded.name,))
+            or workspace.parent != root
             or not workspace.name.startswith('rokorag-tagged-release-')
             or not (workspace / 'application/server/build/dist').is_dir()):
         raise ValueError('Recorded release workspace is missing or outside the temporary release directory. '
@@ -643,7 +655,7 @@ def publish(args, github):
                      else Path(tempfile.mkdtemp(prefix='rokorag-tagged-release-')).resolve())
         state = {**(previous or {}), 'tag': args.tag, 'operation': 'publish', 'status': 'pending',
                  'sources': args.sources, 'remoteTags': args.remote_tags,
-                 'preparedChecksums': previous['preparedChecksums'] if resuming else {}, 'workspace': str(workspace)}
+                 'preparedChecksums': previous['preparedChecksums'] if resuming else {}, 'workspace': workspace.name}
         try:
             github.save(args.tag, state)
             if resuming:

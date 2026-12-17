@@ -1,3 +1,7 @@
+"""Exercise release publication and recovery through unittest and a simulated GitHub journal.
+
+Tests create local temporary workspaces and mock external publication operations.
+"""
 import copy
 from contextlib import contextmanager
 import importlib.util
@@ -290,9 +294,9 @@ class ReleaseManagementTests(unittest.TestCase):
 
     def test_resume_uses_journal_workspace_without_building(self):
         """
-        GIVEN the release management fixtures used by this case.
-        WHEN m.publish() runs.
-        THEN resume uses journal workspace without building.
+        GIVEN an older journal containing an absolute build path.
+        WHEN publication resumes and saves the workspace again.
+        THEN the folder name alone supports another retry without exposing the user profile.
         """
         with tempfile.TemporaryDirectory(prefix='rokorag-tagged-release-') as temp:
             workspace = Path(temp).resolve()
@@ -312,6 +316,8 @@ class ReleaseManagementTests(unittest.TestCase):
             publish.assert_called_once()
             self.assertEqual(args.directory, workspace / 'application/server/build/dist')
             self.assertEqual(github.journal[args.tag]['preparedChecksums'], {'native': 'a', 'docker': 'b'})
+            self.assertEqual(github.journal[args.tag]['workspace'], workspace.name)
+            self.assertEqual(m.resume_workspace(github.journal[args.tag], args), workspace)
 
     def test_resume_rejects_missing_unrecorded_or_wrong_workspace(self):
         """
