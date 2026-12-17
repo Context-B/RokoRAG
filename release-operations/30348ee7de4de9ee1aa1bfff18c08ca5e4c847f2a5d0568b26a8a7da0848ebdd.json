@@ -117,6 +117,14 @@
       "repository": "ghcr.io/docling-project/docling-serve",
       "digest": "sha256:33f6e7efab6e54eb670926df7910b604ee70ce50b0c9645850db1219b99d203a",
       "managed": false
+    },
+    {
+      "service": "keeper",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/clickhouse/clickhouse-keeper",
+      "digest": "sha256:5493b0fba2fdfc3bf51115db4fb378fac8b0a953c116db442fd4297a8f49a9d7",
+      "managed": false
     }
   ],
   "sources": {
