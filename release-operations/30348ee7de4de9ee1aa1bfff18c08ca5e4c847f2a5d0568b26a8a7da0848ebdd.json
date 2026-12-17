@@ -175,6 +175,15 @@
       "repository": "docker.io/library/rabbitmq",
       "digest": "sha256:c78c250462af4beec86e70cf35c600bc6af968a2410aaf465a77df018abce640",
       "managed": false
+    },
+    {
+      "service": "mcp",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/context-b/rokorag-mcp",
+      "digest": "sha256:1ecaf71ae19a2751ea81977cee9e8e936f14ab896470e37acca8bf7955fdc85e",
+      "managed": true,
+      "tag": "content-1ecaf71ae19a2751ea81977cee9e8e936f14ab896470e37acca8bf7955fdc85e"
     }
   ],
   "sources": {
