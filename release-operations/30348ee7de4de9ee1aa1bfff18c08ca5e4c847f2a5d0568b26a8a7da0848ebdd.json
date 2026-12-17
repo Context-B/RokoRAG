@@ -167,6 +167,14 @@
       "digest": "sha256:d2722830c6a240031a16b1ee55134c8478fd16bcbaa99a589b97be3d9b9f7fc4",
       "managed": true,
       "tag": "content-d2722830c6a240031a16b1ee55134c8478fd16bcbaa99a589b97be3d9b9f7fc4"
+    },
+    {
+      "service": "rabbitmq",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/library/rabbitmq",
+      "digest": "sha256:c78c250462af4beec86e70cf35c600bc6af968a2410aaf465a77df018abce640",
+      "managed": false
     }
   ],
   "sources": {
