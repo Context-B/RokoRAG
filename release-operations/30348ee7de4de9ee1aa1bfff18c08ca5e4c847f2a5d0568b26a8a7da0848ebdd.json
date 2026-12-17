@@ -22,6 +22,14 @@
       "repository": "docker.io/library/traefik",
       "digest": "sha256:2b459431e350cfb7a5fd1a432f3bf7ad7787c36ef557c5344b8125e0489de589",
       "managed": false
+    },
+    {
+      "service": "postgres",
+      "variant": "default",
+      "platform": "linux/amd64",
+      "repository": "docker.io/percona/percona-distribution-postgresql",
+      "digest": "sha256:cb5f7ccfe482645b373732944759821a233261f7d6ff77d15814b780fd136dbc",
+      "managed": false
     }
   ],
   "sources": {
