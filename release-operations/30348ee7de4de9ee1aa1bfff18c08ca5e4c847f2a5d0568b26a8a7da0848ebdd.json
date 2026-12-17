@@ -109,6 +109,14 @@
       "repository": "ghcr.io/docling-project/docling-serve-cpu",
       "digest": "sha256:17943182f85bd404714bb69600e295ce7f678983ed6255a02064fe77e129efe2",
       "managed": false
+    },
+    {
+      "service": "docling",
+      "variant": "gpu",
+      "platform": "linux/amd64",
+      "repository": "ghcr.io/docling-project/docling-serve",
+      "digest": "sha256:33f6e7efab6e54eb670926df7910b604ee70ce50b0c9645850db1219b99d203a",
+      "managed": false
     }
   ],
   "sources": {
